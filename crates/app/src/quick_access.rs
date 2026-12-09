@@ -83,6 +83,12 @@ pub(crate) fn refresh(shell: &Arc<dyn Shell>, places: Vec<Place>, cx: &mut App) 
     if !SettingsStore::global(cx).read(cx).loaded {
         return;
     }
+    // Before the places are read the default tiles (Desktop, Downloads...) aren't known, and
+    // Windows' pins of them would be listed again under their tiles. The read that follows the
+    // places (`explorer/events.rs`) does it.
+    if places.is_empty() {
+        return;
+    }
     let state = cx.default_global::<State>();
     if state.running || state.finished.is_some_and(|t| t.elapsed() < MIN_GAP) {
         return;
