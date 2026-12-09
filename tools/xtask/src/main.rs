@@ -1227,10 +1227,9 @@ fn cmd_publish(args: &[String]) -> Result<()> {
 }
 
 fn curl(args: &[&str]) -> Result<String> {
-    let out = Command::new("curl.exe")
-        .args(args)
-        .output()
-        .context("curl")?;
+    // Windows ships curl.exe; PowerShell's `curl` is an alias for Invoke-WebRequest.
+    let program = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let out = Command::new(program).args(args).output().context("curl")?;
     ensure!(
         out.status.success(),
         "{}",
