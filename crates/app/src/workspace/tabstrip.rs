@@ -406,6 +406,42 @@ impl Workspace {
     pub(super) fn strip_close_shown(&self, ix: usize) -> bool {
         ix == self.active || self.strip.hovered.get() == Some(ix)
     }
+
+    /// A click on the strip's top edge (maximized, tabs in the title bar): the tab under the
+    /// pointer's column is opened, as a click on the tab itself (#1095).
+    pub(super) fn click_tab_column(
+        &mut self,
+        x: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let places: Vec<(Pixels, Pixels)> = (0..self.tabs.len())
+            .map(|ix| {
+                self.strip
+                    .scroll
+                    .bounds_for_item(ix)
+                    .map_or((Pixels::ZERO, Pixels::ZERO), |b| (b.left(), b.right()))
+            })
+            .collect();
+        if let Some(ix) = tab_in_column(&places, x) {
+            self.activate(ix, window, cx);
+        }
+    }
+}
+
+/// How far the strip's tabs are stretched up to the screen's top edge when the window is
+/// maximized: the room above the tabs in the title row, which is the window's drag area otherwise
+/// (`title_bar.rs`). A tab on top is `h_row` tall, centered in the row.
+pub(super) fn top_edge_reach() -> Pixels {
+    ((theme::h_bar() - theme::h_row()) / 2.).max(Pixels::ZERO)
+}
+
+/// The tab whose column (its left and right, in the order of the tabs) holds `x`. A tab with no
+/// place yet (empty) holds nothing.
+fn tab_in_column(places: &[(Pixels, Pixels)], x: Pixels) -> Option<usize> {
+    places
+        .iter()
+        .position(|&(left, right)| left < right && left <= x && x < right)
 }
 
 #[cfg(test)]
@@ -440,6 +476,27 @@ mod tests {
                 tab
             })
             .collect()
+    }
+
+    #[test]
+    fn the_edge_click_finds_the_tab_in_its_column() {
+        let items = tabs(3, 100.);
+        assert_eq!(tab_in_column(&items, px(0.)), Some(0));
+        assert_eq!(tab_in_column(&items, px(99.)), Some(0));
+        assert_eq!(tab_in_column(&items, px(100.)), Some(1));
+        assert_eq!(tab_in_column(&items, px(299.)), Some(2));
+        assert_eq!(tab_in_column(&items, px(300.)), None, "after the last");
+        assert_eq!(tab_in_column(&items, px(-1.)), None, "before the first");
+        // A tab not laid out yet holds no column.
+        let unplaced = [(px(0.), px(0.)), (px(0.), px(80.))];
+        assert_eq!(tab_in_column(&unplaced, px(10.)), Some(1));
+    }
+
+    #[test]
+    fn the_tabs_reach_up_through_the_room_above_them() {
+        let reach = top_edge_reach();
+        assert!(reach > Pixels::ZERO, "the row is taller than a tab");
+        assert!(reach * 2. + theme::h_row() <= theme::h_bar() + px(0.5));
     }
 
     #[test]
