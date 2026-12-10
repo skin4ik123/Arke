@@ -31,9 +31,11 @@ pub(crate) struct Pinned {
 
 /// What a sync root is called: its folder's own name (#801), so a folder named `工作專案` synced
 /// by Synology Drive isn't shown as "Synology Drive" and OneDrive's "OneDrive - Contoso" stays.
-/// The provider's display name only stands in for a root with no folder name (a drive root).
+/// The provider's display name stands in for a root whose folder name says nothing: none at all (a
+/// drive root), or one without a letter, like Nutstore's `Nutstore\1` (#1228), which Explorer
+/// shows as "坚果云".
 pub(crate) fn root_label(display_name: &str, folder: String) -> String {
-    if folder.is_empty() {
+    if folder.is_empty() || (!folder.chars().any(char::is_alphabetic) && !display_name.is_empty()) {
         display_name.to_owned()
     } else {
         folder
@@ -104,6 +106,22 @@ mod tests {
             root_label("Synology Drive", String::new()),
             "Synology Drive"
         );
+    }
+
+    #[test]
+    fn a_folder_name_without_letters_gives_way_to_the_provider() {
+        assert_eq!(root_label("坚果云", "1".into()), "坚果云");
+        assert_eq!(root_label("坚果云", "12_3".into()), "坚果云");
+        assert_eq!(root_label("", "1".into()), "1");
+        assert_eq!(root_label("坚果云", "Docs 1".into()), "Docs 1");
+        let label = root_label("坚果云", "1".into());
+        let roots = [root(
+            "Nutstore-mirror-root",
+            &label,
+            r"C:\Users\me\Nutstore\1",
+        )];
+        let pinned = [pin("坚果云", r"C:\Users\me\Nutstore\1")];
+        assert_eq!(labels(&pick(&roots, &pinned)), ["坚果云"]);
     }
 
     #[test]
