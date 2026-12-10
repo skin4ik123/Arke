@@ -235,11 +235,17 @@ impl SearchService {
 struct Walk {
     cancel: Arc<AtomicBool>,
     progress: Arc<Progress>,
+    /// Something below the root changed (or the watch lost track) since the walk ended: its items
+    /// are out of date, so the next query walks again instead of reusing them (#1216).
+    changed: Arc<AtomicBool>,
+    /// The watch on the root, opened once the walk is done; closed with the walk.
+    watch: Arc<parking_lot::Mutex<Option<Box<dyn Send>>>>,
 }
 
 impl Drop for Walk {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        drop(self.watch.lock().take());
     }
 }
 
@@ -348,7 +354,13 @@ impl Coordinator {
                 let Some(a) = self.active.as_mut() else {
                     return;
                 };
-                if !a.query.same_filters(&query) {
+                // Something below the root changed since the walk: its items are out of date
+                // (#1216). Walked again when a new search starts in the box (it was blank), not
+                // on every key while one is typed: a busy tree (a drive's root) always changes.
+                let stale = a.walk.changed.load(Ordering::Relaxed)
+                    && a.query.is_empty()
+                    && !query.is_empty();
+                if stale || !a.query.same_filters(&query) {
                     // Filters decide what the walk adds: walk again.
                     let (root, show_hidden) = (a.root.clone(), a.show_hidden);
                     self.restart(generation, root, show_hidden, query);
@@ -610,9 +622,13 @@ fn spawn_walk(
 ) -> Walk {
     let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Progress::default());
+    let changed = Arc::new(AtomicBool::new(false));
+    let watch = Arc::new(parking_lot::Mutex::new(None));
     let walk = Walk {
         cancel: Arc::clone(&cancel),
         progress: Arc::clone(&progress),
+        changed: Arc::clone(&changed),
+        watch: Arc::clone(&watch),
     };
     let spawned = std::thread::Builder::new()
         .name("search-walk".into())
@@ -620,6 +636,21 @@ fn spawn_walk(
             walk_tree(&fs, &spec, &injector, &cancel, &progress);
             progress.done.store(true, Ordering::Release);
             notify();
+            // Watched only once the results are out, so opening the watch (a round trip on a
+            // file server) delays nothing. Through the watch registry, so it is closed while Arke
+            // moves the folder or one above it (#1131). Where no watch opens, the items are
+            // reused as before.
+            if !cancel.load(Ordering::Relaxed) {
+                let seen = Arc::clone(&changed);
+                match fs.watch_tree(
+                    &spec.root,
+                    Box::new(move |_| seen.store(true, Ordering::Relaxed)),
+                ) {
+                    Ok(guard) if !cancel.load(Ordering::Relaxed) => *watch.lock() = Some(guard),
+                    Ok(_) => {}
+                    Err(err) => log::debug!("search: cannot watch {}: {err}", spec.root.display()),
+                }
+            }
         });
     if let Err(err) = spawned {
         log::error!("failed to spawn search walker thread: {err}");
@@ -1105,6 +1136,49 @@ mod tests {
         // Blank query shows nothing.
         let g = svc.set_query("", Clock::default());
         assert!(settle(&rx, g).hits.is_empty());
+    }
+
+    /// #1216: what appears below the root after the walk (here and in a subfolder) is found by
+    /// the next search started in the box; with nothing changed, or while one search is typed,
+    /// the walk is reused.
+    #[test]
+    fn a_new_search_walks_again_once_the_folder_changed() {
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\p", vec![dir("sub"), file("a.png")]);
+        fs.insert_dir(r"C:\p\sub", vec![file("b.png")]);
+        let (sink, rx) = collect();
+        let svc = SearchService::new(Arc::clone(&fs) as Arc<dyn Fs>, sink);
+        let root = Path::new(r"C:\p");
+        let g = svc.start(root.to_path_buf(), false, "png", Clock::default());
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", r"sub\b.png"]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while fs.watcher_count(root) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(fs.watcher_count(root), 1, "the root is watched once walked");
+
+        // Nothing changed: a new search reuses the walk.
+        let listed = fs.read_dir_calls();
+        settle(&rx, svc.set_query("", Clock::default()));
+        let g = svc.set_query("png", Clock::default());
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", r"sub\b.png"]);
+        assert_eq!(fs.read_dir_calls(), listed, "no rewalk");
+
+        // Added to what each folder holds.
+        fs.insert_dir(r"C:\p", vec![file("new.png")]);
+        fs.insert_dir(r"C:\p\sub", vec![file("c.png")]);
+        fs.emit_changed(root, &["new.png"]);
+        // Still typing the same search: no rewalk on each key.
+        let g = svc.set_query("pn", Clock::default());
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", r"sub\b.png"]);
+        assert_eq!(fs.read_dir_calls(), listed, "no rewalk while typing");
+        // A new search: walked again, the new items found.
+        settle(&rx, svc.set_query("", Clock::default()));
+        let g = svc.set_query("png", Clock::default());
+        assert_eq!(
+            sorted(&settle(&rx, g)),
+            ["a.png", "new.png", r"sub\b.png", r"sub\c.png"]
+        );
     }
 
     /// #217: Chinese names are found by their pinyin, full or initials, Simplified and
