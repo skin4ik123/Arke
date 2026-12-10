@@ -69,7 +69,7 @@ pub fn file_kind(entry: &Entry) -> FileKind {
 pub fn kind_for_extension(ext: &str) -> FileKind {
     match ext {
         "png" | "jpg" | "jpeg" | "jfif" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico"
-        | "svg" | "heic" | "heif" | "avif" | "psd" => FileKind::Image,
+        | "cur" | "svg" | "heic" | "heif" | "avif" | "psd" => FileKind::Image,
         // Camera raw files (#333), shown by the preview they carry.
         ext if crate::raw::is_raw_extension(ext) => FileKind::Image,
         "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "flv" | "m4v" | "mpg" | "mpeg" => {
@@ -547,14 +547,27 @@ pub fn can_read_photo_header(entry: &Entry) -> bool {
             || crate::raw::is_raw_extension(entry.extension()))
 }
 
-/// Formats we can decode in Rust for thumbnails (`.ico` uses the system icon).
+/// An SVG is text; one bigger than this is mostly an embedded picture or a hostile file, so it
+/// gets the type icon.
+pub const MAX_SVG_SOURCE: u64 = 8 * 1024 * 1024;
+
+/// Whether `ext` (lowercase, no dot) is SVG, which the app draws as vectors instead of decoding.
+pub fn is_svg_extension(ext: &str) -> bool {
+    ext == "svg"
+}
+
+/// Formats we can draw for thumbnails in Rust (`.ico` uses the system icon). `.cur` has the layout
+/// of `.ico` apart from its type field, and SVG is drawn by the app.
 pub fn can_thumbnail(entry: &Entry) -> bool {
+    let ext = entry.extension();
     entry.kind == EntryKind::File
         // Thumbnailing cloud placeholders would download every photo in the folder.
         && !entry.is_cloud_placeholder()
         && entry.size > 0
         && entry.size <= MAX_THUMBNAIL_SOURCE
-        && is_decodable_image_extension(entry.extension())
+        && (is_decodable_image_extension(ext)
+            || ext == "cur"
+            || (is_svg_extension(ext) && entry.size <= MAX_SVG_SOURCE))
 }
 
 #[cfg(test)]
@@ -971,7 +984,19 @@ mod tests {
         assert!(can_thumbnail(&file("a.png", 10)));
         assert!(!can_thumbnail(&file("a.png", 0)));
         assert!(!can_thumbnail(&file("a.png", MAX_THUMBNAIL_SOURCE + 1)));
-        assert!(!can_thumbnail(&file("a.svg", 10)));
         assert!(!can_thumbnail(&file("a.ico", 10)));
+    }
+
+    #[test]
+    fn svg_and_cur_get_thumbnails() {
+        assert!(can_thumbnail(&file("a.svg", 10)));
+        assert!(can_thumbnail(&file("A.SVG", MAX_SVG_SOURCE)));
+        assert!(!can_thumbnail(&file("a.svg", MAX_SVG_SOURCE + 1)));
+        assert!(can_thumbnail(&file("arrow.cur", 4000)));
+        assert_eq!(file_kind(&file("arrow.cur", 1)), FileKind::Image);
+        assert!(!wants_system_icon(&file("arrow.cur", 1)));
+        assert!(!wants_type_icon(&file("arrow.cur", 1)));
+        // Not one Windows is asked for when too big: the picture is the file's own.
+        assert!(!can_oversized_thumbnail(&file("arrow.cur", MAX_THUMBNAIL_SOURCE + 1)));
     }
 }
