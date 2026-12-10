@@ -131,7 +131,8 @@ pub(crate) use ops::{changes_share_list, typing_problem};
 pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signal};
 pub(crate) use view::cells::RENAME_MAX_LINES;
 #[cfg(test)]
-pub(crate) use view::cells::{date_cell, location_box};
+pub(crate) use view::cells::date_cell;
+pub(crate) use view::cells::location_box;
 pub(crate) use view::cells::{entry_visual, kind_icon};
 pub(crate) use view::toasts::error_toast_keyed;
 

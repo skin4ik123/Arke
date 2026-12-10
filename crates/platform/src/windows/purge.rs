@@ -31,6 +31,7 @@ use crate::types::{ItemFailure, OpOutcome, OpProgress};
 
 use crate::error::PlatformError;
 
+mod access;
 mod walk;
 
 const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
@@ -238,9 +239,25 @@ pub(crate) fn purge_bin(
     let (owners, mut failed): (Vec<usize>, Vec<ItemFailure>) = failed.into_iter().unzip();
     crate::windows::fileops::explain(&mut failed);
     for (failure, ix) in failed.iter_mut().zip(owners) {
+        // Denied where the user has no permission to delete (#1218): it stays "access denied",
+        // which an administrator can do something about.
+        let refused = failure.reason == arke_core::failure::FailReason::AccessDenied
+            && access::lacks_permission(&arke_core::path::verbatim(&failure.path));
+        log::info!(
+            "purge: {} failed: {:?}{}",
+            failure.path.display(),
+            failure.reason,
+            if refused {
+                ", refused by its permissions"
+            } else {
+                ""
+            }
+        );
         failure.path = shown_path(&failure.path, &items[ix]);
         // Still denied after waiting: something holds it for the moment, not a missing permission.
-        failure.reason = arke_core::failure::in_recycle_bin(failure.reason);
+        if !refused {
+            failure.reason = arke_core::failure::in_recycle_bin(failure.reason);
+        }
     }
     match (cancelled, partial) {
         (true, None) if failed.is_empty() => Ok(OpOutcome::Cancelled),
