@@ -62,7 +62,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, MSG, MWMO_INPUTAVAILABLE,
+    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MWMO_INPUTAVAILABLE,
     MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SetWindowsHookExW,
     WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
@@ -85,6 +85,11 @@ const WIN_SEEN_MS: u32 = 1000;
 /// the hook (`LowLevelHooksTimeout` is 300 ms or more on current Windows, at most 1 s), so it is
 /// installed again. Below the timeout on purpose: a near miss costs only a reinstall.
 const LATE_MS: u32 = 200;
+/// No key event reaches a hook this late: Windows removes a hook that keeps it waiting for a few
+/// seconds at most. A time stamp further back than this is not lateness but a time stamp from
+/// elsewhere (a program that sends keys with a time of 0, which reads as late by the whole time
+/// since the PC started), and is not counted.
+const LATE_MAX_MS: u32 = 60_000;
 /// Installs at most this often for a late key or a request, so a PC so busy that every key is late
 /// doesn't reinstall (and log) on every key.
 const MIN_GAP_MS: u64 = 10_000;
@@ -251,10 +256,11 @@ pub(crate) fn decide(
 
 /// How late a key event reached the hook, when late enough to matter: `event` is the event's
 /// time stamp and `now` the tick count when the hook got it, both in the milliseconds of
-/// `GetTickCount`, which wrap after 49 days. A time stamp after `now` is not late.
+/// `GetTickCount`, which wrap after 49 days. A time stamp after `now` is not late, nor one more
+/// than [`LATE_MAX_MS`] before it.
 pub(crate) fn late_by(event: u32, now: u32) -> Option<u32> {
     let delay = now.wrapping_sub(event);
-    (LATE_MS..u32::MAX / 2).contains(&delay).then_some(delay)
+    (LATE_MS..=LATE_MAX_MS).contains(&delay).then_some(delay)
 }
 
 /// Why the hook thread installs the hook again.
@@ -688,7 +694,10 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         // SAFETY: plain Win32 call; reads the tick count.
         let now = unsafe { GetTickCount() };
         // Only how late, never which key: the thread reinstalls the hook after this returns.
-        if let Some(delay) = late_by(info.time, now) {
+        // Keys another program sends carry the time stamp it gave them, which says nothing of
+        // how late they reached the hook.
+        let injected = info.flags.0 & LLKHF_INJECTED.0 != 0;
+        if let Some(delay) = late_by(info.time, now).filter(|_| !injected) {
             LATE_BY.fetch_max(delay, Ordering::SeqCst);
         }
         let down = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
@@ -1121,6 +1130,15 @@ mod tests {
     fn a_time_stamp_after_now_is_not_late() {
         assert_eq!(late_by(1_005, 1_000), None);
         assert_eq!(late_by(LATE_MS, 0), None);
+    }
+
+    /// A program that sends keys with a time of 0 made every key look as late as the PC had been
+    /// on (2.9 days in a reporter's log), so the hook was reinstalled over and over.
+    #[test]
+    fn a_time_stamp_from_long_ago_is_not_lateness() {
+        assert_eq!(late_by(0, 250_608_359), None);
+        assert_eq!(late_by(1_000, 1_000 + LATE_MAX_MS), Some(LATE_MAX_MS));
+        assert_eq!(late_by(1_000, 1_000 + LATE_MAX_MS + 1), None);
     }
 
     #[test]
