@@ -74,6 +74,7 @@ mod crashlog;
 mod desk;
 #[cfg(windows)]
 mod desk_host;
+mod disk_turns;
 mod explorer;
 mod external;
 mod finish_first;

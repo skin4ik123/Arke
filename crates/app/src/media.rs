@@ -17,8 +17,12 @@
 //! - System icons: 1 background thread (COM STA), only for `.exe`, `.lnk`, `.ico`, and folders'
 //!   custom icons from their `desktop.ini` (#274); the same read tells Windows' own folders
 //!   (Desktop, Downloads...) apart, which get Arke's icons for them (#915).
-//! - Both only on local fixed drives (cached per drive letter; the check itself runs in the
-//!   background).
+//! - Both only on local fixed drives (cached per drive letter, on unix per mount point; the check
+//!   itself runs in the background).
+//! - A big JPEG's thumbnail is often the preview its EXIF block carries, read with the file's
+//!   first 128 KB alone (`arke_core::thumbs::picture_thumbnail`). On a spinning disk the thumbnail
+//!   and folder picture threads read one file at a time ([`DiskTurns`]), still decoding side by
+//!   side.
 //! - The visible tab calls [`MediaStore::want`] every frame with visible items first; requests
 //!   scrolled away are dropped before work starts (`arke_core::loader`).
 //! - Decoded images have a small budget: least recently used ones are freed and removed from the GPU
@@ -51,6 +55,7 @@ use gpui::{
 };
 use parking_lot::Mutex;
 
+use crate::disk_turns::DiskTurns;
 use crate::explorer::Services;
 use crate::media_budget::{Decoded, Pins};
 use crate::shell::KnownFolder;
@@ -544,6 +549,9 @@ enum MediaEvent {
     /// time it's wanted (by then the host may start).
     Unavailable(MediaKey),
     LocalDisk(PathBuf, bool),
+    /// Unix: the mount points, as read now.
+    #[cfg(not(windows))]
+    Mounts(Vec<PathBuf>),
 }
 
 struct GlobalMedia(Entity<MediaStore>);
@@ -567,8 +575,25 @@ pub(crate) struct MediaStore {
     /// The loaders are told what is wanted at the end of the next frame even if it didn't change
     /// (the thumbnail host couldn't be asked, and may start now).
     resend: bool,
+    /// Whether each volume (by [`MediaStore::volume_of`]'s root) is a local disk.
     local_disk: HashMap<PathBuf, bool>,
     local_pending: HashSet<PathBuf>,
+    /// Reads for thumbnails and folder pictures take turns on a spinning disk, per volume.
+    #[cfg_attr(
+        windows,
+        expect(
+            dead_code,
+            reason = "kept for unix's new mount points; the loaders hold theirs"
+        )
+    )]
+    turns: Arc<DiskTurns>,
+    /// Unix: the mount points, the volumes thumbnails go by; `None` until they are first read
+    /// (in the background), the old list kept while they are read again.
+    #[cfg(not(windows))]
+    mount_points: Option<Vec<PathBuf>>,
+    /// Unix: the mount points are being read.
+    #[cfg(not(windows))]
+    mounts_pending: bool,
     /// Folders whose `desktop.ini` says they are one of Windows' own (#915), by path, as the
     /// latest read of it found. Only folders Windows made hold such a file, six per profile, so
     /// it stays small; it goes with the decoded images ([`MediaStore::drop_decoded`]).
@@ -579,13 +604,33 @@ pub(crate) struct MediaStore {
 }
 
 /// Drive root (`C:\`); `None` for UNC or relative paths (never thumbnailed).
-fn drive_root(path: &Path) -> Option<PathBuf> {
+#[cfg(windows)]
+pub(crate) fn drive_root(path: &Path) -> Option<PathBuf> {
     match path.components().next()? {
         Component::Prefix(p) if matches!(p.kind(), std::path::Prefix::Disk(_)) => Some(
             PathBuf::from(format!("{}\\", p.as_os_str().to_string_lossy())),
         ),
         _ => None,
     }
+}
+
+/// The mount point of `path` among `points`, the part a drive root is on Windows: the longest
+/// that contains it, a whole name at a time (`/mnt/hddx` isn't under `/mnt/hdd`). Path work only,
+/// so the UI thread may ask: `path` isn't resolved, so a link to another disk counts as on the
+/// link's. `None` for a relative path (never thumbnailed).
+#[cfg(not(windows))]
+pub(crate) fn mount_root(points: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    points
+        .iter()
+        .filter(|point| path.starts_with(point))
+        .max_by_key(|point| point.as_os_str().len())
+        .cloned()
+}
+
+/// Whether the disk of the volume at `root` seeks, for [`DiskTurns`]. Tests read side by side:
+/// their files are in memory.
+fn drive_seeks(root: &Path) -> bool {
+    !cfg!(test) && crate::platform::sys::drive_seeks(root)
 }
 
 /// Physical side a system icon drawn `logical` pixels wide on a display scaled by `scale` is
@@ -658,10 +703,16 @@ fn folder_look(
 
 /// The pictures on the icon of the folder `dir`, at `px`: one read of its listing, then the
 /// thumbnails of its first pictures (those the grid made for the same size are taken from the
-/// cache, the others made and kept for it), laid out by [`arke_core::folder_pictures::compose`].
+/// cache, the others made and kept for it, reading as the grid does: `picture_thumbnail`, taking
+/// turns on a spinning disk), laid out by [`arke_core::folder_pictures::compose`].
 /// `None` when it holds no picture. Reads the disk: background thread. Nothing is ever written
 /// but the thumbnail cache.
-fn folder_pictures(fs: &dyn arke_core::Fs, dir: &Path, px: u32) -> Option<Thumbnail> {
+fn folder_pictures(
+    fs: &dyn arke_core::Fs,
+    turns: &DiskTurns,
+    dir: &Path,
+    px: u32,
+) -> Option<Thumbnail> {
     #[cfg(test)]
     FOLDER_PICTURE_READS.lock().push(dir.to_path_buf());
     let listing = fs.read_dir(dir).ok()?;
@@ -679,7 +730,10 @@ fn folder_pictures(fs: &dyn arke_core::Fs, dir: &Path, px: u32) -> Option<Thumbn
         };
         // A big JPEG's EXIF preview when it is big enough, read with the file's first bytes alone.
         let photo = thumb_cache().load(&key, || {
-            picture_thumbnail(fs, &path, px.max(1), None).ok()?.ok()
+            let turn = turns.turn(&path);
+            picture_thumbnail(fs, &path, px.max(1), turn.as_deref())
+                .ok()?
+                .ok()
         });
         photos.extend(photo);
     }
@@ -884,8 +938,10 @@ impl MediaStore {
     #[expect(clippy::too_many_lines, reason = "one short loader per kind of media")]
     fn new(services: Services, cx: &mut Context<Self>) -> Self {
         let (tx, rx) = flume::unbounded::<MediaEvent>();
+        let turns = Arc::new(DiskTurns::new(drive_seeks));
         let thumbs = {
             let fs = Arc::clone(&services.fs);
+            let turns = Arc::clone(&turns);
             let tx = tx.clone();
             Loader::new("thumbnail", 3, move |key: &MediaKey| {
                 #[cfg(test)]
@@ -909,13 +965,18 @@ impl MediaStore {
                     None if raw => {
                         arke_core::thumbs::raw_thumbnail(fs.as_ref(), &key.path, key.px.max(1))
                     }
-                    // A picture: a big JPEG's EXIF preview when it is big enough, read alone
-                    // (128 KB instead of the whole photo, which a hard disk feels); otherwise the
-                    // whole file.
+                    // A picture: a big JPEG's EXIF preview when it is big enough, read alone;
+                    // otherwise the whole file. Reads of a spinning disk take turns.
                     None => {
-                        let thumb = picture_thumbnail(fs.as_ref(), &key.path, key.px.max(1), None)
-                            .ok()?
-                            .ok();
+                        let turn = turns.turn(&key.path);
+                        let thumb = picture_thumbnail(
+                            fs.as_ref(),
+                            &key.path,
+                            key.px.max(1),
+                            turn.as_deref(),
+                        )
+                        .ok()?
+                        .ok();
                         if thumb.is_none() {
                             // Too big to decode here (#824), or a kind of file the decoder doesn't
                             // know (#751): asked of Windows from now on.
@@ -1056,6 +1117,7 @@ impl MediaStore {
         };
         let folder_pictures = {
             let fs = Arc::clone(&services.fs);
+            let turns = Arc::clone(&turns);
             let tx = tx.clone();
             // Two at a time, and only the folders on screen and a page around them: the queue
             // forgets the rest when a view scrolls on, so a folder of thousands of subfolders is
@@ -1063,7 +1125,7 @@ impl MediaStore {
             // and keeps the plain folder icon, which is what it shows until then.
             Loader::new("folder-pictures", 2, move |key: &MediaKey| {
                 let thumb = thumb_cache().load(&key.thumb_key(), || {
-                    folder_pictures(fs.as_ref(), &key.path, key.px)
+                    folder_pictures(fs.as_ref(), &turns, &key.path, key.px)
                 });
                 if thumb.is_none() {
                     remember_no_preview(key);
@@ -1103,6 +1165,11 @@ impl MediaStore {
             resend: false,
             local_disk: HashMap::new(),
             local_pending: HashSet::new(),
+            turns,
+            #[cfg(not(windows))]
+            mount_points: None,
+            #[cfg(not(windows))]
+            mounts_pending: false,
             known: HashMap::new(),
             tx,
             _task: task,
@@ -1148,6 +1215,14 @@ impl MediaStore {
             MediaEvent::LocalDisk(root, local) => {
                 self.local_pending.remove(&root);
                 self.local_disk.insert(root, local);
+            }
+            #[cfg(not(windows))]
+            MediaEvent::Mounts(points) => {
+                self.mounts_pending = false;
+                // A point no longer mounted is checked again if something is mounted there.
+                self.local_disk.retain(|root, _| points.contains(root));
+                self.turns.set_mount_points(points.clone());
+                self.mount_points = Some(points);
             }
         }
         cx.notify();
@@ -1270,11 +1345,53 @@ impl MediaStore {
         })
     }
 
+    /// The volume `dir` is on, which thumbnails are allowed by: its drive root on Windows
+    /// ([`drive_root`]); elsewhere its mount point ([`mount_root`]) once the mount points are
+    /// read, `None` until then (they are read in the background, a redraw following). No system
+    /// call: the UI thread asks every frame.
+    #[cfg_attr(
+        windows,
+        expect(clippy::unused_self, reason = "the mount points are kept on unix only")
+    )]
+    fn volume_of(&mut self, dir: &Path) -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            drive_root(dir)
+        }
+        #[cfg(not(windows))]
+        {
+            if self.mount_points.is_none() && !self.mounts_pending {
+                self.read_mount_points();
+            }
+            mount_root(self.mount_points.as_deref()?, dir)
+        }
+    }
+
+    /// Unix: reads the mount points again, in the background; they replace the old ones when
+    /// read (`MediaEvent::Mounts`).
+    #[cfg(not(windows))]
+    fn read_mount_points(&mut self) {
+        self.mounts_pending = true;
+        let tx = self.tx.clone();
+        crate::platform::spawn_thread("mount-points", move || {
+            let _ = tx.send(MediaEvent::Mounts(crate::platform::sys::mount_points()));
+        });
+    }
+
+    /// Unix: the mount table changed (a disk or share mounted or unmounted): the mount points
+    /// are read again, so folders there get their thumbnails.
+    #[cfg(not(windows))]
+    pub(crate) fn mounts_changed(cx: &mut App) {
+        if let Some(store) = Self::existing(cx) {
+            store.update(cx, |store, _| store.read_mount_points());
+        }
+    }
+
     /// Whether this folder can get thumbnails and system icons. The first time a drive is seen this
     /// returns false, and a redraw follows once the background check finishes (drives are never
     /// probed on the UI thread).
     pub(crate) fn media_allowed(&mut self, dir: &Path) -> bool {
-        let Some(root) = drive_root(dir) else {
+        let Some(root) = self.volume_of(dir) else {
             return false;
         };
         if let Some(&local) = self.local_disk.get(&root) {
@@ -1300,8 +1417,8 @@ impl MediaStore {
     /// thumbnails on network locations" on). Still-probing locations count as not remote (redraws
     /// when done).
     pub(crate) fn known_remote(&mut self, dir: &Path) -> bool {
-        match drive_root(dir) {
-            // Drive letter: probed and not local (mapped network drive)
+        match self.volume_of(dir) {
+            // Drive letter or mount point: probed and not local (mapped network drive, share)
             Some(root) => self.local_disk.get(&root) == Some(&false),
             // \\server\share is always remote
             None => matches!(
@@ -1668,5 +1785,34 @@ mod folder_picture_tests {
         remember_no_preview(&before);
         assert!(at(1, 96).is_none(), "found to hold none: not read again");
         assert!(at(2, 96).is_some(), "until it changes");
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod mount_root_tests {
+    use super::mount_root;
+    use std::path::{Path, PathBuf};
+
+    /// A folder is on the deepest mount point containing it, whole names only.
+    #[test]
+    fn a_folder_is_on_the_longest_mount_point_holding_it() {
+        let points: Vec<PathBuf> = ["/", "/mnt/hdd", "/mnt/hdd/inner", "/proc"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let root = |path: &str| mount_root(&points, Path::new(path));
+        assert_eq!(root("/mnt/hdd/a"), Some(PathBuf::from("/mnt/hdd")));
+        assert_eq!(root("/mnt/hdd"), Some(PathBuf::from("/mnt/hdd")));
+        assert_eq!(root("/mnt/hdd/"), Some(PathBuf::from("/mnt/hdd")));
+        assert_eq!(root("/mnt/hddx"), Some(PathBuf::from("/")));
+        assert_eq!(
+            root("/mnt/hdd/inner/b"),
+            Some(PathBuf::from("/mnt/hdd/inner"))
+        );
+        assert_eq!(root("/home/me"), Some(PathBuf::from("/")));
+        // Not a local path: none, so nothing is thumbnailed there.
+        assert_eq!(root(r"C:\photos"), None);
+        assert_eq!(root("sftp://host/dir"), None);
+        assert_eq!(mount_root(&[], Path::new("/home")), None);
     }
 }

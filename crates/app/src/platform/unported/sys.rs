@@ -276,6 +276,12 @@ pub(crate) fn network_drive_roots() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Where file systems are mounted: not known here, so no folder gets thumbnails.
+#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+pub(crate) fn mount_points() -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Whether `path` is on the network: not told here, so not.
 pub(crate) fn is_network_path(_path: &Path) -> bool {
     false
