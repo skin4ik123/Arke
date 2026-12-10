@@ -10,7 +10,9 @@ use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions
 
 use crate::bench::Bench;
 use crate::explorer::Services;
-use crate::window_place::{default_window_size, later_window_bounds, restored_bounds};
+use crate::window_place::{
+    clear_of_open_windows, default_window_size, later_window_bounds, restored_bounds,
+};
 use crate::workspace::Workspace;
 use crate::{explorer, platform, session, settings, theme, update, workspace};
 
@@ -38,11 +40,14 @@ pub(crate) fn open_session_windows(
             let opened = cx.update(|cx| {
                 let path = saved.first_folder().cloned()?;
                 let restored = saved.place.and_then(|p| restored_bounds(p, cx));
+                // Windows saved at the same place (opened on top of each other before) open
+                // stepped apart.
+                let bounds = restored.map(|r| clear_of_open_windows(r.bounds, cx));
                 let start = WindowStart {
                     path,
                     default: false,
                     session: Some(saved.session),
-                    bounds: restored.map(|r| r.bounds),
+                    bounds,
                     display: restored.and_then(|r| r.display),
                     focus: false,
                 };

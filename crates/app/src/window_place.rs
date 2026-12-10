@@ -45,19 +45,74 @@ fn remembered_size(
 }
 
 /// Bounds for a window opened while another one exists: centered, in the remembered size
-/// ([`remembered_size`]). `None` for the first window, or without a remembered size: the default
-/// size.
+/// ([`remembered_size`]), and stepped down and right past any open window already there
+/// ([`clear_of_open_windows`]), so it never opens exactly on top of one. `None` for the first window, or without
+/// a remembered size: the default size.
 pub(crate) fn later_window_bounds(
     first_window: bool,
     remembered: Option<settings::WindowPlace>,
-    cx: &App,
+    cx: &mut App,
 ) -> Option<WindowBounds> {
     if first_window {
         return None;
     }
     let usable = cx.primary_display()?.visible_bounds().size;
     let size = remembered_size(remembered?, usable);
-    Some(WindowBounds::Windowed(Bounds::centered(None, size, cx)))
+    let centered = WindowBounds::Windowed(Bounds::centered(None, size, cx));
+    Some(clear_of_open_windows(centered, cx))
+}
+
+/// `bounds` (a window about to open), stepped past the open windows whose top-left corner is
+/// where its own is ([`cascade`]) on the screen it is on. A maximized window stays as it is.
+pub(crate) fn clear_of_open_windows(bounds: WindowBounds, cx: &mut App) -> WindowBounds {
+    let WindowBounds::Windowed(wanted) = bounds else {
+        return bounds;
+    };
+    let screen = cx
+        .displays()
+        .into_iter()
+        .find(|d| d.bounds().contains(&wanted.origin))
+        .or_else(|| main_display(cx));
+    let Some(area) = screen.map(|d| d.visible_bounds()) else {
+        return bounds;
+    };
+    let taken: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<crate::workspace::Workspace>())
+        .filter_map(|w| w.update(cx, |_, window, _| window.bounds().origin).ok())
+        .collect();
+    WindowBounds::Windowed(cascade(wanted, &taken, area))
+}
+
+/// How far each window of a cascade is from the one before it, across and down: about a title
+/// bar, as File Explorer steps its windows.
+const CASCADE_STEP: f32 = 32.;
+
+/// `bounds`, moved down and right by [`CASCADE_STEP`] while an open window's top-left corner
+/// (`taken`) is where its own is; back to the top-left of `area` (the usable screen) when a step
+/// would leave it.
+fn cascade(
+    bounds: Bounds<gpui::Pixels>,
+    taken: &[gpui::Point<gpui::Pixels>],
+    area: Bounds<gpui::Pixels>,
+) -> Bounds<gpui::Pixels> {
+    let near = |a: gpui::Point<gpui::Pixels>, b: gpui::Point<gpui::Pixels>| {
+        (a.x - b.x).abs() < px(2.) && (a.y - b.y).abs() < px(2.)
+    };
+    let step = gpui::point(px(CASCADE_STEP), px(CASCADE_STEP));
+    let mut placed = bounds;
+    // Bounded: a screen holds only so many steps, and as many windows can't all be open.
+    for _ in 0..=taken.len() {
+        if !taken.iter().any(|&t| near(t, placed.origin)) {
+            break;
+        }
+        placed.origin += step;
+        if placed.right() > area.right() || placed.bottom() > area.bottom() {
+            placed.origin = area.origin;
+        }
+    }
+    placed
 }
 
 /// Where a saved window opens again.
@@ -287,6 +342,31 @@ mod tests {
         let got = place_window(Some((source, 2.)), &[second], fresh, None).unwrap();
         assert_eq!(got.center(), source.center());
         assert!(second.contains(&got.origin));
+    }
+
+    /// A later window steps down and right past the windows already at its spot, back to the
+    /// screen's top-left once a step would leave the screen; a free spot is kept.
+    #[test]
+    fn later_windows_cascade_instead_of_covering_each_other() {
+        let area = screen(0., 40., 1600., 1160.);
+        let centered = screen(200., 190., 1200., 900.);
+        let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+        assert_eq!(cascade(centered, &[], area), centered);
+        assert_eq!(cascade(centered, &[at(10., 10.)], area), centered);
+        assert_eq!(
+            cascade(centered, &[at(200., 190.)], area),
+            screen(232., 222., 1200., 900.)
+        );
+        assert_eq!(
+            cascade(centered, &[at(232., 222.), at(200.5, 190.)], area),
+            screen(264., 254., 1200., 900.)
+        );
+        // Off the bottom of the screen: back to its top-left corner.
+        let low = screen(200., 290., 1200., 900.);
+        assert_eq!(
+            cascade(low, &[at(200., 290.)], area),
+            screen(0., 40., 1200., 900.)
+        );
     }
 
     /// Later windows open at the remembered size, never larger than the usable screen and never
