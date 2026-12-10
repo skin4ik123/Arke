@@ -450,8 +450,8 @@ impl PreviewPane {
                     notify |= play.state != state;
                     play.state = state;
                 }
-                (Report::Error { text, .. }, _) => {
-                    log::info!("video {}: {text}", view.path.display());
+                // Already logged by the session's thread (`video_host.rs`).
+                (Report::Error { .. }, _) => {
                     failed = true;
                     break;
                 }
