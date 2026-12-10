@@ -506,6 +506,8 @@ struct FakeShell {
     ejects: Mutex<Vec<PathBuf>>,
     /// Drives handed to Windows' own eject (`eject_with_windows`), in order.
     windows_ejects: Mutex<Vec<PathBuf>>,
+    /// The shell has no eject of its own to offer, as on Linux (`ejects_with_windows`).
+    no_windows_eject: std::sync::atomic::AtomicBool,
     /// Drives handed to File Explorer (`hand_drive_to_explorer`).
     pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
     /// Texts the fake shell knows as places that aren't file-system folders (`is_namespace_path`).
@@ -1650,6 +1652,12 @@ impl Shell for FakeShell {
     fn eject_with_windows(&self, root: &Path) -> Result<(), ShellError> {
         self.windows_ejects.lock().push(root.to_path_buf());
         Ok(())
+    }
+
+    fn ejects_with_windows(&self) -> bool {
+        !self
+            .no_windows_eject
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {

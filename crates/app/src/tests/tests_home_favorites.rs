@@ -465,3 +465,48 @@ fn a_failed_eject_from_home_is_said_on_home(cx: &mut TestAppContext) {
     assert_eq!(*shell.windows_ejects.lock(), [PathBuf::from(r"E:\")]);
     assert_eq!(shell.ejects.lock().len(), 2, "Arke didn't try again itself");
 }
+
+/// Where the shell has no eject of its own to hand a drive in use over to (Linux: udisks only
+/// says it is busy), the notice offers Retry alone, never "Eject with Windows".
+#[gpui::test]
+fn a_drive_in_use_offers_only_retry_without_a_system_eject(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", vec![dir("a")]);
+    fs.insert_dir(r"E:\", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .no_windows_eject
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    shell.extra_places.lock().push(Place {
+        label: "USB Drive (E:)".into(),
+        path: PathBuf::from(r"E:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: Some((1, 2)),
+        },
+    });
+    shell.ejectable.lock().push(PathBuf::from(r"E:\"));
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\w")(v) && v.places.len() > 1
+    });
+    open_home(cx, false);
+    refresh(cx);
+    side_menus::right_click(cx, "home-card USB Drive (E:)");
+    side_menus::pick(cx, &t!("sidebar.eject"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cx.debug_bounds("toast-notice-action-0").is_none() {
+        assert!(Instant::now() < deadline, "the notice offers Retry");
+        refresh(cx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let labels = view.read_with(cx, |v, _| {
+        v.notice
+            .actions
+            .iter()
+            .map(|a| a.label.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(labels, [t!("toast.retry").into_owned()]);
+}

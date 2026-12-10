@@ -1441,6 +1441,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = root;
         Err(ShellError::Unsupported)
     }
+    /// Whether [`Self::eject_with_windows`] is there to offer for a drive in use: Windows' eject
+    /// asks itself what to do about the program holding the drive. Linux's desktops have no such
+    /// question to hand over to (udisks only says the drive is busy), so there a drive in use
+    /// offers Retry alone.
+    fn ejects_with_windows(&self) -> bool {
+        cfg!(windows)
+    }
     /// Windows "Choose another app" dialog, as Explorer opens it, with "Always" (saved by
     /// Windows itself, never by Arke). Background thread.
     fn choose_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
