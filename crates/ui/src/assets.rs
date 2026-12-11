@@ -201,6 +201,9 @@ icons![
     Link => "link",
     Compare => "compare",
     Workspaces => "workspaces",
+    // The desktop's menus: Share (the items), Display settings (the empty space)
+    Share => "share",
+    Monitor => "monitor",
     Explorer => "explorer",
     WindowStart => "window-start",
 ];

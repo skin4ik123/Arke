@@ -32,7 +32,9 @@ use windows::Win32::UI::Shell::{
     SWFO_NEEDDISPATCH, ShellWindows, StrRetToStrW,
 };
 use windows::Win32::UI::Shell::{
-    SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
+    FOLDERID_Desktop, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHBindToParent,
+    SHELLEXECUTEINFOW, SHGDN_FOREDITING, SHGDN_INFOLDER, SHGetKnownFolderPath, SHParseDisplayName,
+    ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor,
@@ -213,6 +215,88 @@ pub fn open(parsing: &str) -> bool {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     // SAFETY: the item id (only read) stays valid for the call.
     unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
+}
+
+/// Opens `uri` (`ms-settings:display`, a web address) with what handles it.
+pub fn open_uri(uri: &str) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let file = arke_core::wide(uri);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: plain Win32 call.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // SAFETY: `file` is NUL-terminated and outlives the call.
+    unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
+}
+
+/// The user's desktop folder (where new files and pasted ones go).
+pub fn desktop_folder() -> Option<PathBuf> {
+    // SAFETY: plain Win32 call; the returned string is ours to free (`take_string`).
+    let path = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }.ok()?;
+    take_string(path).map(PathBuf::from)
+}
+
+/// An item's parent folder and its id in it, for its names: the item parsed from `parsing` and
+/// bound to its parent in this process (the user's and the public desktop's items alike).
+fn in_parent(parsing: &str) -> Option<(IShellFolder, ItemId, *const ITEMIDLIST)> {
+    let name = arke_core::wide(parsing);
+    let mut id: *mut ITEMIDLIST = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated and outlives the call; `id` receives an id we free.
+    unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &raw mut id, 0, None) }.ok()?;
+    if id.is_null() {
+        return None;
+    }
+    let id = ItemId(ChildId(id));
+    let mut last: *mut ITEMIDLIST = std::ptr::null_mut();
+    // SAFETY: `id` is a full item id; `last` points into it (not ours to free), valid while `id`
+    // lives, which the caller keeps alongside.
+    let parent: IShellFolder = unsafe { SHBindToParent(id.0.0, Some(&raw mut last)) }.ok()?;
+    (!last.is_null()).then_some((parent, id, last.cast_const()))
+}
+
+/// A full item id, kept while its last part is used.
+struct ItemId(ChildId);
+
+/// The name an item is renamed from, as the shell edits it: without the extension when extensions
+/// are hidden.
+pub fn edit_name(parsing: &str) -> Option<String> {
+    let _com = Com::init().ok()?;
+    let (parent, _id, last) = in_parent(parsing)?;
+    display_name(&parent, last, SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FOREDITING.0))
+}
+
+/// Renames an item as the shell's desktop does (`new` is the edited name: the shell keeps a hidden
+/// extension). The item's parsing name after it, or why not.
+pub fn rename(parsing: &str, new: &str, owner: Option<WindowRef>) -> Result<String, String> {
+    let _com = Com::init().map_err(|e| e.to_string())?;
+    let (parent, _id, last) = in_parent(parsing).ok_or_else(|| "not found".to_owned())?;
+    let name = arke_core::wide(new);
+    let mut renamed: *mut ITEMIDLIST = std::ptr::null_mut();
+    // SAFETY: `last` is the item's id in `parent`; `name` is NUL-terminated; `renamed` receives an
+    // id we free. The owner window parents any message the shell shows (name taken, ...).
+    unsafe {
+        parent.SetNameOf(
+            owner.map(to_hwnd),
+            last,
+            PCWSTR(name.as_ptr()),
+            SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FOREDITING.0),
+            Some(&raw mut renamed),
+        )
+    }
+    .map_err(|e| e.message())?;
+    if renamed.is_null() {
+        return Ok(parsing.to_owned());
+    }
+    let renamed = ChildId(renamed);
+    Ok(display_name(&parent, renamed.0, SHGDN_FORPARSING).unwrap_or_else(|| parsing.to_owned()))
 }
 
 /// Gives `window` (Arke's desktop, a child of the shell's) the keyboard, as a click on the shell's

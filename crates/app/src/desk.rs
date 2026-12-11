@@ -7,7 +7,9 @@
 //! 11's shells, a child of Explorer's desktop view shows it as a top-level window does.
 
 mod items;
+mod menu;
 mod pick;
+mod rename;
 mod wallpaper;
 
 use std::collections::{HashMap, HashSet};
@@ -52,7 +54,11 @@ pub(crate) fn run() -> std::process::ExitCode {
     let app = application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);
-    app.run(move |cx: &mut App| open(view, cx));
+    app.run(move |cx: &mut App| {
+        // The rename box's editing keys (arrows, Backspace, Ctrl+A...).
+        crate::text_input::bind_keys(cx);
+        open(view, cx);
+    });
     std::process::ExitCode::SUCCESS
 }
 
@@ -109,6 +115,14 @@ impl Marquee {
 
 /// The desktop's window: wallpaper and items.
 struct Desk {
+    /// Windows' menus, file operations and Properties, as Arke uses them.
+    shell: Arc<dyn crate::shell::Shell>,
+    /// The shell's View and Sort by settings, as last read.
+    view_state: Option<shell_desk::ViewState>,
+    /// The open context menu.
+    menu: Option<menu::Menu>,
+    /// The item being renamed.
+    renaming: Option<rename::Renaming>,
     /// The shell's desktop view this window lies in, and this window.
     view: WindowRef,
     me: Option<WindowRef>,
@@ -121,6 +135,8 @@ struct Desk {
     icons: HashMap<String, Arc<RenderImage>>,
     /// The icons' side in physical pixels they were read at.
     icon_px: u32,
+    /// Physical pixels per logical one, as last drawn.
+    scale: f32,
     /// Where the view's client area starts on the virtual screen (physical pixels).
     origin: (i32, i32),
     focus: FocusHandle,
@@ -155,6 +171,7 @@ impl Desk {
         let origin = shell_desk::client_origin(view).unwrap_or((0, 0));
         let icon_px = (Geometry::new(&layout, scale).icon.as_f32() * scale.max(1.)).round() as u32;
         let this = Self {
+            scale,
             view,
             me,
             picture_sizes: vec![None; wallpaper.screens.len()],
@@ -173,6 +190,10 @@ impl Desk {
             hover_serial: 0,
             typed: (String::new(), None),
             keyboard_watch: None,
+            shell: Arc::new(crate::platform::SystemShell),
+            view_state: shell_desk::view_state(),
+            menu: None,
+            renaming: None,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
             keys_seen: 0,
             diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
@@ -271,6 +292,14 @@ impl Desk {
         let Some(layout) = shell_desk::layout() else {
             return;
         };
+        self.view_state = shell_desk::view_state();
+        // Icons of another size (View › Large icons...) are read again.
+        let icon_px =
+            (Geometry::new(&layout, self.scale).icon.as_f32() * self.scale.max(1.)).round() as u32;
+        if icon_px != self.icon_px {
+            self.icon_px = icon_px;
+            self.icons.clear();
+        }
         self.layout = layout;
         let names: HashSet<&str> = self
             .layout
@@ -282,6 +311,63 @@ impl Desk {
         self.icons.retain(|name, _| names.contains(name.as_str()));
         self.read_icons(cx);
         cx.notify();
+    }
+
+    /// Shift+F10 or the menu key: the menu of the selection at the item the keyboard is on, or of
+    /// the empty desktop when nothing is selected (`extended`: Shift held, the extra commands).
+    fn menu_from_keys(&mut self, extended: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let geometry = Geometry::new(&self.layout, window.scale_factor());
+        let order: Vec<&str> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.as_str())
+            .collect();
+        let chosen: Vec<String> = self
+            .pick
+            .in_order(&order)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let at = self
+            .pick
+            .cursor()
+            .and_then(|c| self.layout.items.iter().find(|i| i.parsing == c))
+            .filter(|_| !chosen.is_empty())
+            .map(|i| geometry.bounds(i).center());
+        match at {
+            Some(at) => self.open_menu(menu::Target::Items(chosen), at, extended, window, cx),
+            None => {
+                let at = gpui::point(px(32.), px(32.));
+                self.open_menu(menu::Target::Empty, at, extended, window, cx);
+            }
+        }
+    }
+
+    /// Alt+Enter: Windows' Properties of the selection.
+    fn properties_of_selection(&self, cx: &mut Context<Self>) {
+        let order: Vec<&str> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.as_str())
+            .collect();
+        let paths: Vec<PathBuf> = self
+            .pick
+            .in_order(&order)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let shell = Arc::clone(&self.shell);
+        let owner = self.me;
+        cx.background_executor()
+            .spawn(async move {
+                let _ = shell.show_properties(&paths, owner);
+            })
+            .detach();
     }
 
     /// Gives this window the keyboard (a click on it), the system's and GPUI's, and watches for
@@ -342,6 +428,8 @@ impl Desk {
     /// Left press on the empty desktop: the selection goes (unless Ctrl is held) and a marquee
     /// starts.
     fn press_empty(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
         self.keys_used = false;
         let toggle = event.modifiers.control;
@@ -395,6 +483,41 @@ impl Desk {
         }
     }
 
+    /// The keys that aren't moves: the rename box's and the menu's own first, then F2, Shift+F10
+    /// and the menu key, Alt+Enter. Whether the key was one of them.
+    fn command_key(
+        &mut self,
+        key: &str,
+        m: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // The rename box takes its own keys.
+        if self.renaming.is_some() {
+            return true;
+        }
+        if self.menu.is_some() && self.menu_key(key, window, cx) {
+            return true;
+        }
+        if key == "f2" && !m.control && !m.alt {
+            if let Some(name) = self.pick.cursor().map(str::to_owned)
+                && self.pick.is_selected(&name)
+            {
+                self.start_rename(&name, window, cx);
+            }
+            return true;
+        }
+        if (key == "f10" && m.shift) || key == "menu" || key == "contextmenu" || key == "apps" {
+            self.menu_from_keys(m.shift, window, cx);
+            return true;
+        }
+        if key == "enter" && m.alt {
+            self.properties_of_selection(cx);
+            return true;
+        }
+        false
+    }
+
     /// Keys on the desktop: arrows (Shift extends, Ctrl moves the keyboard only), Home and End,
     /// Enter opens, Ctrl+A, Ctrl+Space, Escape, F5 reads the desktop again, and letters go to the
     /// next item whose name starts so.
@@ -403,6 +526,9 @@ impl Desk {
         let keystroke = &event.keystroke;
         let m = keystroke.modifiers;
         let key = keystroke.key.as_str();
+        if self.command_key(key, m, window, cx) {
+            return;
+        }
         let order: Vec<String> = self.order().into_iter().map(str::to_owned).collect();
         let order: Vec<&str> = order.iter().map(String::as_str).collect();
         let cursor_ix = self
@@ -531,7 +657,9 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_menu_popups(cx);
         let scale = window.scale_factor().max(0.5);
+        self.scale = scale;
         let geometry = Geometry::new(&self.layout, scale);
         let focused = self.has_keyboard(window);
         let (r, g, b) = self.wallpaper.background;
@@ -561,6 +689,7 @@ impl Render for Desk {
                     ring: on_cursor && focused && self.keys_used,
                     whole_name: selected && on_cursor && focused,
                     fading: self.hover_fade(&item.parsing),
+                    rename: self.rename_box(&item.parsing),
                 };
                 let image = self.icons.get(&item.parsing).cloned();
                 Self::item_view(ix, item, image, geometry, look, cx)
@@ -596,10 +725,17 @@ impl Render for Desk {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_empty))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.commit_rename(window, cx);
                     this.take_keyboard(window, cx);
                     this.pick.clear();
-                    cx.notify();
+                    this.open_menu(
+                        menu::Target::Empty,
+                        event.position,
+                        event.modifiers.shift,
+                        window,
+                        cx,
+                    );
                 }),
             )
             .on_mouse_move(cx.listener(Self::pointer_moved))

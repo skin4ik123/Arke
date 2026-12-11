@@ -1,0 +1,1239 @@
+//! The desktop's context menus, drawn as Windows 11 draws its own (rounded, a row of labelled
+//! icon buttons on top), with everything Windows has in them: Windows' own menu for the items or
+//! the desktop's empty space, read out of process with the extensions (`Shell::shell_menu`), laid
+//! out in the menu itself instead of under "Show more options". The empty space's menu adds what
+//! the shell's desktop view has (View, Sort by, Refresh), Display settings and Personalize.
+//!
+//! Each level is a popup window of its own (`crate::popup`), as in the file list's menus; a
+//! submenu opens beside its row. The keys stay with the desktop's window.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, AnyWindowHandle, App, Bounds, Context, ElementId, Pixels, RenderImage,
+    SharedString, Task, WeakEntity, Window, canvas, div, img, prelude::*, px,
+};
+use rust_i18n::t;
+
+use super::Desk;
+use crate::assets::Icon;
+use crate::components::menu_row::MenuRow;
+use crate::platform::desk::{self as shell_desk, SortBy, ViewState, ViewSwitch};
+use crate::shell::{ShellMenu, ShellMenuEntry};
+use crate::theme::{self, UiFont as _};
+
+/// How long the pointer rests on a submenu's row before it opens (Windows' default).
+const SUBMENU_DELAY: Duration = Duration::from_millis(400);
+
+/// What a menu is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    /// The selected items (parsing names).
+    Items(Vec<String>),
+    /// The desktop's empty space.
+    Empty,
+}
+
+/// What a row does.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Act {
+    /// An entry of Windows' menu, by its number in the menu's session.
+    Windows(u32),
+    /// Rename the item (in place, on the desktop).
+    Rename,
+    /// Open the items (before Windows' menu came).
+    Open,
+    /// Windows' Properties of the items.
+    Properties,
+    /// View › icon size.
+    IconSize(i32),
+    /// View › a switch, to be set to the value.
+    Switch(ViewSwitch, bool),
+    /// Sort by, up or not.
+    Sort(SortBy, bool),
+    /// Read the desktop again.
+    Refresh,
+    /// Open a Settings page.
+    Settings(&'static str),
+}
+
+/// A row's mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Mark {
+    #[default]
+    None,
+    Check,
+    Dot,
+}
+
+/// A row of a level.
+#[derive(Clone)]
+pub(super) enum Row {
+    Line,
+    Item {
+        label: SharedString,
+        glyph: Option<Icon>,
+        image: Option<Arc<RenderImage>>,
+        shortcut: Option<SharedString>,
+        bold: bool,
+        mark: Mark,
+        enabled: bool,
+        act: Act,
+    },
+    Sub {
+        label: SharedString,
+        glyph: Option<Icon>,
+        image: Option<Arc<RenderImage>>,
+        enabled: bool,
+        rows: Vec<Row>,
+        /// Windows fills it only when it opens (`Shell::fill_shell_submenu`).
+        lazy: Option<u32>,
+    },
+}
+
+impl Row {
+    fn item(label: SharedString, glyph: Icon, act: Act) -> Self {
+        Self::Item {
+            label,
+            glyph: Some(glyph),
+            image: None,
+            shortcut: None,
+            bold: false,
+            mark: Mark::None,
+            enabled: true,
+            act,
+        }
+    }
+
+    fn marked(label: SharedString, mark: Mark, act: Act) -> Self {
+        Self::Item {
+            label,
+            glyph: None,
+            image: None,
+            shortcut: None,
+            bold: false,
+            mark,
+            enabled: true,
+            act,
+        }
+    }
+
+    fn with_shortcut(mut self, keys: &'static str) -> Self {
+        if let Self::Item { shortcut, .. } = &mut self {
+            *shortcut = Some(keys.into());
+        }
+        self
+    }
+
+    const fn is_line(&self) -> bool {
+        matches!(self, Self::Line)
+    }
+
+    fn enabled(&self) -> bool {
+        match self {
+            Self::Line => false,
+            Self::Item { enabled, .. } | Self::Sub { enabled, .. } => *enabled,
+        }
+    }
+}
+
+/// The row of icon buttons on top of an items' menu: cut, copy, rename, share, delete.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Strip {
+    cut: Option<Act>,
+    copy: Option<Act>,
+    rename: Option<Act>,
+    share: Option<Act>,
+    delete: Option<Act>,
+}
+
+impl Strip {
+    fn buttons(&self) -> [(Icon, SharedString, Option<Act>); 5] {
+        [
+            (Icon::Cut, t!("menu.cut").into(), self.cut.clone()),
+            (Icon::Copy, t!("menu.copy").into(), self.copy.clone()),
+            (Icon::Rename, t!("menu.rename").into(), self.rename.clone()),
+            (Icon::Share, t!("desk.share").into(), self.share.clone()),
+            (Icon::Trash, t!("menu.delete").into(), self.delete.clone()),
+        ]
+    }
+}
+
+/// An open level's window.
+struct LevelPopup {
+    path: Vec<usize>,
+    state: Rc<crate::popup::PopupState>,
+}
+
+/// An open context menu.
+pub(super) struct Menu {
+    serial: u64,
+    pub(super) target: Target,
+    /// Where it opens, in physical screen pixels.
+    at: (i32, i32),
+    /// Where the right-click was, in this window's physical pixels (some commands open there).
+    client_at: (i32, i32),
+    owner: AnyWindowHandle,
+    strip: Option<Strip>,
+    rows: Vec<Row>,
+    /// The open submenus: the row at each level.
+    open: Vec<usize>,
+    /// The row lit at each level.
+    lit: Vec<Option<usize>>,
+    popups: Vec<LevelPopup>,
+    opening: bool,
+    failed: bool,
+    group: crate::popup::Group,
+    /// Each drawn row's bounds in its level's window: (level, row).
+    geometry: Rc<RefCell<HashMap<(usize, usize), Bounds<Pixels>>>>,
+    /// Windows' menu, once read: invoked by its session, released if nothing is chosen.
+    session: Option<u64>,
+    /// A submenu about to open under the pointer.
+    pending: Option<Task<()>>,
+}
+
+impl Menu {
+    /// The rows of the level at `level` (0: the menu itself).
+    fn level(&self, level: usize) -> &[Row] {
+        let mut rows = self.rows.as_slice();
+        for &ix in self.open.iter().take(level) {
+            match rows.get(ix) {
+                Some(Row::Sub { rows: sub, .. }) => rows = sub,
+                _ => return &[],
+            }
+        }
+        rows
+    }
+
+    fn level_mut(&mut self, level: usize) -> Option<&mut Vec<Row>> {
+        let mut rows = &mut self.rows;
+        for &ix in self.open.iter().take(level) {
+            match rows.get_mut(ix) {
+                Some(Row::Sub { rows: sub, .. }) => rows = sub,
+                _ => return None,
+            }
+        }
+        Some(rows)
+    }
+}
+
+impl Desk {
+    /// Opens the menu for `target` at `position` (this window, logical pixels): the rows it can
+    /// show at once, then Windows' own when they are read.
+    pub(super) fn open_menu(
+        &mut self,
+        target: Target,
+        position: gpui::Point<Pixels>,
+        extended: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_menu(cx);
+        let scale = window.scale_factor();
+        let at = crate::popup::to_screen(window, position);
+        let client_at = (
+            (f32::from(position.x) * scale).round() as i32,
+            (f32::from(position.y) * scale).round() as i32,
+        );
+        let (strip, rows) = match &target {
+            Target::Items(_) => (
+                Some(Strip {
+                    rename: Some(Act::Rename),
+                    ..Strip::default()
+                }),
+                vec![
+                    Row::Item {
+                        label: t!("menu.open").into(),
+                        glyph: Some(Icon::Open),
+                        image: None,
+                        shortcut: Some("Enter".into()),
+                        bold: true,
+                        mark: Mark::None,
+                        enabled: true,
+                        act: Act::Open,
+                    },
+                    Row::Line,
+                    Row::item(t!("menu.properties").into(), Icon::Info, Act::Properties)
+                        .with_shortcut("Alt+Enter"),
+                ],
+            ),
+            Target::Empty => (None, self.empty_rows(&[])),
+        };
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.menu = Some(Menu {
+            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            target: target.clone(),
+            at,
+            client_at,
+            owner: window.window_handle(),
+            strip,
+            rows,
+            open: Vec::new(),
+            lit: vec![None],
+            popups: Vec::new(),
+            opening: false,
+            failed: false,
+            group: crate::popup::Group::default(),
+            geometry: Rc::default(),
+            session: None,
+            pending: None,
+        });
+        self.read_windows_menu(target, extended, cx);
+        cx.notify();
+    }
+
+    /// Reads Windows' menu for `target` off the UI thread and lays it into the open menu.
+    fn read_windows_menu(&self, target: Target, extended: bool, cx: &mut Context<Self>) {
+        let Some(serial) = self.menu.as_ref().map(|m| m.serial) else {
+            return;
+        };
+        let shell = Arc::clone(&self.shell);
+        let (paths, background): (Vec<PathBuf>, bool) = match &target {
+            Target::Items(names) => (names.iter().map(PathBuf::from).collect(), false),
+            Target::Empty => (shell_desk::desktop_folder().into_iter().collect(), true),
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let read = cx
+            .background_executor()
+            .spawn(async move { shell.shell_menu(&paths, background, extended).ok() });
+        cx.spawn(async move |this, cx| {
+            let menu = read.await;
+            let _ = this.update(cx, |this, cx| this.lay_in_windows_menu(serial, menu, cx));
+        })
+        .detach();
+    }
+
+    /// Windows' menu came: its entries go into the menu (the open menu `serial` only; a menu
+    /// closed meanwhile releases it).
+    fn lay_in_windows_menu(
+        &mut self,
+        serial: u64,
+        read: Option<ShellMenu>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(read) = read else {
+            return;
+        };
+        let Some(items) = self
+            .menu
+            .as_ref()
+            .filter(|m| m.serial == serial)
+            .map(|m| matches!(m.target, Target::Items(_)))
+        else {
+            self.shell.release_shell_menu(read.session);
+            return;
+        };
+        let mut strip = Strip {
+            rename: Some(Act::Rename),
+            ..Strip::default()
+        };
+        let mut properties = None;
+        let windows = windows_rows(&read.entries, true, &mut strip, &mut properties);
+        let rows = if items {
+            let mut rows = windows;
+            if let Some(properties) = properties {
+                rows.push(Row::Line);
+                rows.push(properties);
+            }
+            tidy(rows)
+        } else {
+            self.empty_rows(&windows)
+        };
+        if let Some(menu) = self.menu.as_mut() {
+            menu.session = Some(read.session);
+            menu.rows = rows;
+            if items {
+                menu.strip = Some(strip);
+            }
+            menu.open.clear();
+            menu.lit = vec![None];
+        }
+        cx.notify();
+    }
+
+    /// The empty space's rows: View, Sort by, Refresh, then Windows' entries (`windows`: Paste,
+    /// New, the extensions' commands), then Display settings and Personalize.
+    fn empty_rows(&self, windows: &[Row]) -> Vec<Row> {
+        let state = self.view_state.unwrap_or_default();
+        let size = |label: SharedString, px: i32| {
+            Row::marked(
+                label,
+                if state.icon_size == px {
+                    Mark::Dot
+                } else {
+                    Mark::None
+                },
+                Act::IconSize(px),
+            )
+        };
+        let switch = |label: SharedString, on: bool, switch: ViewSwitch| {
+            Row::marked(
+                label,
+                if on { Mark::Check } else { Mark::None },
+                Act::Switch(switch, !on),
+            )
+        };
+        let view = Row::Sub {
+            label: t!("menu.view").into(),
+            glyph: Some(Icon::ViewGrid),
+            image: None,
+            enabled: true,
+            rows: vec![
+                size(t!("desk.icons_large").into(), 96),
+                size(t!("desk.icons_medium").into(), 48),
+                size(t!("desk.icons_small").into(), 32),
+                Row::Line,
+                switch(
+                    t!("desk.auto_arrange").into(),
+                    state.auto_arrange,
+                    ViewSwitch::AutoArrange,
+                ),
+                switch(
+                    t!("desk.align_to_grid").into(),
+                    state.align_to_grid,
+                    ViewSwitch::AlignToGrid,
+                ),
+                Row::Line,
+                switch(
+                    t!("desk.show_icons").into(),
+                    state.show_icons,
+                    ViewSwitch::ShowIcons,
+                ),
+            ],
+            lazy: None,
+        };
+        let by = |label: SharedString, by: SortBy| {
+            let current = state.sort.filter(|(s, _)| *s == by);
+            Row::marked(
+                label,
+                if current.is_some() {
+                    Mark::Dot
+                } else {
+                    Mark::None
+                },
+                // Again on the same column turns the order around, as in the shell.
+                Act::Sort(by, current.is_none_or(|(_, up)| !up)),
+            )
+        };
+        let sort = Row::Sub {
+            label: t!("desk.sort_by").into(),
+            glyph: Some(Icon::Sort),
+            image: None,
+            enabled: true,
+            rows: vec![
+                by(t!("desk.sort_name").into(), SortBy::Name),
+                by(t!("desk.sort_size").into(), SortBy::Size),
+                by(t!("desk.sort_type").into(), SortBy::Type),
+                by(t!("desk.sort_modified").into(), SortBy::Modified),
+            ],
+            lazy: None,
+        };
+        let mut rows = vec![
+            view,
+            sort,
+            Row::item(t!("menu.refresh").into(), Icon::Refresh, Act::Refresh).with_shortcut("F5"),
+            Row::Line,
+        ];
+        rows.extend(windows.iter().cloned());
+        rows.push(Row::Line);
+        rows.push(Row::item(
+            t!("desk.display_settings").into(),
+            Icon::Monitor,
+            Act::Settings("ms-settings:display"),
+        ));
+        rows.push(Row::item(
+            t!("desk.personalize").into(),
+            Icon::Theme,
+            Act::Settings("ms-settings:personalization"),
+        ));
+        tidy(rows)
+    }
+
+    /// Closes the menu; Windows' menu is released when nothing was chosen from it.
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.menu.take() {
+            if let Some(session) = menu.session {
+                self.shell.release_shell_menu(session);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Runs `act` from the open menu, which closes first.
+    pub(super) fn run_act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.take() else {
+            return;
+        };
+        cx.notify();
+        let names = match &menu.target {
+            Target::Items(names) => names.clone(),
+            Target::Empty => Vec::new(),
+        };
+        let owner = self.me;
+        match act {
+            Act::Windows(id) => {
+                let Some(session) = menu.session else {
+                    return;
+                };
+                let shell = Arc::clone(&self.shell);
+                let at = menu.client_at;
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(err) = shell.invoke_shell_menu(session, id, at, owner) {
+                            log::warn!("desktop: a menu command failed: {err:?}");
+                        }
+                    })
+                    .detach();
+                return;
+            }
+            Act::Rename => {
+                if let Some(name) = names.first() {
+                    self.start_rename(name, window, cx);
+                }
+            }
+            Act::Open => self.open_selected(cx),
+            Act::Properties => {
+                let shell = Arc::clone(&self.shell);
+                let paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = shell.show_properties(&paths, owner);
+                    })
+                    .detach();
+            }
+            Act::IconSize(px) => self.change_view(cx, move || shell_desk::set_icon_size(px)),
+            Act::Switch(switch, on) => {
+                self.change_view(cx, move || shell_desk::set_view_switch(switch, on));
+            }
+            Act::Sort(by, up) => self.change_view(cx, move || shell_desk::sort_by(by, up)),
+            Act::Refresh => self.reload(cx),
+            Act::Settings(uri) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = shell_desk::open_uri(uri);
+                    })
+                    .detach();
+            }
+        }
+        if let Some(session) = menu.session {
+            self.shell.release_shell_menu(session);
+        }
+    }
+
+    /// Changes the shell's desktop view off the UI thread, then reads the desktop again.
+    fn change_view(&self, cx: &mut Context<Self>, change: impl FnOnce() -> bool + Send + 'static) {
+        let done = cx.background_executor().spawn(async move { change() });
+        cx.spawn(async move |this, cx| {
+            if done.await {
+                // The shell arranges its view first; then the layout is read.
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+            }
+            let _ = this.update(cx, |this, cx| this.reload(cx));
+        })
+        .detach();
+    }
+
+    /// The pointer rests on row `ix` of `level`: it lights; a submenu opens after a pause, a
+    /// deeper one closes.
+    fn rest_on(&mut self, level: usize, ix: usize, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        if menu.lit.len() <= level {
+            menu.lit.resize(level + 1, None);
+        }
+        menu.lit[level] = Some(ix);
+        let opens = matches!(
+            menu.level(level).get(ix),
+            Some(Row::Sub { enabled: true, .. })
+        );
+        if menu.open.get(level) == Some(&ix) {
+            menu.pending = None;
+            cx.notify();
+            return;
+        }
+        let serial = menu.serial;
+        menu.pending = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SUBMENU_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(menu) = this.menu.as_mut().filter(|m| m.serial == serial) {
+                    menu.open.truncate(level);
+                    if opens {
+                        this.open_submenu(level, ix, cx);
+                    }
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Opens the submenu of row `ix` of `level`, filling it from Windows first if it waits for
+    /// that.
+    fn open_submenu(&mut self, level: usize, ix: usize, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        menu.open.truncate(level);
+        let lazy = match menu.level(level).get(ix) {
+            Some(Row::Sub {
+                enabled: true,
+                lazy,
+                ..
+            }) => *lazy,
+            _ => return,
+        };
+        menu.open.push(ix);
+        menu.lit.truncate(level + 1);
+        menu.lit.push(None);
+        if let (Some(index), Some(session)) = (lazy, menu.session) {
+            let shell = Arc::clone(&self.shell);
+            let serial = menu.serial;
+            let path = menu.open.clone();
+            let fill = cx
+                .background_executor()
+                .spawn(async move { shell.fill_shell_submenu(session, index).ok() });
+            cx.spawn(async move |this, cx| {
+                let entries = fill.await.unwrap_or_default();
+                let _ = this.update(cx, |this, cx| {
+                    let Some(menu) = this.menu.as_mut().filter(|m| m.serial == serial) else {
+                        return;
+                    };
+                    let mut strip = Strip::default();
+                    let mut none = None;
+                    let rows = windows_rows(&entries, false, &mut strip, &mut none);
+                    let saved = std::mem::replace(&mut menu.open, path[..path.len() - 1].to_vec());
+                    if let Some(level_rows) = menu.level_mut(path.len() - 1)
+                        && let Some(Row::Sub {
+                            rows: sub, lazy, ..
+                        }) = level_rows.get_mut(path[path.len() - 1])
+                    {
+                        *sub = rows;
+                        *lazy = None;
+                    }
+                    menu.open = saved;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Keys while the menu is open. Whether the key was the menu's.
+    pub(super) fn menu_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(menu) = self.menu.as_mut() else {
+            return false;
+        };
+        let level = menu.open.len();
+        let rows = menu.level(level);
+        let count = rows.len();
+        let usable: Vec<usize> = (0..count).filter(|&i| rows[i].enabled()).collect();
+        let lit = menu.lit.get(level).copied().flatten();
+        let step = |forward: bool| -> Option<usize> {
+            if usable.is_empty() {
+                return None;
+            }
+            let at = lit.and_then(|l| usable.iter().position(|&u| u == l));
+            Some(match (at, forward) {
+                (None, true) => usable[0],
+                (None, false) => usable[usable.len() - 1],
+                (Some(p), true) => usable[(p + 1) % usable.len()],
+                (Some(p), false) => usable[(p + usable.len() - 1) % usable.len()],
+            })
+        };
+        match key {
+            "down" | "up" => {
+                let next = step(key == "down");
+                if menu.lit.len() <= level {
+                    menu.lit.resize(level + 1, None);
+                }
+                menu.lit[level] = next;
+            }
+            "right" => {
+                if let Some(ix) = lit {
+                    self.open_submenu(level, ix, cx);
+                    if let Some(menu) = self.menu.as_mut() {
+                        let first = menu.level(level + 1).iter().position(Row::enabled);
+                        if let Some(slot) = menu.lit.get_mut(level + 1) {
+                            *slot = first;
+                        }
+                    }
+                }
+            }
+            "left" => {
+                if level > 0 {
+                    menu.open.truncate(level - 1);
+                    menu.lit.truncate(level);
+                }
+            }
+            "escape" => {
+                if level > 0 {
+                    menu.open.truncate(level - 1);
+                    menu.lit.truncate(level);
+                } else {
+                    self.close_menu(cx);
+                }
+            }
+            "enter" | "space" => {
+                if let Some(ix) = lit {
+                    match rows.get(ix).cloned() {
+                        Some(Row::Item {
+                            act, enabled: true, ..
+                        }) => self.run_act(act, window, cx),
+                        Some(Row::Sub { enabled: true, .. }) => self.open_submenu(level, ix, cx),
+                        _ => {}
+                    }
+                }
+            }
+            _ => return true,
+        }
+        cx.notify();
+        true
+    }
+
+    /// The menu's windows: opens the levels that aren't open yet (outer first), after this
+    /// frame, since a popup draws its level as it opens.
+    pub(super) fn sync_menu_popups(&mut self, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        let open = &menu.open;
+        let still = menu
+            .popups
+            .iter()
+            .enumerate()
+            .take_while(|(level, popup)| *level <= open.len() && popup.path[..] == open[..*level])
+            .count();
+        menu.popups.truncate(still);
+        if menu.popups.len() > menu.open.len() || menu.opening || menu.failed {
+            return;
+        }
+        menu.opening = true;
+        let this = cx.weak_entity();
+        App::defer(cx, move |cx| Self::open_menu_popups(&this, cx));
+    }
+
+    fn open_menu_popups(this: &WeakEntity<Self>, cx: &mut App) {
+        while let Ok(Some((serial, path, owner, anchor, group))) =
+            this.update(cx, |this, _| this.next_menu_popup())
+        {
+            let content: crate::popup::Content = {
+                let (this, path) = (this.clone(), path.clone());
+                Rc::new(move |max_h, _, cx| {
+                    this.update(cx, |this, cx| this.menu_panel(serial, &path, max_h, cx))
+                        .ok()
+                        .flatten()
+                })
+            };
+            let dismiss: crate::popup::Dismiss = {
+                let this = this.clone();
+                Rc::new(move |cx| {
+                    let _ = this.update(cx, |this, cx| this.close_menu(cx));
+                })
+            };
+            let state = crate::popup::open(owner, anchor, &group, content, dismiss, true, cx);
+            let kept = this
+                .update(cx, |this, _| {
+                    let Some(menu) = this.menu.as_mut().filter(|m| m.serial == serial) else {
+                        return false;
+                    };
+                    let Some(state) = state else {
+                        menu.failed = true;
+                        return false;
+                    };
+                    if menu.popups.len() != path.len() || !menu.open.starts_with(&path) {
+                        return false;
+                    }
+                    menu.popups.push(LevelPopup { path, state });
+                    true
+                })
+                .unwrap_or(false);
+            if !kept {
+                break;
+            }
+        }
+        let _ = this.update(cx, |this, _| {
+            if let Some(menu) = this.menu.as_mut() {
+                menu.opening = false;
+            }
+        });
+    }
+
+    /// The next level to open a window for: its menu, path, owner, place and group.
+    fn next_menu_popup(
+        &self,
+    ) -> Option<(
+        u64,
+        Vec<usize>,
+        AnyWindowHandle,
+        crate::popup::Anchor,
+        crate::popup::Group,
+    )> {
+        let menu = self.menu.as_ref()?;
+        let level = menu.popups.len();
+        let path = menu.open.get(..level)?.to_vec();
+        let anchor = match level.checked_sub(1) {
+            None => crate::popup::Anchor::At(menu.at.0, menu.at.1),
+            Some(parent) => {
+                let key = (parent, path[parent]);
+                let geometry = Rc::downgrade(&menu.geometry);
+                crate::popup::Anchor::Beside {
+                    parent: Rc::downgrade(&menu.popups[parent].state),
+                    row: Rc::new(move || geometry.upgrade()?.borrow().get(&key).copied()),
+                    pad: theme::s_4(),
+                }
+            }
+        };
+        Some((menu.serial, path, menu.owner, anchor, menu.group.clone()))
+    }
+
+    /// One level's panel, as Windows 11 draws a menu: rounded, the row of icon buttons on top of
+    /// an items' menu, then the rows. Fades in.
+    fn menu_panel(
+        &mut self,
+        serial: u64,
+        path: &[usize],
+        max_h: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let menu = self
+            .menu
+            .as_ref()
+            .filter(|m| m.serial == serial && m.open.starts_with(path))?;
+        let level = path.len();
+        let rows = menu.level(level);
+        let lit = menu.lit.get(level).copied().flatten();
+        let open_here = menu.open.get(level).copied();
+        let owner = Some(menu.owner);
+        let marks = rows
+            .iter()
+            .any(|r| matches!(r, Row::Item { mark, .. } if *mark != Mark::None));
+        let strip = (level == 0).then(|| menu.strip.clone()).flatten();
+        let geometry = Rc::clone(&menu.geometry);
+        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + 1);
+        if let Some(strip) = strip {
+            children.push(Self::strip_view(&strip, owner, cx));
+        }
+        let shape = RowShape {
+            level,
+            lit,
+            open_here,
+            marks,
+            owner,
+            geometry: &geometry,
+        };
+        for (ix, row) in rows.iter().enumerate() {
+            children.push(Self::row_element(row, ix, &shape, cx));
+        }
+        let id = path
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(".");
+        Some(
+            div()
+                .id(("desk-menu", level))
+                .occlude()
+                .min_w(theme::scaled_px(260.))
+                .max_w(theme::scaled_px(440.))
+                .max_h(max_h)
+                .flex()
+                .flex_col()
+                .py(theme::s_4())
+                .rounded(theme::r_12())
+                .bg(theme::overlay())
+                .shadow(theme::elev_menu())
+                .ui_font()
+                .text_size(theme::fs_14())
+                .text_color(theme::text())
+                .child(
+                    div()
+                        .id(("desk-menu-rows", level))
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(children),
+                )
+                .with_animation(
+                    ElementId::Name(format!("desk-menu-{serial}-{id}").into()),
+                    crate::motion::menu_enter(),
+                    crate::motion::fade_in,
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// One row of a level: a line, a command, or a submenu's row.
+    fn row_element(
+        row: &Row,
+        ix: usize,
+        shape: &RowShape<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let level = shape.level;
+        match row {
+            Row::Line => div()
+                .h(px(1.))
+                .my(theme::s_4())
+                .mx(theme::s_8())
+                .bg(theme::line())
+                .into_any_element(),
+            Row::Item {
+                label,
+                glyph,
+                image,
+                shortcut,
+                bold,
+                mark,
+                enabled,
+                act,
+            } => {
+                let act = act.clone();
+                let mut r = MenuRow::new(("desk-menu-row", level * 1000 + ix), label.clone())
+                    .marks(shape.marks)
+                    .checked(*mark != Mark::None)
+                    .bold(*bold)
+                    .disabled(!*enabled)
+                    .highlighted(shape.lit == Some(ix))
+                    .on_hover(crate::popup::listener_in(
+                        owner,
+                        cx,
+                        move |this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.rest_on(level, ix, cx);
+                            }
+                        },
+                    ))
+                    .on_click(crate::popup::listener_in(
+                        owner,
+                        cx,
+                        move |this, _: &gpui::ClickEvent, window, cx| {
+                            this.run_act(act.clone(), window, cx);
+                        },
+                    ));
+                r = row_look(r, *glyph, image.clone());
+                if let Some(keys) = shortcut {
+                    r = r.shortcut(keys.clone());
+                }
+                measured(r.into_div(), shape.geometry, (level, ix))
+            }
+            Row::Sub {
+                label,
+                glyph,
+                image,
+                enabled,
+                ..
+            } => {
+                let r = MenuRow::new(("desk-menu-row", level * 1000 + ix), label.clone())
+                    .marks(shape.marks)
+                    .disabled(!*enabled)
+                    .highlighted(shape.lit == Some(ix) || shape.open_here == Some(ix))
+                    .submenu(false)
+                    .on_hover(crate::popup::listener_in(
+                        owner,
+                        cx,
+                        move |this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.rest_on(level, ix, cx);
+                            }
+                        },
+                    ))
+                    .on_click(crate::popup::listener_in(
+                        owner,
+                        cx,
+                        move |this, _: &gpui::ClickEvent, _, cx| {
+                            this.open_submenu(level, ix, cx);
+                        },
+                    ));
+                measured(
+                    row_look(r, *glyph, image.clone()).into_div(),
+                    &geometry,
+                    (level, ix),
+                )
+            }
+        }
+    }
+
+    /// The row of labelled icon buttons on top of an items' menu, as Windows 11's (labelled, so
+    /// what each does reads at once).
+    fn strip_view(
+        strip: &Strip,
+        owner: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .mx(theme::s_4())
+            .mb(theme::s_4())
+            .pb(theme::s_4())
+            .border_b_1()
+            .border_color(theme::line())
+            .flex()
+            .gap(theme::s_2())
+            .children(
+                strip
+                    .buttons()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, (glyph, label, act))| {
+                        let enabled = act.is_some();
+                        div()
+                            .id(("desk-menu-action", ix))
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(theme::s_2())
+                            .py(theme::s_6())
+                            .rounded(theme::r_8())
+                            .text_size(theme::fs_12())
+                            .text_color(if enabled {
+                                theme::text_muted()
+                            } else {
+                                theme::text_disabled()
+                            })
+                            .when(enabled, |d| d.hover(|s| s.bg(theme::wash())))
+                            .child(
+                                gpui::svg()
+                                    .path(glyph.path())
+                                    .size(theme::icon_lg())
+                                    .text_color(if enabled {
+                                        if glyph == Icon::Trash {
+                                            theme::danger()
+                                        } else {
+                                            theme::text()
+                                        }
+                                    } else {
+                                        theme::text_disabled()
+                                    }),
+                            )
+                            .child(label)
+                            .when_some(act, |d, act| {
+                                d.on_click(crate::popup::listener_in(
+                                    owner,
+                                    cx,
+                                    move |this, _: &gpui::ClickEvent, window, cx| {
+                                        this.run_act(act.clone(), window, cx);
+                                    },
+                                ))
+                            })
+                            .into_any_element()
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+/// What every row of a level is drawn with.
+struct RowShape<'a> {
+    level: usize,
+    /// The row lit, and the row whose submenu is open.
+    lit: Option<usize>,
+    open_here: Option<usize>,
+    /// Some row has a mark: all leave room for one.
+    marks: bool,
+    owner: Option<AnyWindowHandle>,
+    geometry: &'a Rc<RefCell<HashMap<(usize, usize), Bounds<Pixels>>>>,
+}
+
+/// A row's picture: Windows' own icon for its entry, else the command's glyph.
+fn row_look(row: MenuRow, glyph: Option<Icon>, image: Option<Arc<RenderImage>>) -> MenuRow {
+    match (image, glyph) {
+        (Some(image), _) => row.icon_element(img(image).size(theme::icon()).flex_none()),
+        (None, Some(glyph)) => row.icon(glyph),
+        (None, None) => row,
+    }
+}
+
+/// A row that records where it was drawn, for its submenu to open beside it.
+fn measured(
+    row: gpui::Stateful<gpui::Div>,
+    geometry: &Rc<RefCell<HashMap<(usize, usize), Bounds<Pixels>>>>,
+    key: (usize, usize),
+) -> AnyElement {
+    let geometry = Rc::clone(geometry);
+    row.relative()
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    geometry.borrow_mut().insert(key, bounds);
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// Windows' menu entries as rows. On the top level, the commands the icon buttons do (cut, copy,
+/// rename, share, delete) go to `strip` and Properties to `properties` (it goes last).
+fn windows_rows(
+    entries: &[ShellMenuEntry],
+    top: bool,
+    strip: &mut Strip,
+    properties: &mut Option<Row>,
+) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry {
+            ShellMenuEntry::Separator => rows.push(Row::Line),
+            ShellMenuEntry::Item {
+                id,
+                verb,
+                label,
+                enabled,
+                checked,
+                default,
+                icon,
+                ..
+            } => {
+                let verb = verb.as_deref().map(str::to_ascii_lowercase);
+                if top && *enabled {
+                    match verb.as_deref() {
+                        Some("cut") => {
+                            strip.cut = Some(Act::Windows(*id));
+                            continue;
+                        }
+                        Some("copy") => {
+                            strip.copy = Some(Act::Windows(*id));
+                            continue;
+                        }
+                        Some("delete") => {
+                            strip.delete = Some(Act::Windows(*id));
+                            continue;
+                        }
+                        Some("rename") => continue,
+                        Some("windows.modernshare" | "share") => {
+                            strip.share = Some(Act::Windows(*id));
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                let row = Row::Item {
+                    label: label.clone().into(),
+                    glyph: None,
+                    image: icon.clone().and_then(crate::media::to_render_image),
+                    shortcut: None,
+                    bold: *default,
+                    mark: if *checked { Mark::Check } else { Mark::None },
+                    enabled: *enabled,
+                    act: Act::Windows(*id),
+                };
+                if top && verb.as_deref() == Some("properties") {
+                    *properties = Some(row);
+                } else {
+                    rows.push(row);
+                }
+            }
+            ShellMenuEntry::Submenu {
+                label,
+                enabled,
+                icon,
+                children,
+                lazy,
+                ..
+            } => rows.push(Row::Sub {
+                label: label.clone().into(),
+                glyph: None,
+                image: icon.clone().and_then(crate::media::to_render_image),
+                enabled: *enabled,
+                rows: windows_rows(children, false, strip, properties),
+                lazy: *lazy,
+            }),
+        }
+    }
+    tidy(rows)
+}
+
+/// No line first, last or twice in a row.
+fn tidy(rows: Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.is_line() && out.last().is_none_or(Row::is_line) {
+            continue;
+        }
+        out.push(row);
+    }
+    if out.last().is_some_and(Row::is_line) {
+        out.pop();
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: u32, verb: Option<&str>, label: &str) -> ShellMenuEntry {
+        ShellMenuEntry::Item {
+            id,
+            verb: verb.map(str::to_owned),
+            label: label.to_owned(),
+            access: None,
+            enabled: true,
+            checked: false,
+            default: false,
+            icon: None,
+        }
+    }
+
+    #[test]
+    fn the_icon_buttons_take_their_commands_and_properties_goes_last() {
+        let entries = vec![
+            item(1, Some("open"), "Open"),
+            item(2, Some("cut"), "Cut"),
+            item(3, Some("copy"), "Copy"),
+            ShellMenuEntry::Separator,
+            item(4, Some("properties"), "Properties"),
+            item(5, None, "Scan with antivirus"),
+            item(6, Some("delete"), "Delete"),
+            item(7, Some("rename"), "Rename"),
+        ];
+        let mut strip = Strip::default();
+        let mut properties = None;
+        let rows = windows_rows(&entries, true, &mut strip, &mut properties);
+        let labels: Vec<String> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Item { label, .. } | Row::Sub { label, .. } => label.to_string(),
+                Row::Line => "-".to_owned(),
+            })
+            .collect();
+        assert_eq!(labels, ["Open", "-", "Scan with antivirus"]);
+        assert_eq!(strip.cut, Some(Act::Windows(2)));
+        assert_eq!(strip.copy, Some(Act::Windows(3)));
+        assert_eq!(strip.delete, Some(Act::Windows(6)));
+        assert!(properties.is_some());
+    }
+
+    #[test]
+    fn lines_never_start_end_or_double() {
+        let rows = tidy(vec![
+            Row::Line,
+            Row::item("a".into(), Icon::Open, Act::Open),
+            Row::Line,
+            Row::Line,
+            Row::item("b".into(), Icon::Open, Act::Open),
+            Row::Line,
+        ]);
+        assert_eq!(rows.len(), 3);
+        assert!(rows[1].is_line());
+    }
+}

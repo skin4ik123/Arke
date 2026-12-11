@@ -99,8 +99,10 @@ pub(super) enum Chosen {
 }
 
 /// How an item looks now.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub(super) struct Look {
+    /// It is being renamed: the box in place of its label.
+    pub(super) rename: Option<gpui::Entity<crate::text_input::TextInput>>,
     pub(super) chosen: Chosen,
     /// The keyboard is on it, and keys were used: the ring shows.
     pub(super) ring: bool,
@@ -125,16 +127,6 @@ impl Desk {
         let name = item.parsing.clone();
         let (down_name, up_name, right_name, hover_name) =
             (name.clone(), name.clone(), name.clone(), name);
-        let label = |color: Rgba| {
-            div()
-                .w_full()
-                .text_size(theme::fs_12())
-                .line_height(px(LABEL_LINE))
-                .text_center()
-                .when(!look.whole_name, |d| d.line_clamp(2).text_ellipsis())
-                .text_color(color)
-                .child(item.name.clone())
-        };
         div()
             .id(("desk-item", ix))
             .group(group.clone())
@@ -166,21 +158,7 @@ impl Desk {
                     .into_any_element(),
                 None => div().size(geometry.icon).flex_none().into_any_element(),
             })
-            .child(
-                div()
-                    .mt(px(LABEL_GAP))
-                    .w_full()
-                    .relative()
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(1.))
-                            .left(px(1.))
-                            .w_full()
-                            .child(label(theme::desk_label_shadow())),
-                    )
-                    .child(label(theme::desk_label())),
-            )
+            .child(label_block(item, &look))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -196,8 +174,8 @@ impl Desk {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    this.right_press_item(&right_name, window, cx);
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.right_press_item(&right_name, event, window, cx);
                     cx.stop_propagation();
                 }),
             )
@@ -219,6 +197,11 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_menu(cx);
+        if self.renaming.as_ref().is_some_and(|r| r.parsing == name) {
+            return;
+        }
+        self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
         self.keys_used = false;
         let m = event.modifiers;
@@ -257,12 +240,37 @@ impl Desk {
 
     /// Right press on an item: it is selected unless it already is (the menu acts on the
     /// selection).
-    fn right_press_item(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn right_press_item(
+        &mut self,
+        name: &str,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
         if !self.pick.is_selected(name) {
             self.pick.select_only(name);
         }
-        cx.notify();
+        let order: Vec<&str> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.as_str())
+            .collect();
+        let chosen: Vec<String> = self
+            .pick
+            .in_order(&order)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        self.open_menu(
+            super::menu::Target::Items(chosen),
+            event.position,
+            event.modifiers.shift,
+            window,
+            cx,
+        );
     }
 
     /// The pointer came onto or left an item: leaving, its highlight fades out (as in the file
@@ -287,6 +295,49 @@ impl Desk {
             .find(|(item, _, left)| item == name && left.elapsed() < crate::motion::HOVER_FADE)
             .map(|(_, serial, _)| *serial)
     }
+}
+
+/// The label under an item's icon, white with a soft shadow (two lines and an ellipsis unless its
+/// whole name shows), or the rename box in its place.
+fn label_block(item: &DeskItem, look: &Look) -> AnyElement {
+    if let Some(input) = look.rename.clone() {
+        return div()
+            .mt(px(LABEL_GAP))
+            .w_full()
+            .px(px(1.))
+            .bg(theme::paper())
+            .border_1()
+            .border_color(theme::signal())
+            .text_size(theme::fs_12())
+            .text_color(theme::text())
+            .child(input)
+            .into_any_element();
+    }
+    let whole = look.whole_name;
+    let label = |color: Rgba| {
+        div()
+            .w_full()
+            .text_size(theme::fs_12())
+            .line_height(px(LABEL_LINE))
+            .text_center()
+            .when(!whole, |d| d.line_clamp(2).text_ellipsis())
+            .text_color(color)
+            .child(item.name.clone())
+    };
+    div()
+        .mt(px(LABEL_GAP))
+        .w_full()
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .top(px(1.))
+                .left(px(1.))
+                .w_full()
+                .child(label(theme::desk_label_shadow())),
+        )
+        .child(label(theme::desk_label()))
+        .into_any_element()
 }
 
 /// An item's hover highlight, laid over its selection: lit while the pointer is on the item
