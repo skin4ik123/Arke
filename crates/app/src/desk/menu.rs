@@ -27,8 +27,14 @@ use crate::platform::desk::{self as shell_desk, SortBy, ViewSwitch};
 use crate::shell::{ShellMenu, ShellMenuEntry};
 use crate::theme::{self, UiFont as _};
 
+/// The next menu's number.
+static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// How long the pointer rests on a submenu's row before it opens (Windows' default).
 const SUBMENU_DELAY: Duration = Duration::from_millis(400);
+
+/// Each drawn row's bounds in its level's window, by (level, row).
+type Geometry = Rc<RefCell<HashMap<(usize, usize), Bounds<Pixels>>>>;
 
 /// What a menu is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,7 +96,7 @@ pub(super) enum Row {
         glyph: Option<Icon>,
         image: Option<Arc<RenderImage>>,
         enabled: bool,
-        rows: Vec<Row>,
+        rows: Vec<Self>,
         /// Windows fills it only when it opens (`Shell::fill_shell_submenu`).
         lazy: Option<u32>,
     },
@@ -190,7 +196,7 @@ pub(super) struct Menu {
     failed: bool,
     group: crate::popup::Group,
     /// Each drawn row's bounds in its level's window: (level, row).
-    geometry: Rc<RefCell<HashMap<(usize, usize), Bounds<Pixels>>>>,
+    geometry: Geometry,
     /// Windows' menu, once read: invoked by its session, released if nothing is chosen.
     session: Option<u64>,
     /// A submenu about to open under the pointer.
@@ -264,7 +270,6 @@ impl Desk {
             ),
             Target::Empty => (None, self.empty_rows(&[])),
         };
-        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.menu = Some(Menu {
             serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             target: target.clone(),
@@ -508,11 +513,11 @@ impl Desk {
                     })
                     .detach();
             }
-            Act::IconSize(px) => self.change_view(cx, move || shell_desk::set_icon_size(px)),
+            Act::IconSize(px) => Self::change_view(cx, move || shell_desk::set_icon_size(px)),
             Act::Switch(switch, on) => {
-                self.change_view(cx, move || shell_desk::set_view_switch(switch, on));
+                Self::change_view(cx, move || shell_desk::set_view_switch(switch, on));
             }
-            Act::Sort(by, up) => self.change_view(cx, move || shell_desk::sort_by(by, up)),
+            Act::Sort(by, up) => Self::change_view(cx, move || shell_desk::sort_by(by, up)),
             Act::Refresh => self.reload(cx),
             Act::Settings(uri) => {
                 cx.background_executor()
@@ -528,7 +533,7 @@ impl Desk {
     }
 
     /// Changes the shell's desktop view off the UI thread, then reads the desktop again.
-    fn change_view(&self, cx: &mut Context<Self>, change: impl FnOnce() -> bool + Send + 'static) {
+    fn change_view(cx: &mut Context<Self>, change: impl FnOnce() -> bool + Send + 'static) {
         let done = cx.background_executor().spawn(async move { change() });
         cx.spawn(async move |this, cx| {
             if done.await {
@@ -537,7 +542,7 @@ impl Desk {
                     .timer(Duration::from_millis(150))
                     .await;
             }
-            let _ = this.update(cx, |this, cx| this.reload(cx));
+            let _ = this.update(cx, Self::reload);
         })
         .detach();
     }
@@ -743,7 +748,7 @@ impl Desk {
             let dismiss: crate::popup::Dismiss = {
                 let this = this.clone();
                 Rc::new(move |cx| {
-                    let _ = this.update(cx, |this, cx| this.close_menu(cx));
+                    let _ = this.update(cx, Self::close_menu);
                 })
             };
             let state = crate::popup::open(owner, anchor, &group, content, dismiss, true, cx);
@@ -1046,7 +1051,7 @@ struct RowShape<'a> {
     /// Some row has a mark: all leave room for one.
     marks: bool,
     owner: Option<AnyWindowHandle>,
-    geometry: &'a Rc<RefCell<HashMap<(usize, usize), Bounds<Pixels>>>>,
+    geometry: &'a Geometry,
 }
 
 /// A row's picture: Windows' own icon for its entry, else the command's glyph.
@@ -1061,7 +1066,7 @@ fn row_look(row: MenuRow, glyph: Option<Icon>, image: Option<Arc<RenderImage>>) 
 /// A row that records where it was drawn, for its submenu to open beside it.
 fn measured(
     row: gpui::Stateful<gpui::Div>,
-    geometry: &Rc<RefCell<HashMap<(usize, usize), Bounds<Pixels>>>>,
+    geometry: &Geometry,
     key: (usize, usize),
 ) -> AnyElement {
     let geometry = Rc::clone(geometry);

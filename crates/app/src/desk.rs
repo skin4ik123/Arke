@@ -431,12 +431,11 @@ impl Desk {
             .and_then(|c| self.layout.items.iter().find(|i| i.parsing == c))
             .filter(|_| !chosen.is_empty())
             .map(|i| geometry.bounds(i).center());
-        match at {
-            Some(at) => self.open_menu(menu::Target::Items(chosen), at, extended, window, cx),
-            None => {
-                let at = gpui::point(px(32.), px(32.));
-                self.open_menu(menu::Target::Empty, at, extended, window, cx);
-            }
+        if let Some(at) = at {
+            self.open_menu(menu::Target::Items(chosen), at, extended, window, cx);
+        } else {
+            let at = gpui::point(px(32.), px(32.));
+            self.open_menu(menu::Target::Empty, at, extended, window, cx);
         }
     }
 
