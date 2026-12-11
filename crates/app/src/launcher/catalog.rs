@@ -15,6 +15,9 @@ use crate::platform::desk::{self as shell_desk, ControlTask, RecentDocument, Sta
 /// The icons' side as read, in physical pixels (drawn at 32 and less).
 const ICON_PX: u32 = 48;
 
+/// How many icons are read before they show.
+const ICON_BATCH: usize = 6;
+
 /// How many documents opened lately are kept.
 const RECENT: usize = 8;
 
@@ -98,8 +101,8 @@ impl Catalog {
         self.icons.get(target).cloned()
     }
 
-    /// Reads the icons of `targets` that weren't asked for yet, on a thread of its own at
-    /// background priority.
+    /// Reads the icons of `targets` that weren't asked for yet, in that order, on a thread of its
+    /// own at background priority; they show as they come, a few at a time.
     pub(crate) fn want_icons(&mut self, targets: Vec<String>, cx: &mut Context<Self>) {
         let wanted: Vec<String> = targets
             .into_iter()
@@ -108,28 +111,33 @@ impl Catalog {
         if wanted.is_empty() {
             return;
         }
-        let (tx, rx) = flume::bounded(1);
+        let (tx, rx) = flume::unbounded();
         crate::platform::spawn_thread("launcher-icons", move || {
             if let Err(err) = crate::platform::sys::set_thread_background_priority() {
                 log::debug!("launcher icons: background priority refused: {err}");
             }
-            let read: Vec<(String, Arc<RenderImage>)> = wanted
-                .into_iter()
-                .filter_map(|target| {
-                    let pixels = shell_desk::file_icon(Path::new(&target), ICON_PX)?;
-                    Some((target, crate::media::to_render_image(pixels)?))
-                })
-                .collect();
-            let _ = tx.send(read);
+            for chunk in wanted.chunks(ICON_BATCH) {
+                let read: Vec<(String, Arc<RenderImage>)> = chunk
+                    .iter()
+                    .filter_map(|target| {
+                        let pixels = shell_desk::file_icon(Path::new(target), ICON_PX)?;
+                        Some((target.clone(), crate::media::to_render_image(pixels)?))
+                    })
+                    .collect();
+                if tx.send(read).is_err() {
+                    break;
+                }
+            }
         });
         cx.spawn(async move |this, cx| {
-            let Ok(read) = rx.recv_async().await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.icons.extend(read);
-                cx.notify();
-            });
+            while let Ok(read) = rx.recv_async().await {
+                let Ok(()) = this.update(cx, |this, cx| {
+                    this.icons.extend(read);
+                    cx.notify();
+                }) else {
+                    break;
+                };
+            }
         })
         .detach();
     }

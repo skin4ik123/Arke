@@ -204,8 +204,8 @@ pub(crate) struct Launcher {
     input: Entity<TextInput>,
     view: View,
     rows: Vec<Row>,
-    /// The lit row, among the rows that do something.
-    lit: usize,
+    /// The lit row, among the rows that do something: none until a search or an arrow key.
+    lit: Option<usize>,
     /// A command chosen once: chosen again, it is done.
     armed: Option<Command>,
     /// Files and folders found for the text, and the search under way.
@@ -254,7 +254,7 @@ impl Launcher {
             input,
             view: View::Home,
             rows: Vec::new(),
-            lit: 0,
+            lit: None,
             armed: None,
             found_files: Vec::new(),
             files_state: FilesState::Off,
@@ -272,7 +272,7 @@ impl Launcher {
     /// The text changed: a search, or back to what was shown before it.
     fn typed(&mut self, cx: &mut Context<Self>) {
         self.armed = None;
-        self.lit = 0;
+        self.lit = None;
         let query = self.query(cx);
         if query.is_empty() {
             if self.view == View::Search {
@@ -282,6 +282,8 @@ impl Launcher {
             self.searching = None;
         } else {
             self.view = View::Search;
+            // What Enter opens: the best match.
+            self.lit = Some(0);
             self.search_files(query, cx);
         }
         self.lay_out(cx);
@@ -323,7 +325,8 @@ impl Launcher {
             View::Search => self.search_rows(&query, cx),
         };
         let count = self.choosable().len();
-        self.lit = self.lit.min(count.saturating_sub(1));
+        self.lit = self.lit.map(|lit| lit.min(count.saturating_sub(1)));
+        // The icons, the first rows' first: they show as they are read, a few at a time.
         let targets: Vec<String> = self
             .rows
             .iter()
@@ -621,7 +624,7 @@ impl Launcher {
     fn up(&mut self, _: &LauncherUp, _: &mut Window, cx: &mut Context<Self>) {
         let count = self.choosable().len();
         if count > 0 {
-            self.lit = (self.lit + count - 1) % count;
+            self.lit = Some(self.lit.map_or(count - 1, |lit| (lit + count - 1) % count));
             cx.notify();
         }
     }
@@ -629,7 +632,7 @@ impl Launcher {
     fn down(&mut self, _: &LauncherDown, _: &mut Window, cx: &mut Context<Self>) {
         let count = self.choosable().len();
         if count > 0 {
-            self.lit = (self.lit + 1) % count;
+            self.lit = Some(self.lit.map_or(0, |lit| (lit + 1) % count));
             cx.notify();
         }
     }
@@ -644,7 +647,7 @@ impl Launcher {
             self.input.update(cx, |input, cx| input.set_text("", cx));
         } else if self.view != View::Home {
             self.view = View::Home;
-            self.lit = 0;
+            self.lit = None;
             self.lay_out(cx);
         } else {
             close(window, cx);
@@ -653,7 +656,11 @@ impl Launcher {
 
     /// Enter (or a click): the lit row's action; `admin`: as administrator.
     fn choose(&mut self, admin: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(&row) = self.choosable().get(self.lit) else {
+        let Some(&row) = self
+            .lit
+            .and_then(|lit| self.choosable().get(lit).copied())
+            .as_ref()
+        else {
             return;
         };
         let Some(Row::Item { action, .. }) = self.rows.get(row).cloned() else {
@@ -741,7 +748,7 @@ impl Launcher {
 
     fn show(&mut self, view: View, cx: &mut Context<Self>) {
         self.view = view;
-        self.lit = 0;
+        self.lit = None;
         self.armed = None;
         self.lay_out(cx);
     }
@@ -893,7 +900,7 @@ impl Launcher {
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         if let Some(lit) = this.choosable().iter().position(|&r| r == ix) {
-                            this.lit = lit;
+                            this.lit = Some(lit);
                             this.choose(false, window, cx);
                         }
                     }))
@@ -1064,7 +1071,7 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let lit_row = self.choosable().get(self.lit).copied();
+        let lit_row = self.lit.and_then(|lit| self.choosable().get(lit).copied());
         let rows: Vec<AnyElement> = self
             .rows
             .clone()
