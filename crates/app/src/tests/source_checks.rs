@@ -682,6 +682,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "what the integration API reports of each window; never drawn",
     ),
     ("brand.rs LARGE", "the logo, decoded once; never changes"),
+    (
+        "desk/menu.rs SERIAL",
+        "number counter telling the desktop's menus apart; never drawn",
+    ),
     ("brand.rs SMALL", "the logo, decoded once; never changes"),
     (
         "caption.rs CLOSE_EDGE_HOVERED",

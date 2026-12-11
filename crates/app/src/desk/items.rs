@@ -28,6 +28,8 @@ const LABEL_LINE: f32 = 16.;
 /// 1 px below the text).
 const BOX_TOP: f32 = 5.;
 const BOX_BOTTOM: f32 = 1.;
+/// How wide the rename box is at least (it is centered on the icon and may pass the cell).
+const RENAME_MIN_W: f32 = 170.;
 /// The icons' size when the shell's view doesn't say (Windows' "Medium icons").
 const MEDIUM_ICONS: i32 = 48;
 /// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
@@ -301,9 +303,12 @@ impl Desk {
 /// whole name shows), or the rename box in its place.
 fn label_block(item: &DeskItem, look: &Look) -> AnyElement {
     if let Some(input) = look.rename.clone() {
+        // Wider than the cell, centered on the icon, as the shell's box: a name fits as typed.
         return div()
             .mt(px(LABEL_GAP))
             .w_full()
+            .min_w(theme::scaled_px(RENAME_MIN_W))
+            .flex_none()
             .px(px(1.))
             .bg(theme::paper())
             .border_1()

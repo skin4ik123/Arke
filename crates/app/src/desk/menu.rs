@@ -201,6 +201,9 @@ pub(super) struct Menu {
     session: Option<u64>,
     /// A submenu about to open under the pointer.
     pending: Option<Task<()>>,
+    /// The pointer has moved since the menu opened: a row the menu opened under lights only
+    /// then, as in the file list's menus.
+    pointer_moved: bool,
 }
 
 impl Menu {
@@ -287,6 +290,7 @@ impl Desk {
             geometry: Rc::default(),
             session: None,
             pending: None,
+            pointer_moved: false,
         });
         self.read_windows_menu(target, extended, cx);
         cx.notify();
@@ -545,6 +549,18 @@ impl Desk {
             let _ = this.update(cx, Self::reload);
         })
         .detach();
+    }
+
+    /// Whether the pointer (at `at`, physical screen pixels) has left the point the menu opened at,
+    /// and remembers when it has.
+    fn pointer_moved_since_open(&mut self, at: (i32, i32)) -> bool {
+        let Some(menu) = self.menu.as_mut() else {
+            return false;
+        };
+        if !menu.pointer_moved && at != menu.at {
+            menu.pointer_moved = true;
+        }
+        menu.pointer_moved
     }
 
     /// The pointer rests on row `ix` of `level`: it lights; a submenu opens after a pause, a
@@ -825,9 +841,14 @@ impl Desk {
         let lit = menu.lit.get(level).copied().flatten();
         let open_here = menu.open.get(level).copied();
         let owner = Some(menu.owner);
-        let marks = rows
-            .iter()
-            .any(|r| matches!(r, Row::Item { mark, .. } if *mark != Mark::None));
+        // The column of marks and pictures shows when any row has one.
+        let marks = rows.iter().any(|r| match r {
+            Row::Item {
+                mark, glyph, image, ..
+            } => *mark != Mark::None || glyph.is_some() || image.is_some(),
+            Row::Sub { glyph, image, .. } => glyph.is_some() || image.is_some(),
+            Row::Line => false,
+        });
         let strip = (level == 0).then(|| menu.strip.clone()).flatten();
         let geometry = Rc::clone(&menu.geometry);
         let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + 1);
@@ -914,15 +935,12 @@ impl Desk {
                     .bold(*bold)
                     .disabled(!*enabled)
                     .highlighted(shape.lit == Some(ix))
-                    .on_hover(crate::popup::listener_in(
-                        shape.owner,
-                        cx,
-                        move |this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.rest_on(level, ix, cx);
-                            }
-                        },
-                    ))
+                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        let at = crate::popup::to_screen(window, window.mouse_position());
+                        if *hovered && this.pointer_moved_since_open(at) {
+                            this.rest_on(level, ix, cx);
+                        }
+                    }))
                     .on_click(crate::popup::listener_in(
                         shape.owner,
                         cx,
@@ -948,15 +966,12 @@ impl Desk {
                     .disabled(!*enabled)
                     .highlighted(shape.lit == Some(ix) || shape.open_here == Some(ix))
                     .submenu(false)
-                    .on_hover(crate::popup::listener_in(
-                        shape.owner,
-                        cx,
-                        move |this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.rest_on(level, ix, cx);
-                            }
-                        },
-                    ))
+                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        let at = crate::popup::to_screen(window, window.mouse_position());
+                        if *hovered && this.pointer_moved_since_open(at) {
+                            this.rest_on(level, ix, cx);
+                        }
+                    }))
                     .on_click(crate::popup::listener_in(
                         shape.owner,
                         cx,
