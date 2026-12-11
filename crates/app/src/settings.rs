@@ -1903,11 +1903,17 @@ fn read_at_start(path: &Path) -> (Settings, bool) {
 
 impl Settings {
     /// A first start's settings: the defaults, with what Prostor does differently from Arke
-    /// (docs/fork/ROADMAP.md, "Контекстное меню"): the context menu shows Windows' and other
-    /// programs' items in it, not under "Show more options". Settings read from a file keep what
-    /// the user chose.
+    /// (docs/fork/ROADMAP.md): its desktop and taskbar are on (what it is installed for), so it
+    /// keeps running and starts with Windows; the context menu shows Windows' and other
+    /// programs' items in it, not under "Show more options". The welcome page shows these ticked
+    /// and Settings › Integration turns each off. Settings read from a file keep what the user
+    /// chose.
     pub(crate) fn fresh() -> Self {
         Self {
+            own_desktop: true,
+            own_taskbar: true,
+            keep_running: true,
+            autostart: true,
             expand_more_options: true,
             ..Self::default()
         }
