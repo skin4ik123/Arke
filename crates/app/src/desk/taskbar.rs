@@ -64,6 +64,10 @@ const SETTLE: Duration = Duration::from_millis(1500);
 /// How long the pointer rests on a button before its windows are listed over it.
 const HOVER_OPEN: Duration = Duration::from_millis(450);
 
+/// How long files dragged over a button rest there before its window comes forward (to drop them
+/// into it), as on Windows' taskbar.
+const DRAG_RAISE: Duration = Duration::from_millis(600);
+
 /// How long a list opened by resting the pointer stays after the pointer left it and its button.
 const HOVER_CLOSE: Duration = Duration::from_millis(300);
 
@@ -371,6 +375,8 @@ pub(super) struct Bar {
     pressed_active: Option<WindowRef>,
     /// A list about to open for the button under the pointer.
     resting: Option<(GroupKey, Task<()>)>,
+    /// Files dragged over a button: its window comes forward after [`DRAG_RAISE`].
+    drag_resting: Option<(GroupKey, Task<()>)>,
     list: Option<List>,
     /// Where each button was drawn, in this window, for its list to open over it.
     drawn: Drawn,
@@ -405,6 +411,7 @@ impl Bar {
             on_top: true,
             pressed_active: None,
             resting: None,
+            drag_resting: None,
             list: None,
             drawn: Rc::default(),
             tray_places: Rc::default(),
@@ -1247,8 +1254,8 @@ impl Bar {
             });
         let drawn = Rc::clone(&self.drawn);
         let measured_key = key.clone();
-        let (click_key, hover_key, menu_key, middle_key) =
-            (key.clone(), key.clone(), key.clone(), key);
+        let (click_key, hover_key, menu_key, middle_key, drag_key) =
+            (key.clone(), key.clone(), key.clone(), key.clone(), key);
         div()
             .id(("taskbar-app", ix))
             .relative()
@@ -1297,7 +1304,47 @@ impl Bar {
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 this.hover_group(&hover_key, *hovered, window, cx);
             }))
+            .on_drag_move(cx.listener(
+                move |this, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                    let over = e.bounds.contains(&e.event.position);
+                    this.files_over(&drag_key, over, cx);
+                },
+            ))
             .into_any_element()
+    }
+
+    /// Files from another program are dragged over the button `key` (or left it): after
+    /// [`DRAG_RAISE`] its window comes forward, so they can be dropped into it.
+    fn files_over(&mut self, key: &GroupKey, over: bool, cx: &mut Context<Self>) {
+        let resting_here = self.drag_resting.as_ref().is_some_and(|(k, _)| k == key);
+        if !over {
+            if resting_here {
+                self.drag_resting = None;
+            }
+            return;
+        }
+        if resting_here {
+            return;
+        }
+        let window = {
+            let tasks = self.tasks.read(cx);
+            tasks
+                .groups
+                .iter()
+                .find(|g| &g.key == key)
+                .and_then(|g| tasks.windows_of(g).last().map(|w| w.window))
+        };
+        let Some(window) = window else {
+            return;
+        };
+        let wait = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAG_RAISE).await;
+            let _ = this.update(cx, |this, _| {
+                this.drag_resting = None;
+                shell_desk::bring_forward(window);
+            });
+        });
+        self.drag_resting = Some((key.clone(), wait));
     }
 
     /// "Side by side": the two windows used last, each on half of the screen.
