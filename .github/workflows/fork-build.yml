@@ -27,11 +27,40 @@ jobs:
           shared-key: fork-release
       - name: build
         shell: bash
+        # Prostor's own version, apart from Arke's (Settings › About, the installer).
+        env:
+          ARKE_VERSION: "0.1.0"
         run: cargo build --locked --release -p arke-app --bin prostor
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arke-exe
           path: target/release/prostor.exe
+          retention-days: 14
+
+  # Prostor's installer (Inno Setup, English and Russian), from the exe the build made.
+  installer:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arke-exe
+      - name: inno setup
+        shell: powershell
+        run: choco install innosetup -y --no-progress
+      - name: setup
+        shell: powershell
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          & $iscc /DAppVersion=0.1.0 /DArch=x64 "/DSourceExe=$PWD\prostor.exe" "/O$PWD\dist" installer\prostor.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prostor-setup
+          path: dist
           retention-days: 14
 
   # Arke's own desktop on Windows Server 2022 (Windows 10's shell) and 2025 (Windows 11's), as

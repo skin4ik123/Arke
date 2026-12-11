@@ -149,12 +149,13 @@ impl Machine {
     }
 }
 
-/// The installer's entry in Settings > Apps (`AppId` in `installer/arke.iss`).
-const SETUP_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3593FF9D-559F-4CAF-98F5-21A310C846D4}_is1";
+/// The installer's entry in Settings > Apps (`AppId` in `installer/prostor.iss`; Arke's is
+/// another, so removing one never touches the other).
+const SETUP_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{CE1CED47-0BA7-4B5A-95B5-8FEDBD83AFE2}_is1";
 
-/// Other copies of Arke this user has: installed by the installer (for this user or for all
-/// users), by winget or by Scoop, in the usual per-user folder, or running now in this session
-/// (a portable copy). They share the search service, the folder handler, saved passwords, the
+/// Other copies of Prostor this user has: installed by the installer (for this user or for all
+/// users), in the usual per-user folder, or running now in this session (a portable copy). An
+/// Arke (winget's, Scoop's, its installer's) is another program with its own folders, not a copy. They share the search service, the folder handler, saved passwords, the
 /// jump list and the data folders with this one. Only reads.
 pub(crate) fn other_copies(exe: &Path) -> Vec<PathBuf> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
@@ -164,35 +165,11 @@ pub(crate) fn other_copies(exe: &Path) -> Vec<PathBuf> {
         .filter_map(|root| {
             crate::platform::windows::read_reg_string(root, SETUP_UNINSTALL_KEY, "InstallLocation")
         })
-        .map(|dir| PathBuf::from(dir).join("arke.exe"))
+        .map(|dir| PathBuf::from(dir).join("prostor.exe"))
         .collect();
     if let Some(local) = env("LOCALAPPDATA") {
-        candidates.push(local.join(r"Programs\Arke\arke.exe"));
-        // winget's portable install: Packages\Koimsurai.Arke_<source>\arke.exe
-        if let Ok(dirs) = std::fs::read_dir(local.join(r"Microsoft\WinGet\Packages")) {
-            candidates.extend(
-                dirs.flatten()
-                    .filter(|d| {
-                        d.file_name()
-                            .to_string_lossy()
-                            .starts_with("Koimsurai.Arke_")
-                    })
-                    .map(|d| d.path().join("arke.exe")),
-            );
-        }
+        candidates.push(local.join(r"Programs\Prostor\prostor.exe"));
     }
-    let scoop_roots = [
-        env("SCOOP"),
-        env("SCOOP_GLOBAL"),
-        env("USERPROFILE").map(|p| p.join("scoop")),
-        env("ProgramData").map(|p| p.join("scoop")),
-    ];
-    candidates.extend(
-        scoop_roots
-            .into_iter()
-            .flatten()
-            .map(|root| root.join(r"apps\arke\current\arke.exe")),
-    );
     candidates.extend(running_copies());
     distinct_others(exe, candidates)
 }
@@ -209,8 +186,8 @@ fn distinct_others(exe: &Path, candidates: impl IntoIterator<Item = PathBuf>) ->
     out
 }
 
-/// The exes of Arke processes in this session (`arke*.exe`, not the search service, which runs
-/// in session 0 as `arke-indexd.exe`).
+/// The exes of Prostor processes in this session (`prostor*.exe`, not the search service, which
+/// runs in session 0 as `prostor-indexd.exe`).
 fn running_copies() -> Vec<PathBuf> {
     use windows::Win32::System::ProcessStatus::EnumProcesses;
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
@@ -240,7 +217,7 @@ fn running_copies() -> Vec<PathBuf> {
             let stem = path
                 .file_stem()
                 .map_or_default(|n| n.to_string_lossy().to_lowercase());
-            is_exe && stem.starts_with("arke") && stem != "arke-indexd"
+            is_exe && stem.starts_with("prostor") && stem != "prostor-indexd"
         })
         .collect()
 }
