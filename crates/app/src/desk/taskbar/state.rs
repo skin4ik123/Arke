@@ -31,6 +31,14 @@ const PINS_CHECK: Duration = Duration::from_secs(10);
 /// How often the network's reach and the sound are read for the quick settings button.
 const STATUS_CHECK: Duration = Duration::from_secs(2);
 
+/// How often the system drive's free room is looked at.
+const DISK_CHECK: Duration = Duration::from_mins(5);
+
+/// The system drive is short of room under this many bytes free, or under this share of it
+/// (Windows' updates alone want several gigabytes).
+const LOW_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+const LOW_PERCENT: u64 = 10;
+
 /// How many windows used last are remembered (for "Side by side").
 const RECENT: usize = 8;
 
@@ -50,6 +58,8 @@ pub(super) struct Tasks {
     pub(super) status: Status,
     /// The notification area's icons, in the order they came.
     pub(super) tray: Vec<TrayEntry>,
+    /// The system drive, when it is short of room: its root, free and total bytes.
+    pub(super) low_disk: Option<(PathBuf, u64, u64)>,
     /// Windows asking for attention, until they come to the front.
     pub(super) flashing: HashSet<WindowRef>,
     icons: HashMap<GroupKey, Arc<RenderImage>>,
@@ -72,6 +82,7 @@ impl Tasks {
             Self::follow_cover(cx),
             Self::follow_pins(cx),
             Self::follow_status(cx),
+            Self::follow_disk(cx),
         ];
         let mut this = Self {
             own: std::process::id(),
@@ -82,6 +93,7 @@ impl Tasks {
             recent: Vec::new(),
             status: Status::default(),
             tray: Vec::new(),
+            low_disk: None,
             flashing: HashSet::new(),
             icons: HashMap::new(),
             asked: HashSet::new(),
@@ -391,6 +403,40 @@ impl Tasks {
 }
 
 impl Tasks {
+    /// Looks at the system drive's free room every [`DISK_CHECK`], off the UI thread.
+    fn follow_disk(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let low = cx
+                    .background_executor()
+                    .spawn(async {
+                        let root = PathBuf::from(format!(
+                            "{}\\",
+                            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+                        ));
+                        let shell: &dyn crate::shell::Shell = &crate::platform::SystemShell;
+                        shell
+                            .disk_spaces(std::slice::from_ref(&root))
+                            .into_iter()
+                            .next()
+                            .and_then(|(root, (free, total))| {
+                                is_low(free, total).then_some((root, free, total))
+                            })
+                    })
+                    .await;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if this.low_disk != low {
+                        this.low_disk = low;
+                        cx.notify();
+                    }
+                }) else {
+                    break;
+                };
+                cx.background_executor().timer(DISK_CHECK).await;
+            }
+        })
+    }
+
     /// Reads the network's reach and the sound every [`STATUS_CHECK`], off the UI thread.
     fn follow_status(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
@@ -467,4 +513,23 @@ enum IconSource {
     Link(PathBuf),
     /// An app, and its program's file.
     App(crate::platform::desk::AppId, Option<PathBuf>),
+}
+
+/// Whether a drive with `free` of `total` bytes free is short of room.
+fn is_low(free: u64, total: u64) -> bool {
+    total > 0 && (free < LOW_BYTES || free.saturating_mul(100) < total.saturating_mul(LOW_PERCENT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_low;
+
+    #[test]
+    fn a_drive_is_short_of_room_under_ten_gigabytes_or_ten_percent() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        assert!(is_low(8 * GB, 500 * GB));
+        assert!(is_low(40 * GB, 1000 * GB));
+        assert!(!is_low(14 * GB, 120 * GB));
+        assert!(!is_low(0, 0));
+    }
 }

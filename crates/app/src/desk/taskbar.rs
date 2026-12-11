@@ -13,6 +13,7 @@ mod groups;
 mod state;
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -189,6 +190,18 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
     taskbars.bars = bars;
 }
 
+/// Starts Windows' `program` (found where Windows finds programs by name) with `arguments`, off the
+/// UI thread.
+fn run_program(program: &'static str, arguments: String, cx: &App) {
+    cx.background_executor()
+        .spawn(async move {
+            if !shell_desk::run_program(program, &arguments) {
+                log::warn!("taskbar: {program} didn't start");
+            }
+        })
+        .detach();
+}
+
 /// Asks the resident Arke for its launcher (it opens, or closes when open); it may come forward,
 /// as the click or the key was the taskbar's. Windows' Start when there is no resident Arke.
 fn ask_for_launcher(cx: &App) {
@@ -257,6 +270,10 @@ enum Act {
     Panel(Panel),
     /// Start Task Manager.
     TaskManager,
+    /// Open a folder or a shell item by its parsing name.
+    Open(String),
+    /// Start a program of Windows' by its file name (Disk Cleanup).
+    Run(&'static str, String),
     /// A click on a notification area icon, at a point of the screen.
     Tray(TrayIconId, TrayClick, (i32, i32)),
 }
@@ -554,11 +571,13 @@ impl Bar {
                     shell_desk::tray_click(&entry.icon, click, at);
                 }
             }
-            Act::TaskManager => {
+            Act::TaskManager => run_program("taskmgr.exe", String::new(), cx),
+            Act::Run(program, arguments) => run_program(program, arguments, cx),
+            Act::Open(target) => {
                 cx.background_executor()
-                    .spawn(async {
-                        if !shell_desk::open("taskmgr.exe") {
-                            log::warn!("taskbar: Task Manager didn't start");
+                    .spawn(async move {
+                        if !shell_desk::open(&target) {
+                            log::warn!("taskbar: {target} didn't open");
                         }
                     })
                     .detach();
@@ -1572,6 +1591,64 @@ impl Bar {
         }
     }
 
+    /// The system drive short of room: its icon with a warning dot; a click lists how much is
+    /// left, the drive, and Windows' Disk Cleanup.
+    fn low_disk(root: PathBuf, free: u64, total: u64, cx: &mut Context<Self>) -> AnyElement {
+        let drive = root.to_string_lossy().trim_end_matches('\\').to_owned();
+        let rows = vec![
+            Row::Item {
+                label: t!(
+                    "taskbar.low_disk_detail",
+                    drive = drive,
+                    free = arke_core::format::format_size(free),
+                    total = arke_core::format::format_size(total)
+                )
+                .into(),
+                glyph: Some(Icon::Drive),
+                image: None,
+                bold: true,
+                lit: false,
+                act: Act::Open(root.to_string_lossy().into_owned()),
+                closes: None,
+            },
+            Row::Line,
+            Row::Item {
+                label: t!("taskbar.disk_cleanup").into(),
+                glyph: Some(Icon::Trash),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Run("cleanmgr.exe", format!("/d {drive}")),
+                closes: None,
+            },
+        ];
+        Self::tool("taskbar-low-disk", cx)
+            .w(px(TRAY_W + 6.))
+            .relative()
+            .child(
+                gpui::svg()
+                    .path(Icon::Drive.path())
+                    .size(theme::icon())
+                    .text_color(theme::text()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(9.))
+                    .right(px(6.))
+                    .size(px(7.))
+                    .rounded(theme::R_FULL)
+                    .bg(theme::danger())
+                    .border_1()
+                    .border_color(theme::frame_solid()),
+            )
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                let at = window.mouse_position();
+                this.open_list(None, rows.clone(), true, Some(at), window, cx);
+            }))
+            .into_any_element()
+    }
+
     /// Notifications (Windows').
     fn notifications(cx: &mut Context<Self>) -> AnyElement {
         Self::tool("taskbar-notifications", cx)
@@ -1617,7 +1694,7 @@ impl Render for Bar {
             .read(cx)
             .settings
             .taskbar_utc;
-        let (looks, tray, status, face) = {
+        let (looks, tray, status, face, low_disk) = {
             let tasks = self.tasks.read(cx);
             let looks: Vec<TileLook> = tasks
                 .groups
@@ -1644,7 +1721,13 @@ impl Render for Bar {
             } else {
                 Vec::new()
             };
-            (looks, tray, tasks.status, tasks.clock.clone())
+            (
+                looks,
+                tray,
+                tasks.status,
+                tasks.clock.clone(),
+                tasks.low_disk.clone(),
+            )
         };
         self.tell_tray_places();
         let tiles: Vec<AnyElement> = looks
@@ -1681,6 +1764,7 @@ impl Render for Bar {
                     .children(tiles),
             )
             .child(div().flex_1())
+            .children(low_disk.map(|(root, free, total)| Self::low_disk(root, free, total, cx)))
             .child(Self::halves(cx))
             .child(self.tray(tray, cx))
             .child(Self::quick_settings(status, cx))

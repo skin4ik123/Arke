@@ -239,3 +239,25 @@ pub fn empty_recycle_bin() -> bool {
     }
     .is_ok()
 }
+
+/// Starts Windows' `program` by its file name (found where Windows finds programs: System32,
+/// App Paths) with `arguments`. Whether it started.
+pub fn run_program(program: &str, arguments: &str) -> bool {
+    use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let file = arke_core::wide(program);
+    let parameters = arke_core::wide(arguments);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
+        fMask: SEE_MASK_NOASYNC,
+        lpFile: windows::core::PCWSTR(file.as_ptr()),
+        lpParameters: windows::core::PCWSTR(parameters.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `info` and the strings it points to outlive the call.
+    unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
+}
