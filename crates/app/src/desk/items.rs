@@ -23,9 +23,11 @@ const ICON_TOP: f32 = 8.;
 const LABEL_GAP: f32 = -1.;
 /// The label's line height, as the shell's (12 px Segoe UI on a 16 px line).
 const LABEL_LINE: f32 = 16.;
-/// Where the item's highlight starts above the icon, and how far it reaches past the label.
-const BOX_TOP: f32 = 2.;
-const BOX_BOTTOM: f32 = 3.;
+/// How far the item's highlight starts above the icon, and how far it reaches past the label's
+/// last line (measured on the shell's desktop: the box starts 3 px below the position and ends
+/// 1 px below the text).
+const BOX_TOP: f32 = 5.;
+const BOX_BOTTOM: f32 = 1.;
 /// The icons' size when the shell's view doesn't say (Windows' "Medium icons").
 const MEDIUM_ICONS: i32 = 48;
 /// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
@@ -129,7 +131,7 @@ impl Desk {
                 .text_size(theme::fs_12())
                 .line_height(px(LABEL_LINE))
                 .text_center()
-                .when(!look.whole_name, |d| d.line_clamp(2))
+                .when(!look.whole_name, |d| d.line_clamp(2).text_ellipsis())
                 .text_color(color)
                 .child(item.name.clone())
         };
@@ -168,7 +170,6 @@ impl Desk {
                 div()
                     .mt(px(LABEL_GAP))
                     .w_full()
-                    .px(px(2.))
                     .relative()
                     .child(
                         div()
@@ -176,7 +177,6 @@ impl Desk {
                             .top(px(1.))
                             .left(px(1.))
                             .w_full()
-                            .px(px(2.))
                             .child(label(theme::desk_label_shadow())),
                     )
                     .child(label(theme::desk_label())),

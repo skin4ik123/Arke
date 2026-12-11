@@ -39,6 +39,9 @@ const LABEL_FONT: &str = "Segoe UI";
 /// How long typed letters count as one name being typed.
 const TYPING_PAUSE: Duration = Duration::from_millis(1000);
 
+/// How often the desktop checks, while it has the keyboard, whether it still has it.
+const KEYBOARD_CHECK: Duration = Duration::from_millis(300);
+
 /// Starts Arke's desktop and runs it until it is closed.
 pub(crate) fn run() -> std::process::ExitCode {
     crate::platform::sys::refresh_ui_settings();
@@ -132,6 +135,8 @@ struct Desk {
     hover_serial: u64,
     /// Letters typed to find an item, and when the last one came.
     typed: (String, Option<Instant>),
+    /// While this window has the keyboard: what notices when it goes to another window.
+    keyboard_watch: Option<gpui::Task<()>>,
     /// `ARKE_DESK_DEBUG`: what the shell reported, drawn in a corner (for the screenshots the
     /// fork's checks take on Windows).
     diagnostics: bool,
@@ -160,6 +165,7 @@ impl Desk {
             hover_trail: Vec::new(),
             hover_serial: 0,
             typed: (String::new(), None),
+            keyboard_watch: None,
             diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
         };
         this.read_icons(cx);
@@ -269,12 +275,35 @@ impl Desk {
         cx.notify();
     }
 
-    /// Gives this window the keyboard (a click on it), the system's and GPUI's.
+    /// Gives this window the keyboard (a click on it), the system's and GPUI's, and watches for
+    /// it going to another window: a child window isn't told (no activation of its own), and the
+    /// selection then shows as the shell's does for a desktop in the background.
     fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(me) = self.me {
-            shell_desk::take_keyboard(me);
-        }
         window.focus(&self.focus, cx);
+        let Some(me) = self.me else {
+            return;
+        };
+        shell_desk::take_keyboard(me);
+        if self.keyboard_watch.is_some() {
+            return;
+        }
+        self.keyboard_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(KEYBOARD_CHECK).await;
+                if !shell_desk::has_keyboard(me) {
+                    let _ = this.update(cx, |this, cx| {
+                        this.keyboard_watch = None;
+                        cx.notify();
+                    });
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Whether the desktop has the keyboard: GPUI's focus here and the system's on this window.
+    fn has_keyboard(&self, window: &Window) -> bool {
+        self.focus.is_focused(window) && self.me.is_some_and(shell_desk::has_keyboard)
     }
 
     /// Opens the selected items, as the shell's desktop does, off the UI thread (a program's
@@ -491,7 +520,7 @@ impl Render for Desk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor().max(0.5);
         let geometry = Geometry::new(&self.layout, scale);
-        let focused = self.focus.is_focused(window);
+        let focused = self.has_keyboard(window);
         let (r, g, b) = self.wallpaper.background;
         let background = rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b));
         let wallpaper = wallpaper::Placed {

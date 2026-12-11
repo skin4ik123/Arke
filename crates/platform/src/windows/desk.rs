@@ -16,7 +16,7 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
 };
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
@@ -28,7 +28,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::Shell::{
     SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, GA_ROOT, GetAncestor, GetForegroundWindow, SW_SHOWNORMAL,
+    SetForegroundWindow,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowLongPtrW, SetWindowPos,
@@ -205,11 +208,27 @@ pub fn open(parsing: &str) -> bool {
     unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
 }
 
-/// Gives `window` (Arke's desktop, a child of the shell's) the keyboard, as a click on it should:
-/// a child window doesn't take it by itself.
+/// Gives `window` (Arke's desktop, a child of the shell's) the keyboard, as a click on the shell's
+/// desktop does: the desktop comes to the front (a press in a client area doesn't activate the
+/// window by itself) and the keys go to this window.
 pub fn take_keyboard(window: WindowRef) {
-    // SAFETY: plain Win32 call on this process's own window.
-    let _ = unsafe { SetFocus(Some(to_hwnd(window))) };
+    let hwnd = to_hwnd(window);
+    // SAFETY: plain Win32 calls; `hwnd` is this process's own window.
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    // SAFETY: as above.
+    let front = unsafe { GetForegroundWindow() };
+    if !root.is_invalid() && front != root {
+        // SAFETY: as above. Allowed: this thread has just been given the click.
+        let _ = unsafe { SetForegroundWindow(root) };
+    }
+    // SAFETY: as above.
+    let _ = unsafe { SetFocus(Some(hwnd)) };
+}
+
+/// Whether `window` has the keyboard now (another window was clicked, Alt+Tab...).
+pub fn has_keyboard(window: WindowRef) -> bool {
+    // SAFETY: plain Win32 call; the desktop's thread shares its input with the shell's.
+    unsafe { GetFocus() } == to_hwnd(window)
 }
 
 /// The size of `window`'s client area, in physical pixels.

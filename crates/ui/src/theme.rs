@@ -1567,60 +1567,30 @@ pub fn desk_label_shadow() -> Rgba {
         a: 0.4,
     }
 }
-/// A desktop item under the pointer: a faint light wash with a lighter edge, as the shell's.
+/// The light wash the shell lays over a desktop item, measured on Windows 10's and 11's desktops
+/// (a warm near-white, as opaque as the item's state asks).
+const DESK_WASH: Rgba = Rgba {
+    r: 0.929,
+    g: 0.886,
+    b: 0.886,
+    a: 1.,
+};
+/// A desktop item under the pointer: the wash at 12 %, its edge at 24 %.
 pub fn desk_hover() -> Rgba {
-    Rgba {
-        r: 1.,
-        g: 1.,
-        b: 1.,
-        a: 0.12,
-    }
+    alpha(DESK_WASH, 0.12)
 }
 /// The edge of [`desk_hover`].
 pub fn desk_hover_edge() -> Rgba {
-    Rgba {
-        r: 1.,
-        g: 1.,
-        b: 1.,
-        a: 0.26,
-    }
+    alpha(DESK_WASH, 0.24)
 }
-/// A selected desktop item: the shell's translucent blue while the desktop has the keyboard, a
-/// light wash when it doesn't.
+/// A selected desktop item: the wash at 25 % (its edge at 45 %) while the desktop has the keyboard,
+/// fainter while another window has it.
 pub fn desk_selected(focused: bool) -> Rgba {
-    if focused {
-        Rgba {
-            r: 0.40,
-            g: 0.66,
-            b: 1.,
-            a: 0.40,
-        }
-    } else {
-        Rgba {
-            r: 1.,
-            g: 1.,
-            b: 1.,
-            a: 0.20,
-        }
-    }
+    alpha(DESK_WASH, if focused { 0.25 } else { 0.16 })
 }
 /// The edge of [`desk_selected`].
 pub fn desk_selected_edge(focused: bool) -> Rgba {
-    if focused {
-        Rgba {
-            r: 0.60,
-            g: 0.80,
-            b: 1.,
-            a: 0.75,
-        }
-    } else {
-        Rgba {
-            r: 1.,
-            g: 1.,
-            b: 1.,
-            a: 0.32,
-        }
-    }
+    alpha(DESK_WASH, if focused { 0.45 } else { 0.28 })
 }
 /// The marquee drawn on the desktop: the shell's translucent blue with a solid edge.
 pub fn desk_marquee() -> Rgba {
