@@ -169,8 +169,8 @@ enum Action {
     Folder(PathBuf),
     /// Copy a result.
     Copy(String),
-    /// A power command (asks again before it does anything).
-    Power(Power),
+    /// A command (asks again before it does anything).
+    Command(Command),
     /// Turn on the search of the whole computer.
     EnableIndex,
     /// Windows' own Start menu.
@@ -206,8 +206,8 @@ pub(crate) struct Launcher {
     rows: Vec<Row>,
     /// The lit row, among the rows that do something.
     lit: usize,
-    /// A power command chosen once: chosen again, it is done.
-    armed: Option<Power>,
+    /// A command chosen once: chosen again, it is done.
+    armed: Option<Command>,
     /// Files and folders found for the text, and the search under way.
     found_files: Vec<arke_core::index::IndexHit>,
     files_state: FilesState,
@@ -427,21 +427,27 @@ impl Launcher {
     fn power_rows(&self) -> Vec<Row> {
         let mut rows = vec![Row::Heading(t!("launcher.power").into())];
         rows.extend(
-            POWER
+            COMMANDS
                 .iter()
-                .map(|&(power, glyph)| self.power_row(power, glyph, Vec::new())),
+                .filter(|(c, _)| matches!(c, Command::Power(_)))
+                .map(|&(command, glyph)| self.command_row(command, glyph, Vec::new())),
         );
         rows
     }
 
-    fn power_row(&self, power: Power, glyph: Icon, highlights: Vec<std::ops::Range<usize>>) -> Row {
-        let armed = self.armed == Some(power);
+    fn command_row(
+        &self,
+        command: Command,
+        glyph: Icon,
+        highlights: Vec<std::ops::Range<usize>>,
+    ) -> Row {
+        let armed = self.armed == Some(command);
         Row::Item {
-            title: power_name(power).into(),
+            title: command_name(command).into(),
             detail: armed.then(|| t!("launcher.confirm").into()),
             picture: Picture::Glyph(glyph),
             highlights,
-            action: Action::Power(power),
+            action: Action::Command(command),
         }
     }
 
@@ -502,14 +508,14 @@ impl Launcher {
                 }
             }));
         }
-        // Power commands.
-        let names: Vec<String> = POWER.iter().map(|&(p, _)| power_name(p)).collect();
+        // Commands.
+        let names: Vec<String> = COMMANDS.iter().map(|&(c, _)| command_name(c)).collect();
         let commands = find::best(&names, &[], query, MAX_COMMANDS);
         if !commands.is_empty() {
             rows.push(Row::Heading(t!("launcher.commands").into()));
             rows.extend(commands.into_iter().map(|m| {
-                let (power, glyph) = POWER[m.index];
-                self.power_row(power, glyph, m.highlights)
+                let (command, glyph) = COMMANDS[m.index];
+                self.command_row(command, glyph, m.highlights)
             }));
         }
         self.file_rows(catalog, &mut rows);
@@ -661,18 +667,22 @@ impl Launcher {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 close(window, cx);
             }
-            Action::Power(power) => {
-                if self.armed == Some(power) {
+            Action::Command(command) => {
+                if self.armed == Some(command) {
                     close(window, cx);
                     cx.background_executor()
                         .spawn(async move {
-                            if !shell_desk::power(power) {
-                                log::warn!("launcher: {power:?} refused");
+                            let done = match command {
+                                Command::Power(power) => shell_desk::power(power),
+                                Command::EmptyRecycleBin => shell_desk::empty_recycle_bin(),
+                            };
+                            if !done {
+                                log::warn!("launcher: {command:?} refused");
                             }
                         })
                         .detach();
                 } else {
-                    self.armed = Some(power);
+                    self.armed = Some(command);
                     self.lay_out(cx);
                 }
             }
@@ -695,22 +705,31 @@ impl Launcher {
     }
 }
 
-/// The power commands and their pictures, in the order the launcher lists them.
-const POWER: [(Power, Icon); 5] = [
-    (Power::Lock, Icon::Lock),
-    (Power::Sleep, Icon::Clock),
-    (Power::SignOut, Icon::KfUser),
-    (Power::Restart, Icon::Refresh),
-    (Power::ShutDown, Icon::Power),
+/// A command the launcher runs once it is chosen twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Command {
+    Power(Power),
+    EmptyRecycleBin,
+}
+
+/// The commands and their pictures, in the order the launcher lists them.
+const COMMANDS: [(Command, Icon); 6] = [
+    (Command::Power(Power::Lock), Icon::Lock),
+    (Command::Power(Power::Sleep), Icon::Clock),
+    (Command::Power(Power::SignOut), Icon::KfUser),
+    (Command::Power(Power::Restart), Icon::Refresh),
+    (Command::Power(Power::ShutDown), Icon::Power),
+    (Command::EmptyRecycleBin, Icon::Trash),
 ];
 
-fn power_name(power: Power) -> String {
-    match power {
-        Power::Lock => t!("launcher.lock"),
-        Power::Sleep => t!("launcher.sleep"),
-        Power::SignOut => t!("launcher.sign_out"),
-        Power::Restart => t!("launcher.restart"),
-        Power::ShutDown => t!("launcher.shut_down"),
+fn command_name(command: Command) -> String {
+    match command {
+        Command::Power(Power::Lock) => t!("launcher.lock"),
+        Command::Power(Power::Sleep) => t!("launcher.sleep"),
+        Command::Power(Power::SignOut) => t!("launcher.sign_out"),
+        Command::Power(Power::Restart) => t!("launcher.restart"),
+        Command::Power(Power::ShutDown) => t!("launcher.shut_down"),
+        Command::EmptyRecycleBin => t!("launcher.empty_recycle_bin"),
     }
     .into_owned()
 }

@@ -224,3 +224,18 @@ pub fn power(power: Power) -> bool {
         }
     }
 }
+
+/// Empties the Recycle Bin of every drive, with Windows' progress but not its question (the
+/// launcher asked). Whether Windows did it. Background thread.
+pub fn empty_recycle_bin() -> bool {
+    use windows::Win32::UI::Shell::{SHERB_NOCONFIRMATION, SHERB_NOSOUND, SHEmptyRecycleBinW};
+    // SAFETY: plain shell call: every drive's bin, no owner window.
+    unsafe {
+        SHEmptyRecycleBinW(
+            None,
+            windows::core::PCWSTR::null(),
+            SHERB_NOCONFIRMATION | SHERB_NOSOUND,
+        )
+    }
+    .is_ok()
+}

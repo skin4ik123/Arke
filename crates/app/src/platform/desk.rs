@@ -3,8 +3,8 @@
 //! the pins, the screens, the clock, the network and the sound, Windows' own panels.
 
 pub(crate) use arke_platform::windows::desk::apps::{
-    ControlTask, Power, RecentDocument, StartApp, control_tasks, power, recent_documents,
-    start_apps,
+    ControlTask, Power, RecentDocument, StartApp, control_tasks, empty_recycle_bin, power,
+    recent_documents, start_apps,
 };
 pub(crate) use arke_platform::windows::desk::bar::{Edge, Strip, hide_native, restore_native};
 pub(crate) use arke_platform::windows::desk::clock::{ClockFace, clock_face};
