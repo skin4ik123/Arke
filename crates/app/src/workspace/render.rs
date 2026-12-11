@@ -101,13 +101,17 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::frame())
+            // Under a translucent material the frame is drawn with a grain instead, which keeps
+            // the material's gradient from showing as bands (`grain.rs`, #1164).
+            .when(!theme::mica(), |d| d.bg(theme::frame()))
             .text_color(theme::text())
             .ui_font()
             .text_size(theme::fs_14())
             // First, so it hears every mouse event before the elements do.
             .child(self.held_buttons.watch())
             .child(self.touch_hold.watch())
+            // Under everything else.
+            .children(super::grain::frame_layer())
             .when(
                 self.dividers.panes || self.dividers.sidebar,
                 gpui::Styled::cursor_col_resize,
