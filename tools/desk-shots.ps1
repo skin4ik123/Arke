@@ -195,7 +195,8 @@ function Run-Taskbar([string]$name) {
     [Input]::RightClick($first, $y); Start-Sleep -Milliseconds 700
     Shot "$name-button-menu"
     [Input]::Click($screen.Width / 2, $screen.Height / 2); Start-Sleep -Milliseconds 400
-    [Input]::RightClick($screen.Width / 2, $y); Start-Sleep -Milliseconds 700
+    # Between the buttons and "Side by side": the bar's own empty part.
+    [Input]::RightClick(590, $y); Start-Sleep -Milliseconds 700
     Shot "$name-bar-menu"
     [Input]::Click($screen.Width / 2, $screen.Height / 2); Start-Sleep -Milliseconds 400
     # The launcher: the resident Arke shows it when Start is clicked; then a search typed.

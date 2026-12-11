@@ -785,6 +785,8 @@ impl Bar {
         cx: &mut Context<Self>,
     ) {
         self.close_list(cx);
+        // A list about to open for a resting pointer gives way to this one.
+        self.resting = None;
         let scale = window.scale_factor();
         let origin = window.bounds().origin;
         let to_screen = |x: f32, y: f32| {
