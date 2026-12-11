@@ -28,8 +28,9 @@ const LABEL_LINE: f32 = 16.;
 /// 1 px below the text).
 const BOX_TOP: f32 = 5.;
 const BOX_BOTTOM: f32 = 1.;
-/// How wide the rename box is at least (it is centered on the icon and may pass the cell).
-const RENAME_MIN_W: f32 = 170.;
+/// How wide the rename box is: centered on the icon, past the cell, as the shell's grows, but
+/// kept on the screen at its left edge.
+const RENAME_W: f32 = 170.;
 /// The icons' size when the shell's view doesn't say (Windows' "Medium icons").
 const MEDIUM_ICONS: i32 = 48;
 /// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
@@ -165,7 +166,7 @@ impl Desk {
                     .into_any_element(),
                 None => div().size(geometry.icon).flex_none().into_any_element(),
             })
-            .child(label_block(item, &look))
+            .child(label_block(item, &look, rename_shift(bounds.origin.x, bounds.size.width)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -327,16 +328,24 @@ impl Desk {
     }
 }
 
+/// How far the rename box moves right so it doesn't pass the screen's left edge: it overhangs
+/// the cell (`cell` wide, starting at `left`) by half its extra width on each side.
+fn rename_shift(left: Pixels, cell: Pixels) -> Pixels {
+    let overhang = (theme::scaled_px(RENAME_W) - cell) / 2.;
+    (overhang - left).max(px(0.))
+}
+
 /// The label under an item's icon, white with a soft shadow (two lines and an ellipsis unless its
 /// whole name shows), or the rename box in its place.
-fn label_block(item: &DeskItem, look: &Look) -> AnyElement {
+fn label_block(item: &DeskItem, look: &Look, shift: Pixels) -> AnyElement {
     if let Some(input) = look.rename.clone() {
         // Wider than the cell, centered on the icon, as the shell's box: a name fits as typed.
         return div()
             .mt(px(LABEL_GAP))
-            .w_full()
-            .min_w(theme::scaled_px(RENAME_MIN_W))
+            .w(theme::scaled_px(RENAME_W))
             .flex_none()
+            .relative()
+            .left(shift)
             .px(px(1.))
             .bg(theme::paper())
             .border_1()
