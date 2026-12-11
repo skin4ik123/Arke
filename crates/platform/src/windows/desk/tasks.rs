@@ -17,6 +17,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    VIRTUAL_KEY, VK_LWIN, VK_TAB,
+};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
@@ -381,6 +385,77 @@ pub fn minimize(window: WindowRef) {
 pub fn close(window: WindowRef) {
     // SAFETY: as above.
     let _ = unsafe { PostMessageW(Some(to_hwnd(window)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+/// A panel of Windows' own the taskbar opens: Windows still draws them all, reached through the keys
+/// Windows gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    /// The Start menu (Win).
+    Start,
+    /// The Start button's own menu: Power, Device Manager, Terminal… (Win+X).
+    StartButtonMenu,
+    /// Search (Win+S).
+    Search,
+    /// Task view and the virtual desktops (Win+Tab).
+    TaskView,
+    /// Windows 11's quick settings: network, sound, brightness; Windows 10's action center (Win+A).
+    QuickSettings,
+    /// Windows 11's notifications and calendar (Win+N).
+    Notifications,
+    /// Windows 11's widgets (Win+W).
+    Widgets,
+}
+
+impl Panel {
+    /// The key pressed with Win, if any.
+    const fn key(self) -> Option<VIRTUAL_KEY> {
+        match self {
+            Self::Start => None,
+            Self::StartButtonMenu => Some(VIRTUAL_KEY(b'X' as u16)),
+            Self::Search => Some(VIRTUAL_KEY(b'S' as u16)),
+            Self::TaskView => Some(VK_TAB),
+            Self::QuickSettings => Some(VIRTUAL_KEY(b'A' as u16)),
+            Self::Notifications => Some(VIRTUAL_KEY(b'N' as u16)),
+            Self::Widgets => Some(VIRTUAL_KEY(b'W' as u16)),
+        }
+    }
+}
+
+/// Opens (or, pressed again, closes) Windows' `panel`, as its keys would. Works while the taskbar's
+/// process has just been clicked, as Windows lets the foreground's process send keys.
+pub fn open_panel(panel: Panel) {
+    let mut keys = vec![key(VK_LWIN, false)];
+    if let Some(with) = panel.key() {
+        keys.push(key(with, false));
+        keys.push(key(with, true));
+    }
+    keys.push(key(VK_LWIN, true));
+    // SAFETY: `keys` is a filled slice of keyboard INPUTs, its element size passed.
+    let sent = unsafe { SendInput(&keys, i32::try_from(size_of::<INPUT>()).unwrap_or(0)) };
+    if sent as usize != keys.len() {
+        log::warn!(
+            "taskbar: {panel:?} unopened: {}",
+            windows::core::Error::from_thread()
+        );
+    }
+}
+
+fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                ..Default::default()
+            },
+        },
+    }
 }
 
 fn to_ref(hwnd: HWND) -> WindowRef {
