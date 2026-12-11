@@ -193,7 +193,10 @@ pub struct NameMatch {
 }
 
 /// For a launcher: fuzzy-matches names (programs, settings) with the matches at a name's start
-/// and at its words' starts counting most, best first, ties in input order. A query typed with
+/// and at its words' starts counting most, best first, ties in input order. A match must be in
+/// one piece per word typed, or else every piece must start a word of the name (`vsc` finds
+/// "Visual Studio Code"); letters scattered through a long name ("note" in "See the name of this
+/// computer") are no match. A query typed with
 /// the wrong keyboard layout ([`crate::layout::other_layout`]) finds names too, when the query
 /// as typed finds none. A few thousand names take a millisecond or two.
 pub fn rank_names(candidates: &[String], query: &str) -> Vec<NameMatch> {
@@ -215,6 +218,7 @@ fn rank_names_as_typed(candidates: &[String], query: &str) -> Vec<NameMatch> {
     let mut matcher = Matcher::new(config);
     let mut buf = Vec::new();
     let mut indices = Vec::new();
+    let words = query.split_whitespace().count();
     let mut found: Vec<NameMatch> = candidates
         .iter()
         .enumerate()
@@ -222,15 +226,28 @@ fn rank_names_as_typed(candidates: &[String], query: &str) -> Vec<NameMatch> {
             indices.clear();
             let score =
                 pattern.indices(Utf32Str::new(text, &mut buf), &mut matcher, &mut indices)?;
-            Some(NameMatch {
+            let highlights = char_ranges_to_bytes(text, &mut indices);
+            let whole = highlights.len() <= words;
+            let initials = highlights.iter().all(|r| starts_word(text, r.start));
+            (whole || initials).then_some(NameMatch {
                 index,
                 score,
-                highlights: char_ranges_to_bytes(text, &mut indices),
+                highlights,
             })
         })
         .collect();
     found.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
     found
+}
+
+/// Whether the byte `at` of `text` starts a word: the text's start, after a character that isn't
+/// a letter or digit, or a capital after a small letter ("PowerShell").
+fn starts_word(text: &str, at: usize) -> bool {
+    let Some(before) = text.get(..at).and_then(|t| t.chars().next_back()) else {
+        return true;
+    };
+    let here = text.get(at..).and_then(|t| t.chars().next());
+    !before.is_alphanumeric() || (before.is_lowercase() && here.is_some_and(char::is_uppercase))
 }
 
 /// nucleo returns char positions (possibly duplicated, unsorted); convert to merged byte ranges.
@@ -277,6 +294,23 @@ mod name_tests {
         assert!(!order.contains(&"Paint"));
         assert_eq!(found[0].highlights.len(), 1);
         assert_eq!(found[0].highlights.first(), Some(&(0..4)));
+    }
+
+    #[test]
+    fn scattered_letters_are_no_match_but_initials_are() {
+        let names = names(&[
+            "See the name of this computer",
+            "Node.js website",
+            "Notepad",
+            "Visual Studio Code",
+        ]);
+        let found: Vec<&str> = rank_names(&names, "note")
+            .iter()
+            .map(|m| names[m.index].as_str())
+            .collect();
+        assert_eq!(found, ["Notepad"]);
+        let found = rank_names(&names, "vsc");
+        assert_eq!(names[found[0].index], "Visual Studio Code");
     }
 
     #[test]

@@ -90,6 +90,9 @@ pub(super) fn start(cx: &mut App) -> Shared {
         native_hidden: false,
     }));
     arrange(&shared, false, cx);
+    if shared.borrow().native_hidden {
+        shell_desk::hold_native_hidden();
+    }
     // After Windows' taskbar is hidden: from now on its app bar questions come to this process.
     let icons = shell_desk::host_tray();
     let tasks = shared.borrow().tasks.clone();

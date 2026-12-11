@@ -6,7 +6,9 @@ pub(crate) use arke_platform::windows::desk::apps::{
     ControlTask, Power, RecentDocument, StartApp, control_tasks, empty_recycle_bin, power,
     recent_documents, start_apps,
 };
-pub(crate) use arke_platform::windows::desk::bar::{Edge, Strip, hide_native, restore_native};
+pub(crate) use arke_platform::windows::desk::bar::{
+    Edge, Strip, hide_native, hold_native_hidden, restore_native,
+};
 pub(crate) use arke_platform::windows::desk::clock::{ClockFace, clock_face};
 pub(crate) use arke_platform::windows::desk::pins::{Pin, pins, pins_stamp};
 pub(crate) use arke_platform::windows::desk::previews::{Preview, fit as fit_preview};

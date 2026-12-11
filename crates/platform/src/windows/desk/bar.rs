@@ -245,6 +245,72 @@ pub fn hide_native(saved: &Path) -> bool {
     true
 }
 
+/// Keeps Windows' taskbars hidden from now on: one set to hide automatically comes back when the
+/// pointer touches the screen's edge (Windows 10 does that even to a hidden one), and would take
+/// the clicks meant for Arke's. A hook on a thread of its own hears any window being shown and
+/// hides Windows' taskbars again at once; nothing is polled. Call once, after [`hide_native`].
+pub fn hold_native_hidden() {
+    crate::spawn_thread("native-taskbar", || {
+        use windows::Win32::UI::Accessibility::SetWinEventHook;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, EVENT_OBJECT_SHOW, GetMessageW, MSG, WINEVENT_OUTOFCONTEXT,
+        };
+        // SAFETY: an out-of-context hook: Windows calls `shown` on this thread, which runs a
+        // message loop for it below; the hook ends with the thread.
+        let hook = unsafe {
+            SetWinEventHook(
+                EVENT_OBJECT_SHOW,
+                EVENT_OBJECT_SHOW,
+                None,
+                Some(shown),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if hook.is_invalid() {
+            log::warn!("taskbar: Windows' taskbar may come back at the screen's edge");
+            return;
+        }
+        let mut msg = MSG::default();
+        // SAFETY: standard message loop for this thread.
+        while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.as_bool() {
+            // SAFETY: msg was filled in by GetMessageW.
+            unsafe { DispatchMessageW(&raw const msg) };
+        }
+    });
+}
+
+/// A window was shown: hidden again when it is one of Windows' taskbars.
+///
+/// # Safety
+///
+/// Called by Windows for the hook [`hold_native_hidden`] set.
+unsafe extern "system" fn shown(
+    _: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    object: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, OBJID_WINDOW};
+    if object != OBJID_WINDOW.0 || hwnd.is_invalid() {
+        return;
+    }
+    let mut class = [0u16; 32];
+    // SAFETY: `class` outlives the call; its length bounds what is written.
+    let len = unsafe { GetClassNameW(hwnd, &mut class) };
+    let class = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or(0)]);
+    if matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        && !super::tray::is_own(hwnd)
+    {
+        // SAFETY: a window of the shell's, hidden as `hide_native` hid it.
+        let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+    }
+}
+
 /// Puts Windows' taskbars back as `saved` says they were, and forgets it. Nothing happens when
 /// there is no such file (they weren't touched).
 pub fn restore_native(saved: &Path) {

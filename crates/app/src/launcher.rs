@@ -390,8 +390,11 @@ impl Launcher {
                 action: Action::File(doc.path.clone()),
             }
         }));
+        // No documents opened lately (a new account, a fresh computer): every program instead of
+        // an empty space.
         if catalog.recent.is_empty() {
-            rows.clear();
+            rows = vec![Row::Heading(t!("launcher.all_programs").into())];
+            rows.extend(self.all_rows(cx));
         }
         rows
     }
