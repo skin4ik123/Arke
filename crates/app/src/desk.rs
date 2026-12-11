@@ -6,6 +6,7 @@
 //! Its window presents through DirectComposition like Arke's others: checked on Windows 10's and
 //! 11's shells, a child of Explorer's desktop view shows it as a top-level window does.
 
+mod dnd;
 mod items;
 mod menu;
 mod pick;
@@ -193,6 +194,10 @@ struct Desk {
     menu: Option<menu::Menu>,
     /// The item being renamed.
     renaming: Option<rename::Renaming>,
+    /// Where the left button went down on an item, for a drag's move.
+    press_at: Option<Point<Pixels>>,
+    /// A drag of the desktop's items is with Windows drag and drop now (over another program).
+    handed_out: bool,
     /// The shell's desktop view this window lies in, and this window.
     view: WindowRef,
     me: Option<WindowRef>,
@@ -264,6 +269,8 @@ impl Desk {
             view_state: shell_desk::view_state(),
             menu: None,
             renaming: None,
+            press_at: None,
+            handed_out: false,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
             keys_seen: 0,
             diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
@@ -785,6 +792,7 @@ impl Render for Desk {
                     whole_name: selected && on_cursor && focused,
                     fading: self.hover_fade(&item.parsing),
                     rename: self.rename_box(&item.parsing),
+                    drag: Some(self.drag_of(&item.parsing)),
                 };
                 let image = self.icons.get(&item.parsing).cloned();
                 Self::item_view(ix, item, image, geometry, look, cx)
@@ -834,6 +842,18 @@ impl Render for Desk {
                 }),
             )
             .on_mouse_move(cx.listener(Self::pointer_moved))
+            .on_drag_move::<dnd::DraggedDesk>(cx.listener(Self::dragging))
+            .on_drop(cx.listener(|this, dragged: &dnd::DraggedDesk, window, cx| {
+                this.drop_on_empty(dragged, window.mouse_position(), cx);
+            }))
+            .on_drag_move::<gpui::ExternalPaths>(cx.listener(|this, event, window, cx| {
+                this.drag_over_external(event, window, cx);
+            }))
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    this.drop_external(paths, None, window.mouse_position(), window, cx);
+                }),
+            )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::left_released))
             .children(wallpaper)
             .children(items)

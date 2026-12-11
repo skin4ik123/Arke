@@ -101,6 +101,14 @@ function Interact([string]$prefix) {
     [System.Windows.Forms.SendKeys]::SendWait("Renamed $prefix{ENTER}"); Start-Sleep -Milliseconds 1800
     Shot "$prefix-renamed"
     [Input]::Click(600, 640); Start-Sleep -Milliseconds 400
+    # Drag the second item to the middle of the screen and let go there.
+    [Input]::SetCursorPos(39, 132) | Out-Null; Start-Sleep -Milliseconds 200
+    [Input]::Down()
+    foreach ($step in 1..12) { [Input]::SetCursorPos(39 + 30 * $step, 132 + 20 * $step) | Out-Null; Start-Sleep -Milliseconds 40 }
+    Start-Sleep -Milliseconds 300
+    Shot "$prefix-dragging"
+    [Input]::Up(); Start-Sleep -Milliseconds 1500
+    Shot "$prefix-dropped"
 }
 function Run-Desk([string]$name) {
     $p = Start-Process $Exe -ArgumentList "--desk" -PassThru

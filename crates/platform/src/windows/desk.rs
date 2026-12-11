@@ -10,7 +10,7 @@
 
 mod watch;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{HWND, POINT, PROPERTYKEY, RECT, S_OK};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -18,9 +18,11 @@ use windows::Win32::Storage::EnhancedStorage::{
     PKEY_DateModified, PKEY_ItemNameDisplay, PKEY_ItemTypeText, PKEY_Size,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
+    CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IDispatch, IPersistFile,
+    IServiceProvider,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
+use windows::Win32::System::SystemServices::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -36,8 +38,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHBindToParent,
     SHELLEXECUTEINFOW, SHGDN_FOREDITING, SHGDN_INFOLDER, SHGetKnownFolderPath, SHParseDisplayName,
-    ShellExecuteExW,
+    SVSI_POSITIONITEM, ShellExecuteExW,
 };
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor,
     GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL, SetForegroundWindow,
@@ -65,6 +68,52 @@ pub struct DeskItem {
     pub parsing: String,
     /// The item's top left corner in the view, in physical pixels.
     pub at: (i32, i32),
+    /// What a drop on it does.
+    pub kind: ItemKind,
+}
+
+/// What kind of item a desktop item is, for what a drop on it does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ItemKind {
+    /// A file system folder: files dropped on it go into it.
+    Folder,
+    /// The Recycle Bin: files dropped on it are deleted to it.
+    RecycleBin,
+    /// A program or a shortcut to one: files dropped on it are opened with it.
+    Program,
+    /// Anything else: a drop on it is a drop on the desktop.
+    #[default]
+    Other,
+}
+
+/// The Recycle Bin's parsing name.
+pub const RECYCLE_BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+/// What kind of item `parsing` (with the shell's attributes `attributes`) is.
+fn kind_of(parsing: &str, attributes: u32) -> ItemKind {
+    if parsing.eq_ignore_ascii_case(RECYCLE_BIN) {
+        return ItemKind::RecycleBin;
+    }
+    let folder = attributes & SFGAO_FOLDER.0 != 0
+        && attributes & SFGAO_FILESYSTEM.0 != 0
+        // A zip is a folder to the shell, and a file (a stream) too.
+        && attributes & SFGAO_STREAM.0 == 0;
+    if folder {
+        return ItemKind::Folder;
+    }
+    let program = std::path::Path::new(parsing)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            ["exe", "lnk", "bat", "cmd", "com"]
+                .iter()
+                .any(|p| e.eq_ignore_ascii_case(p))
+        });
+    if program {
+        ItemKind::Program
+    } else {
+        ItemKind::Other
+    }
 }
 
 /// The desktop's icons and how the shell's view lays them out.
@@ -238,6 +287,77 @@ pub fn open_uri(uri: &str) -> bool {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     // SAFETY: `file` is NUL-terminated and outlives the call.
     unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
+}
+
+/// Opens `files` with the program `program` (or the shortcut to one), as files dropped on its icon
+/// are: each path quoted, in order.
+pub fn open_with_files(program: &Path, files: &[PathBuf]) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let arguments = files
+        .iter()
+        .map(|f| format!("\"{}\"", f.display()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let file = arke_core::wide(program.as_os_str());
+    let parameters = arke_core::wide(&arguments);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
+        fMask: SEE_MASK_NOASYNC,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(parameters.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: plain Win32 call.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
+}
+
+/// Makes shortcuts to `targets` in `folder` (`<name>.lnk`, numbered when the name is taken), as
+/// files dropped with Alt are. Whether all were made.
+pub fn make_shortcuts(targets: &[PathBuf], folder: &Path) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let mut all = true;
+    for target in targets {
+        let Some(stem) = target.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            all = false;
+            continue;
+        };
+        let place = (1..100)
+            .map(|n| {
+                if n == 1 {
+                    folder.join(format!("{stem}.lnk"))
+                } else {
+                    folder.join(format!("{stem} ({n}).lnk"))
+                }
+            })
+            .find(|p| !p.exists());
+        let made = place.is_some_and(|place| make_shortcut(target, &place).is_ok());
+        all &= made;
+    }
+    all
+}
+
+fn make_shortcut(target: &Path, place: &Path) -> windows_core::Result<()> {
+    // SAFETY: COM is initialized on this thread by the caller.
+    let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
+    let path = arke_core::wide(target.as_os_str());
+    // SAFETY: `path` is NUL-terminated and outlives the call.
+    unsafe { link.SetPath(PCWSTR(path.as_ptr())) }?;
+    if let Some(dir) = target.parent() {
+        let dir = arke_core::wide(dir.as_os_str());
+        // SAFETY: as above.
+        unsafe { link.SetWorkingDirectory(PCWSTR(dir.as_ptr())) }?;
+    }
+    let file: IPersistFile = link.cast()?;
+    let place = arke_core::wide(place.as_os_str());
+    // SAFETY: as above.
+    unsafe { file.Save(PCWSTR(place.as_ptr()), true) }
 }
 
 /// The user's desktop folder (where new files and pasted ones go).
@@ -447,7 +567,14 @@ pub fn layout() -> Option<DeskLayout> {
         let name = display_name(&folder, id.0, SHGDN_NORMAL);
         let parsing = display_name(&folder, id.0, SHGDN_FORPARSING);
         if let (Some(name), Some(parsing)) = (name, parsing) {
+            let mut attributes = (SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_STREAM).0;
+            // SAFETY: `id` is a live item id of this folder; `attributes` outlives the call.
+            if unsafe { folder.GetAttributesOf(&[id.0.cast_const()], &raw mut attributes) }.is_err()
+            {
+                attributes = 0;
+            }
             items.push(DeskItem {
+                kind: kind_of(&parsing, attributes),
                 name,
                 parsing,
                 at: (at.x, at.y),
@@ -565,6 +692,60 @@ fn fit_of(position: DESKTOP_WALLPAPER_POSITION) -> WallpaperFit {
         // DWPOS_FILL, and whatever a later Windows adds
         _ => WallpaperFit::Fill,
     }
+}
+
+/// Puts the desktop's items `items` (parsing name, top left corner in the view's physical pixels,
+/// as [`DeskItem::at`]) where they were dropped, in the shell's own view, which keeps them there
+/// (or arranges them its way when "Auto arrange" or "Align to grid" is on). Whether it took them.
+pub fn place_items(items: &[(String, (i32, i32))]) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let Ok(view) = folder_view() else {
+        return false;
+    };
+    // SAFETY: a COM call on the view got above, on this thread.
+    let Ok(folder) = (unsafe { view.GetFolder::<IShellFolder>() }) else {
+        return false;
+    };
+    // SAFETY: as above.
+    let Ok(list) = (unsafe { view.Items::<IEnumIDList>(SVGIO_ALLVIEW) }) else {
+        return false;
+    };
+    let mut ids: Vec<ChildId> = Vec::new();
+    let mut points: Vec<POINT> = Vec::new();
+    loop {
+        let mut one = [std::ptr::null_mut::<ITEMIDLIST>()];
+        let mut fetched = 0u32;
+        // SAFETY: `one` and `fetched` outlive the call; the item id written is ours to free.
+        let hr = unsafe { list.Next(&mut one, Some(&raw mut fetched)) };
+        if hr != S_OK || fetched == 0 || one[0].is_null() {
+            break;
+        }
+        let id = ChildId(one[0]);
+        let Some(parsing) = display_name(&folder, id.0, SHGDN_FORPARSING) else {
+            continue;
+        };
+        if let Some((_, (x, y))) = items.iter().find(|(name, _)| *name == parsing) {
+            ids.push(id);
+            points.push(POINT { x: *x, y: *y });
+        }
+    }
+    if ids.is_empty() {
+        return false;
+    }
+    let raw: Vec<*const ITEMIDLIST> = ids.iter().map(|id| id.0.cast_const()).collect();
+    // SAFETY: `raw` holds live child ids of the view's folder (kept by `ids`), `points` one point
+    // for each; both outlive the call.
+    unsafe {
+        view.SelectAndPositionItems(
+            u32::try_from(raw.len()).unwrap_or(0),
+            raw.as_ptr(),
+            Some(points.as_ptr()),
+            SVSI_POSITIONITEM.0.cast_unsigned(),
+        )
+    }
+    .is_ok()
 }
 
 /// What the desktop's "View" and "Sort by" menus show: how the shell's desktop view lays out its
@@ -824,6 +1005,17 @@ mod tests {
         assert_eq!(fit_of(DWPOS_FIT), WallpaperFit::Fit);
         assert_eq!(fit_of(DWPOS_FILL), WallpaperFit::Fill);
         assert_eq!(fit_of(DWPOS_SPAN), WallpaperFit::Span);
+    }
+
+    #[test]
+    fn kinds_follow_what_a_drop_does() {
+        let folder = (SFGAO_FOLDER | SFGAO_FILESYSTEM).0;
+        let zip = (SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_STREAM).0;
+        assert_eq!(kind_of(r"C:\d\Projects", folder), ItemKind::Folder);
+        assert_eq!(kind_of(r"C:\d\a.zip", zip), ItemKind::Other);
+        assert_eq!(kind_of(RECYCLE_BIN, 0), ItemKind::RecycleBin);
+        assert_eq!(kind_of(r"C:\d\Notepad.lnk", 0), ItemKind::Program);
+        assert_eq!(kind_of(r"C:\d\Report.TXT", 0), ItemKind::Other);
     }
 
     #[test]

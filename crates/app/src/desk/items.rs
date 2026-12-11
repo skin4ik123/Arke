@@ -12,7 +12,7 @@ use gpui::{
 
 use super::Desk;
 use super::pick::Spot;
-use crate::platform::desk::{DeskItem, DeskLayout};
+use crate::platform::desk::{DeskItem, DeskLayout, ItemKind};
 use crate::theme;
 
 /// Where the shell draws an icon and its label relative to the item's position in its view, at
@@ -105,6 +105,8 @@ pub(super) enum Chosen {
 pub(super) struct Look {
     /// It is being renamed: the box in place of its label.
     pub(super) rename: Option<gpui::Entity<crate::text_input::TextInput>>,
+    /// What a drag started on it carries.
+    pub(super) drag: Option<super::dnd::DraggedDesk>,
     pub(super) chosen: Chosen,
     /// The keyboard is on it, and keys were used: the ring shows.
     pub(super) ring: bool,
@@ -127,6 +129,9 @@ impl Desk {
         let bounds = geometry.bounds(item);
         let group = SharedString::from(format!("desk-item-{ix}"));
         let name = item.parsing.clone();
+        let kind = item.kind;
+        let takes_drops = kind != ItemKind::Other;
+        let (drop_name, drop_paths_name) = (name.clone(), name.clone());
         let (down_name, up_name, right_name, hover_name) =
             (name.clone(), name.clone(), name.clone(), name);
         div()
@@ -168,6 +173,28 @@ impl Desk {
                     cx.stop_propagation();
                 }),
             )
+            .when_some(look.drag.clone(), |d, drag| {
+                d.on_drag(drag, |dragged, _, _, cx| {
+                    let preview = Desk::drag_preview(dragged);
+                    cx.new(|_| preview)
+                })
+            })
+            // A folder, the Recycle Bin or a program lights while what it would take is over it.
+            .when(takes_drops, |d| {
+                d.drag_over::<super::dnd::DraggedDesk>(|s, _, _, _| {
+                    s.bg(theme::desk_selected(true))
+                })
+                .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::desk_selected(true)))
+            })
+            .on_drop(cx.listener(move |this, dragged: &super::dnd::DraggedDesk, window, cx| {
+                this.drop_on_item(dragged, &drop_name, kind, window.mouse_position(), cx);
+                cx.stop_propagation();
+            }))
+            .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
+                let at = window.mouse_position();
+                this.drop_external(paths, Some((&drop_paths_name, kind)), at, window, cx);
+                cx.stop_propagation();
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseUpEvent, _, cx| {
@@ -206,6 +233,7 @@ impl Desk {
         self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
         self.keys_used = false;
+        self.press_at = Some(event.position);
         let m = event.modifiers;
         let order: Vec<&str> = self
             .layout
