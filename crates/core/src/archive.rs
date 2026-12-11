@@ -2933,6 +2933,49 @@ mod tests {
         );
     }
 
+    /// The second try for a RAR whose pax stream breaks: tar.exe extracts itself into a folder
+    /// inside the destination, the result is moved into place, files already there stay and the
+    /// folder is gone again.
+    #[cfg(windows)]
+    #[test]
+    fn tar_exe_own_extraction_fills_in_what_the_stream_left() {
+        let Some(tar) = system_tar() else {
+            return;
+        };
+        let sb = Sandbox::new("bsdtar-staged");
+        let path = sb.0.join("in.tar");
+        write_pax_tar(
+            &path,
+            &[
+                Item::Dir("dir"),
+                Item::File("dir/a.txt", b"hello"),
+                Item::File("b.txt", b"from archive"),
+                Item::File("c.txt", b"third"),
+            ],
+        );
+        let dest = sb.0.join("out");
+        fs::create_dir_all(dest.join("dir")).unwrap();
+        // Written by the stream pass already (same size), and the user's own file (other size).
+        fs::write(dest.join("dir").join("a.txt"), "hello").unwrap();
+        fs::write(dest.join("b.txt"), "user data").unwrap();
+        let cancel = AtomicBool::new(false);
+        let summary =
+            bsdtar::extract_staged(&tar, ArchiveKind::Rar, &path, &dest, &opts(&cancel, &|_| {}))
+                .unwrap();
+        assert_eq!(
+            (summary.files, summary.skipped_existing),
+            (2, 1),
+            "{summary:?}"
+        );
+        assert_eq!(fs::read_to_string(dest.join("b.txt")).unwrap(), "user data");
+        assert_eq!(fs::read_to_string(dest.join("c.txt")).unwrap(), "third");
+        let left: Vec<_> = fs::read_dir(&dest)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(left.iter().all(|n| !n.starts_with(".arke-tar")), "{left:?}");
+    }
+
     #[cfg(windows)]
     fn sample_pax_tar_ascii(path: &Path, files: usize) {
         let bodies: Vec<(String, Vec<u8>)> = (0..files)

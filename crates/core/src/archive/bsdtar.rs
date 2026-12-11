@@ -14,10 +14,13 @@
 //!   [`ArchiveError::TarNames`] (files before it are kept).
 //! - Windows 10's tar.exe has no RAR5, xz or zstd: [`ArchiveError::SystemUnsupported`].
 //! - Only the first volume of a multi-volume RAR is read.
+//! - Some RAR5 archives make tar.exe warn "Truncated write" for every entry and break the pax
+//!   stream; a RAR whose stream fails is extracted by tar.exe itself instead ([`extract_staged`]).
 
 use super::system::system_dir;
 use super::{
-    ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractSummary, SystemReaderError,
+    ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress, ExtractSummary,
+    SystemReaderError,
 };
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
@@ -113,6 +116,15 @@ struct Decoder {
 
 impl Decoder {
     fn spawn(tar: &Path, archive: &Path) -> Result<Self, ArchiveError> {
+        Self::spawn_with(tar, archive, command)
+    }
+
+    /// [`Self::spawn`] with the command built by `build` (given tar.exe and the archive's handle).
+    fn spawn_with(
+        tar: &Path,
+        archive: &Path,
+        build: impl FnOnce(&Path, File) -> Command,
+    ) -> Result<Self, ArchiveError> {
         let open_error = |source| ArchiveError::Open {
             path: archive.to_path_buf(),
             source,
@@ -123,7 +135,7 @@ impl Decoder {
             path: tar.to_path_buf(),
             source,
         };
-        let mut child = command(tar, file).spawn().map_err(run_error)?;
+        let mut child = build(tar, file).spawn().map_err(run_error)?;
         let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             let _ = child.wait();
@@ -290,7 +302,265 @@ pub(super) fn list(
 }
 
 /// Extracts through tar.exe; progress is how far tar.exe has read the archive.
+///
+/// For RAR, a stream that breaks (some RAR5 archives make tar.exe warn "Truncated write" for
+/// every entry and write them short into the pax stream) gets a second try through tar.exe's own
+/// extraction, which does extract them: [`extract_staged`].
 pub(super) fn extract(
+    tar: &Path,
+    kind: ArchiveKind,
+    archive: &Path,
+    dest: &Path,
+    opts: &ExtractOptions<'_>,
+) -> Result<ExtractSummary, ArchiveError> {
+    match extract_stream(tar, kind, archive, dest, opts) {
+        Err(first) if kind == ArchiveKind::Rar && broke_stream(&first) => {
+            log::warn!("the stream from tar.exe failed ({first}); extracting with tar.exe itself");
+            // Anything but the second try's own disk or write trouble is reported as the first
+            // failure was, as before.
+            extract_staged(tar, kind, archive, dest, opts).map_err(|second| {
+                if matches!(second, ArchiveError::Write { .. }) {
+                    second
+                } else {
+                    first
+                }
+            })
+        }
+        other => other,
+    }
+}
+
+/// Whether `error` is the pax stream failing (as opposed to the archive, the names or the
+/// destination).
+const fn broke_stream(error: &ArchiveError) -> bool {
+    matches!(
+        error,
+        ArchiveError::TarFailed { .. }
+            | ArchiveError::NotTar { .. }
+            | ArchiveError::CorruptTar { .. }
+            | ArchiveError::Read { .. }
+    )
+}
+
+/// The command extracting `archive` (stdin) into `dir`, tar.exe's own way. `dir` is the working
+/// directory, not `-C`: tar.exe reads command-line paths in the ANSI code page.
+fn extract_command(tar: &Path, archive: File, dir: &Path) -> Command {
+    let mut cmd = Command::new(tar);
+    cmd.args(["-xf", "-"])
+        .current_dir(dir)
+        .env_remove("TAR_READER_OPTIONS")
+        .env_remove("TAR_WRITER_OPTIONS")
+        .stdin(Stdio::from(archive))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+/// A folder inside the destination where tar.exe extracts; deleted when dropped.
+struct Staging(PathBuf);
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One file or folder tar.exe wrote into the staging folder.
+struct Staged {
+    /// Path below the staging folder.
+    rel: PathBuf,
+    size: u64,
+    is_dir: bool,
+}
+
+/// What is in the staging folder, and how many links were left out (never followed or moved).
+fn staged_items(root: &Path) -> io::Result<(Vec<Staged>, u64)> {
+    let mut found = Vec::new();
+    let mut skipped = 0;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for item in fs::read_dir(&dir)? {
+            let item = item?;
+            let kind = item.file_type()?;
+            let path = item.path();
+            let rel = path
+                .strip_prefix(root)
+                .map_or_else(|_| path.clone(), Path::to_path_buf);
+            if kind.is_symlink() {
+                skipped += 1;
+            } else if kind.is_dir() {
+                found.push(Staged {
+                    rel,
+                    size: 0,
+                    is_dir: true,
+                });
+                pending.push(path);
+            } else if kind.is_file() {
+                found.push(Staged {
+                    rel,
+                    size: item.metadata()?.len(),
+                    is_dir: false,
+                });
+            } else {
+                skipped += 1;
+            }
+        }
+    }
+    Ok((found, skipped))
+}
+
+/// A name as compared between the archive's listing and the disk: `/`-separated, any case.
+fn name_key(name: &str) -> String {
+    name.replace('\\', "/").trim_matches('/').to_lowercase()
+}
+
+/// Whether every file the archive lists is on disk with the size it lists. This, not tar.exe's
+/// exit code, tells a run that only warned from one that left files out or short.
+fn all_there(staged: &[Staged], listed: &ArchiveListing) -> bool {
+    let on_disk: std::collections::HashMap<String, u64> = staged
+        .iter()
+        .filter(|s| !s.is_dir)
+        .map(|s| (name_key(&s.rel.to_string_lossy()), s.size))
+        .collect();
+    listed.complete
+        && listed
+            .items
+            .iter()
+            .filter(|item| !item.is_dir)
+            .all(|item| on_disk.get(&name_key(&item.path)) == Some(&item.size))
+}
+
+/// Moves a staged file to its place, on the same drive.
+fn move_into_place(from: &Path, to: &Path) -> Result<(), ArchiveError> {
+    fs::rename(from, to)
+        .or_else(|_| fs::copy(from, to).map(drop))
+        .map_err(|source| ArchiveError::Write {
+            path: to.to_path_buf(),
+            source,
+        })
+}
+
+/// Extracts with `tar.exe -x` into a folder inside `dest`, then moves the result into place. For
+/// archives whose pax stream tar.exe breaks (see [`extract`]). tar.exe's exit code alone doesn't
+/// decide: when it fails, the files are kept only if the archive's listing is all there with its
+/// sizes ([`all_there`]); otherwise nothing is moved and tar.exe's error is returned. tar.exe's
+/// own extraction keeps its defaults (no absolute or `..` paths, no links through links), links
+/// are left behind, and names go through the same checks as the stream's.
+///
+/// Files already in `dest` stay: a file of the same size counts as extracted (the stream pass
+/// before this one wrote it), any other as skipped. The room left on the drive is watched while
+/// tar.exe writes, as it is for every other extraction.
+pub(super) fn extract_staged(
+    tar: &Path,
+    kind: ArchiveKind,
+    archive: &Path,
+    dest: &Path,
+    opts: &ExtractOptions<'_>,
+) -> Result<ExtractSummary, ArchiveError> {
+    /// How long between looks at the process, and how many of those between looks at the room.
+    const TICK: std::time::Duration = std::time::Duration::from_millis(100);
+    const ROOM_EVERY: u32 = 5;
+
+    let total = fs::metadata(archive).map_or(0, |m| m.len());
+    let places = super::Places::new(dest);
+    let staging = Staging(dest.join(format!(".arke-tar-{}", std::process::id())));
+    fs::create_dir_all(&staging.0).map_err(|source| ArchiveError::Create {
+        path: staging.0.clone(),
+        source,
+    })?;
+    let mut decoder = Decoder::spawn_with(tar, archive, |tar, file| {
+        extract_command(tar, file, &staging.0)
+    })?;
+    let mut progress = ExtractProgress {
+        total,
+        ..ExtractProgress::default()
+    };
+    let mut since_room = 0;
+    // Dropping the decoder kills tar.exe on every way out of this loop but the end.
+    while matches!(decoder.child.try_wait(), Ok(None)) {
+        if super::cancelled(opts) {
+            return Ok(ExtractSummary {
+                cancelled: true,
+                ..ExtractSummary::default()
+            });
+        }
+        since_room += 1;
+        if since_room >= ROOM_EVERY {
+            since_room = 0;
+            if !super::has_room(&staging.0, 0) {
+                return Err(ArchiveError::Write {
+                    path: staging.0.clone(),
+                    source: super::disk_full(),
+                });
+            }
+        }
+        progress.done = (&decoder.position).stream_position().unwrap_or(0);
+        (opts.progress)(progress);
+        std::thread::sleep(TICK);
+    }
+    let outcome = decoder.finish(kind, opts.decode_legacy);
+    let (staged, links) = staged_items(&staging.0).map_err(|source| ArchiveError::Read {
+        path: staging.0.clone(),
+        source,
+    })?;
+    if let Err(error) = outcome {
+        let listed = list(tar, kind, archive, usize::MAX, opts.decode_legacy);
+        if !listed.as_ref().is_ok_and(|l| all_there(&staged, l)) {
+            return Err(error);
+        }
+        log::warn!(
+            "tar.exe exited with an error ({error}) but every listed file is there; taken as warnings"
+        );
+    }
+
+    let mut summary = ExtractSummary {
+        skipped_unsafe: links,
+        ..ExtractSummary::default()
+    };
+    for item in &staged {
+        if super::cancelled(opts) {
+            summary.cancelled = true;
+            break;
+        }
+        let name = item.rel.to_string_lossy();
+        let Some(rel) = places.relative(name.as_bytes(), opts.decode_legacy) else {
+            summary.skipped_unsafe += 1;
+            continue;
+        };
+        let target = dest.join(rel);
+        if item.is_dir {
+            fs::create_dir_all(&target).map_err(|source| ArchiveError::Create {
+                path: target.clone(),
+                source,
+            })?;
+            summary.dirs += 1;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|source| ArchiveError::Create {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        match fs::symlink_metadata(&target) {
+            Ok(there) if there.is_file() && there.len() == item.size => summary.files += 1,
+            Ok(_) => summary.skipped_existing += 1,
+            Err(_) => {
+                move_into_place(&staging.0.join(&item.rel), &target)?;
+                summary.files += 1;
+            }
+        }
+        progress.files = summary.files;
+        (opts.progress)(progress);
+    }
+    progress.done = total;
+    (opts.progress)(progress);
+    Ok(summary)
+}
+
+/// The stream path: tar.exe writes a pax stream, which is read and written out entry by entry.
+fn extract_stream(
     tar: &Path,
     kind: ArchiveKind,
     archive: &Path,
@@ -390,6 +660,61 @@ mod tests {
         let mut early = Marked::new(Pieces(&cut));
         assert_eq!(names(&mut early), ["a.txt"], "no error either");
         assert!(!early.whole());
+    }
+
+    fn staged(name: &str, size: u64) -> Staged {
+        Staged {
+            rel: PathBuf::from(name),
+            size,
+            is_dir: false,
+        }
+    }
+
+    fn listing(items: &[(&str, u64)], complete: bool) -> ArchiveListing {
+        ArchiveListing {
+            items: items
+                .iter()
+                .map(|(path, size)| super::super::ArchiveItem {
+                    path: (*path).to_owned(),
+                    size: *size,
+                    is_dir: false,
+                })
+                .collect(),
+            complete,
+            ..ArchiveListing::default()
+        }
+    }
+
+    /// A tar.exe that only warned left every listed file on disk at its listed size; one that
+    /// left a file out or short didn't, whatever its exit code was.
+    #[test]
+    fn warnings_pass_only_when_every_listed_file_is_whole() {
+        let on_disk = [staged(r"dir\A.txt", 5), staged("b.bin", 7)];
+        let listed = listing(&[("dir/a.txt", 5), ("b.bin", 7)], true);
+        assert!(all_there(&on_disk, &listed), "names compare as paths, any case");
+        let short = listing(&[("dir/a.txt", 5), ("b.bin", 9)], true);
+        assert!(!all_there(&on_disk, &short), "a file shorter than listed");
+        let missing = listing(&[("dir/a.txt", 5), ("b.bin", 7), ("c.txt", 1)], true);
+        assert!(!all_there(&on_disk, &missing), "a file that never came out");
+        let partial = listing(&[("dir/a.txt", 5), ("b.bin", 7)], false);
+        assert!(!all_there(&on_disk, &partial), "a listing cut short proves nothing");
+    }
+
+    /// Only a broken pax stream is retried with tar.exe's own extraction, not a refusal or a
+    /// problem on the destination's side.
+    #[test]
+    fn only_a_broken_stream_is_retried() {
+        let broken = || io::Error::from(io::ErrorKind::UnexpectedEof);
+        assert!(broke_stream(&ArchiveError::Read {
+            path: PathBuf::from("a"),
+            source: broken(),
+        }));
+        assert!(broke_stream(&ArchiveError::CorruptTar { source: broken() }));
+        assert!(!broke_stream(&ArchiveError::Encrypted));
+        assert!(!broke_stream(&ArchiveError::Write {
+            path: PathBuf::from("a"),
+            source: broken(),
+        }));
     }
 
     #[test]
