@@ -920,7 +920,6 @@ impl Explorer {
             || m.shift
             || m.alt
             || m.platform
-            || self.search.mode
             || self.renaming.is_some()
             || self.marquee.is_some()
             || self.context_menu.open.is_some()
@@ -931,10 +930,7 @@ impl Explorer {
             self.press.hover_pick = None;
             return;
         }
-        let Some(name) = self
-            .view()
-            .and_then(|v| v.get(ix).map(|e| Arc::clone(&e.name)))
-        else {
+        let Some(name) = self.hover_name(ix) else {
             return;
         };
         if self
@@ -1011,7 +1007,6 @@ impl Explorer {
             || m.shift
             || m.alt
             || m.platform
-            || self.search.mode
             || self.renaming.is_some()
             || self.marquee.is_some()
             || self.context_menu.open.is_some()
@@ -1019,17 +1014,44 @@ impl Explorer {
         {
             return;
         }
-        let Some(view) = self.view() else { return };
-        if view.get(ix).is_none_or(|e| &*e.name != name) {
+        if self.hover_name(ix).is_none_or(|n| &*n != name) {
             return;
         }
-        if self.selection.len() == 1 && self.selection.contains(name) && self.cursor == Some(ix) {
-            return;
+        if self.search.mode {
+            // The results of a search in subfolders, which select by hit (#1275).
+            if self.search_selected_count() == 1
+                && self.search.cursor == Some(ix)
+                && self.search_pick.picked
+            {
+                return;
+            }
+            self.search_select_only(ix);
+        } else {
+            let Some(view) = self.view() else { return };
+            if self.selection.len() == 1 && self.selection.contains(name) && self.cursor == Some(ix)
+            {
+                return;
+            }
+            self.selection.select_only(&view, ix);
+            self.cursor = Some(ix);
         }
-        self.selection.select_only(&view, ix);
-        self.cursor = Some(ix);
         self.press.on_release = None;
         cx.notify();
+    }
+
+    /// The name point to select waits on for item `ix`: the entry's name in a folder, the hit's
+    /// path below the search root in the results of a search in subfolders (#1275).
+    fn hover_name(&self, ix: usize) -> Option<Arc<str>> {
+        if self.search.mode {
+            self.search
+                .results
+                .as_ref()
+                .and_then(|r| r.hits.get(ix))
+                .map(|hit| Arc::clone(&hit.rel))
+        } else {
+            self.view()
+                .and_then(|v| v.get(ix).map(|e| Arc::clone(&e.name)))
+        }
     }
 
     /// Records a press on an item's name; the item's own press handler runs next.
