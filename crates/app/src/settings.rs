@@ -1904,8 +1904,10 @@ fn read_at_start(path: &Path) -> (Settings, bool) {
 impl Settings {
     /// A first start's settings: the defaults, with what Prostor does differently from Arke
     /// (docs/fork/ROADMAP.md): its desktop and taskbar are on (what it is installed for), so it
-    /// keeps running and starts with Windows; the context menu shows Windows' and other
-    /// programs' items in it, not under "Show more options". The welcome page shows these ticked
+    /// keeps running and starts with Windows; the whole computer's names are searched (finding
+    /// files is what people miss most, the launcher too searches them; the list is made in the
+    /// background at the lowest priority); the context menu shows Windows' and other programs'
+    /// items in it, not under "Show more options". The welcome page shows these ticked
     /// and Settings › Integration turns each off. Settings read from a file keep what the user
     /// chose.
     pub(crate) fn fresh() -> Self {
@@ -1914,6 +1916,7 @@ impl Settings {
             own_taskbar: true,
             keep_running: true,
             autostart: true,
+            global_search: true,
             expand_more_options: true,
             ..Self::default()
         }
