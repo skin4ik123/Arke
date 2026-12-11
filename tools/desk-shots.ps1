@@ -139,6 +139,8 @@ function Run-Desk([string]$name) {
 $desk = [Environment]::GetFolderPath("CommonDesktopDirectory")
 New-Item -ItemType Directory -Force (Join-Path $desk "Projects") | Out-Null
 Set-Content (Join-Path $desk "Report.txt") "report"
+# A type Windows knows (WordPad's, on Server 2022): its extension hidden, its type badge shows.
+Set-Content (Join-Path $desk "Notes.rtf") "{\rtf1 notes}"
 Set-Content (Join-Path $desk "A rather long file name that wraps onto two lines.docx") ""
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk "Notepad.lnk"))
 $link.TargetPath = "$env:WINDIR\System32\notepad.exe"
