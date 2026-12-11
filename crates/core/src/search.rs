@@ -22,6 +22,9 @@
 //!   found; only the folders it doesn't enter are walked. Its items know which files are cloud
 //!   placeholders, so a content search reads the same files either way. An index that can't
 //!   stand in (not current, its children table not built yet) leaves the search to the walk.
+//! - A search may be given the root's own items as its pane lists them ([`RootListing`], #1216):
+//!   they are the first level, so a file just made there is found even before the index has it.
+//!   Only a shared reference is passed, and it is let go once the items are handed over.
 
 use std::borrow::Cow;
 use std::io;
@@ -103,16 +106,23 @@ pub type SearchSink = Arc<dyn Fn(SearchResults) + Send + Sync>;
 pub type TreeSource =
     Arc<dyn Fn(&Path, bool, &AtomicBool, &mut ItemSink<'_>) -> Option<IndexedTree> + Send + Sync>;
 
+/// The root folder's own items as its pane lists them: what a search takes for the first level
+/// instead of reading it from the index or the disk again. Shared, never copied.
+pub type RootListing = Arc<Vec<Entry>>;
+
 enum Cmd {
     Start {
         generation: Gen,
         root: PathBuf,
         show_hidden: bool,
         query: Query,
+        root_items: Option<RootListing>,
     },
     Query {
         generation: Gen,
         query: Query,
+        /// For a walk started again because the folder changed.
+        root_items: Option<RootListing>,
     },
     Stop,
     Wake,
@@ -193,6 +203,20 @@ impl SearchService {
 
     /// [`Self::start`] with a parsed query (to choose how names match, [`Query::names`]).
     pub fn start_parsed(&self, root: PathBuf, show_hidden: bool, query: Query) -> Gen {
+        self.start_listed(root, show_hidden, query, None)
+    }
+
+    /// [`Self::start_parsed`] with the root's own items as its pane lists them (`root_items`,
+    /// hidden ones as the pane shows them). They are the first level of the search, so it doesn't
+    /// take them from the index (which may not have a change yet, #1216) or read the folder
+    /// again; deeper folders come from the index or the walk as before.
+    pub fn start_listed(
+        &self,
+        root: PathBuf,
+        show_hidden: bool,
+        query: Query,
+        root_items: Option<RootListing>,
+    ) -> Gen {
         self.run();
         let generation = self.next_gen();
         let _ = self.cmd.send(Cmd::Start {
@@ -200,6 +224,7 @@ impl SearchService {
             root,
             show_hidden,
             query,
+            root_items,
         });
         generation
     }
@@ -212,12 +237,23 @@ impl SearchService {
 
     /// [`Self::set_query`] with a parsed query. A new [`Query::names`] alone only reparses.
     pub fn set_parsed(&self, query: Query) -> Gen {
+        self.set_listed(query, None)
+    }
+
+    /// [`Self::set_parsed`] with the root's items as the pane lists them now, for when the folder
+    /// changed and the search walks it again ([`Self::start_listed`]). Only a shared reference
+    /// is handed over; it is let go at once when the walk is reused.
+    pub fn set_listed(&self, query: Query, root_items: Option<RootListing>) -> Gen {
         let generation = self.next_gen();
         if self.unstarted.lock().is_some() {
             // No search ran yet: nothing to change.
             return generation;
         }
-        let _ = self.cmd.send(Cmd::Query { generation, query });
+        let _ = self.cmd.send(Cmd::Query {
+            generation,
+            query,
+            root_items,
+        });
         generation
     }
 
@@ -349,8 +385,13 @@ impl Coordinator {
                 root,
                 show_hidden,
                 query,
-            } => self.restart(generation, root, show_hidden, query),
-            Cmd::Query { generation, query } => {
+                root_items,
+            } => self.restart(generation, root, show_hidden, query, root_items),
+            Cmd::Query {
+                generation,
+                query,
+                root_items,
+            } => {
                 let Some(a) = self.active.as_mut() else {
                     return;
                 };
@@ -363,7 +404,7 @@ impl Coordinator {
                 if stale || !a.query.same_filters(&query) {
                     // Filters decide what the walk adds: walk again.
                     let (root, show_hidden) = (a.root.clone(), a.show_hidden);
-                    self.restart(generation, root, show_hidden, query);
+                    self.restart(generation, root, show_hidden, query, root_items);
                     return;
                 }
                 if let Some(nucleo) = self.nucleo.as_mut() {
@@ -396,7 +437,14 @@ impl Coordinator {
     }
 
     /// Fresh walk of `root` for `query`.
-    fn restart(&mut self, generation: Gen, root: PathBuf, show_hidden: bool, query: Query) {
+    fn restart(
+        &mut self,
+        generation: Gen,
+        root: PathBuf,
+        show_hidden: bool,
+        query: Query,
+        root_items: Option<RootListing>,
+    ) {
         // Stop the old walk first (dropping Walk cancels it), then clear nucleo.
         drop(self.active.take());
         let notify = Arc::clone(&self.notify);
@@ -412,6 +460,7 @@ impl Coordinator {
                 show_hidden,
                 query: query.clone(),
                 index: self.index.clone(),
+                root_items: parking_lot::Mutex::new(root_items),
             },
             nucleo.injector(),
             Arc::clone(&self.notify),
@@ -612,6 +661,9 @@ struct WalkSpec {
     query: Query,
     /// Takes the place of the walk where it covers the root.
     index: Option<TreeSource>,
+    /// The root's own items as its pane lists them, taken (and so let go) by [`gather`] as soon
+    /// as it has handed them over: the pane's list stays free to change in place meanwhile.
+    root_items: parking_lot::Mutex<Option<RootListing>>,
 }
 
 fn spawn_walk(
@@ -784,7 +836,9 @@ fn walk_tree(
 }
 
 /// Hands every item below the root to `found`: from `index` (its items, plus a walk of the folders
-/// it doesn't enter) where it covers the root, otherwise by walking.
+/// it doesn't enter) where it covers the root, otherwise by walking. The root's own items come
+/// from its pane's listing when the search has one (`spec.root_items`): then neither the index
+/// nor the walk is asked for them, and the walk starts in the folders that listing has.
 fn gather(
     fs: &Arc<dyn Fs>,
     spec: &WalkSpec,
@@ -794,12 +848,24 @@ fn gather(
     progress: &Progress,
     found: &mut dyn FnMut(SearchHit),
 ) {
-    let root = vec![PathBuf::new()];
+    // Taken out of the spec and let go once handed over, so the pane's list isn't shared for the
+    // whole walk.
+    let listing = spec.root_items.lock().take();
+    let listed = listing.is_some();
+    let mut root = vec![PathBuf::new()];
+    if let Some(items) = listing {
+        let Some(dirs) = hand_root_items(spec, &items, cancel, progress, found) else {
+            return;
+        };
+        root = dirs;
+    }
     let Some(source) = index else {
-        walk_items(fs, spec, root, threads, cancel, progress, found);
+        if !root.is_empty() {
+            walk_items(fs, spec, root, threads, cancel, progress, found);
+        }
         return;
     };
-    match from_index(source, spec, cancel, progress, found) {
+    match from_index(source, spec, listed, cancel, progress, found) {
         FromIndex::Covered(tree) => {
             let rest: Vec<PathBuf> = tree
                 .unindexed
@@ -812,8 +878,62 @@ fn gather(
             }
         }
         FromIndex::Stopped => {}
-        FromIndex::Uncovered => walk_items(fs, spec, root, threads, cancel, progress, found),
+        FromIndex::Uncovered => {
+            if !root.is_empty() {
+                walk_items(fs, spec, root, threads, cancel, progress, found);
+            }
+        }
     }
+}
+
+/// Whether the walk leaves a NAS's snapshots and recycle bin alone: it does, unless the search
+/// is inside one.
+fn skips_snapshots(spec: &WalkSpec) -> bool {
+    !spec
+        .root
+        .components()
+        .any(|c| crate::index::is_skipped_dir(&c.as_os_str().to_string_lossy().to_lowercase()))
+}
+
+/// Hands the root's own `items` (as its pane lists them) to `found`, filtered like a walk
+/// filters them, and returns the folders among them that a walk goes on in (relative to the
+/// root). `None` when cancelled or at the [`MAX_ITEMS`] cap: nothing more is to be searched.
+fn hand_root_items(
+    spec: &WalkSpec,
+    items: &[Entry],
+    cancel: &AtomicBool,
+    progress: &Progress,
+    found: &mut dyn FnMut(SearchHit),
+) -> Option<Vec<PathBuf>> {
+    let filtered = spec.query.has_filters() || spec.query.content.is_some();
+    let skip_snapshots = skips_snapshots(spec);
+    let mut dirs = Vec::new();
+    for entry in items {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if !spec.show_hidden && entry.is_hidden() {
+            continue;
+        }
+        // The same folders a walk enters (real folders only; links can form cycles).
+        if entry.kind == EntryKind::Dir
+            && !(skip_snapshots && crate::index::is_skipped_dir(&entry.sort_key))
+        {
+            dirs.push(PathBuf::from(&*entry.name));
+        }
+        if !filtered || entry_accepted(&spec.query, entry) {
+            found(SearchHit {
+                rel: Arc::clone(&entry.name),
+                entry: entry.clone(),
+                snippet: None,
+            });
+        }
+        if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ITEMS {
+            progress.truncated.store(true, Ordering::Relaxed);
+            return None;
+        }
+    }
+    Some(dirs)
 }
 
 /// An index's relative `a\b` as a path relative to the root.
@@ -832,10 +952,12 @@ enum FromIndex {
 }
 
 /// Hands the index's items below the root to `found`, as they are found, filtered like a walk
-/// filters them.
+/// filters them. With `skip_first_level` the root's own items are left out: the caller has them
+/// from the folder's pane.
 fn from_index(
     source: &TreeSource,
     spec: &WalkSpec,
+    skip_first_level: bool,
     cancel: &AtomicBool,
     progress: &Progress,
     found: &mut dyn FnMut(SearchHit),
@@ -848,6 +970,9 @@ fn from_index(
         if cancel.load(Ordering::Relaxed) {
             stopped = true;
             return ControlFlow::Break(());
+        }
+        if skip_first_level && !rel.contains('\\') {
+            return ControlFlow::Continue(());
         }
         if !filtered || entry_accepted(&spec.query, &entry) {
             found(SearchHit {
@@ -889,10 +1014,7 @@ fn walk_items(
 ) {
     let filtered = spec.query.has_filters() || spec.query.content.is_some();
     // A NAS's snapshots and recycle bin aren't entered, unless the search is inside one.
-    let skip_snapshots = !spec
-        .root
-        .components()
-        .any(|c| crate::index::is_skipped_dir(&c.as_os_str().to_string_lossy().to_lowercase()));
+    let skip_snapshots = skips_snapshots(spec);
     // Set when this walk ends (cap reached, cancelled): queued folders aren't listed.
     let stop = Arc::new(AtomicBool::new(false));
     let (work_tx, done_rx) = spawn_listers(fs, &spec.root, threads, &stop, cancel);
@@ -1505,6 +1627,107 @@ mod tests {
         assert_eq!(fs.read_dir_calls(), 1, "only the skipped folder is listed");
     }
 
+    /// #1216: the root's own items come from the listing its pane shows, not from the index,
+    /// which doesn't have a file just made there yet. Deeper folders still come from the index,
+    /// and nothing is listed from the disk.
+    #[test]
+    fn the_panes_listing_stands_in_for_the_roots_items_in_the_index() {
+        let fs = FakeFs::new();
+        let source = indexed(
+            r"C:\s",
+            vec![
+                ("a.txt", file("a.txt")),
+                ("sub", dir("sub")),
+                (r"sub\a-sub.txt", file("a-sub.txt")),
+            ],
+            &[],
+            &Arc::new(AtomicU32::new(0)),
+        );
+        let (sink, rx) = collect();
+        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
+        let listing: RootListing = Arc::new(vec![file("a.txt"), file("a - Copy.txt"), dir("sub")]);
+        let g = svc.start_listed(
+            PathBuf::from(r"C:\s"),
+            false,
+            Query::parse("a", Clock::default()),
+            Some(Arc::clone(&listing)),
+        );
+        let r = settle(&rx, g);
+        assert_eq!(
+            sorted(&r),
+            ["a - Copy.txt", "a.txt", r"sub\a-sub.txt"],
+            "each first-level item once, the new one too"
+        );
+        assert_eq!(r.scanned, 4, "the three listed items and the one below");
+        assert_eq!(fs.read_dir_calls(), 0, "the folder was never listed");
+        // The search let go of the pane's list once it had its items.
+        assert_eq!(Arc::strong_count(&listing), 1);
+
+        // Without a listing the index decides, as before.
+        let g = svc.start(PathBuf::from(r"C:\s"), false, "a", Clock::default());
+        assert_eq!(sorted(&settle(&rx, g)), ["a.txt", r"sub\a-sub.txt"]);
+    }
+
+    /// Without an index the walk starts in the listing's folders instead of listing the root
+    /// again; hidden items stay out unless shown.
+    #[test]
+    fn a_walk_given_the_panes_listing_does_not_list_the_root() {
+        let fs = FakeFs::new();
+        // What the disk holds is older than the pane's list.
+        fs.insert_dir(r"C:\p", vec![dir("sub")]);
+        fs.insert_dir(r"C:\p\sub", vec![file("b.png")]);
+        let hidden = Entry::new("h.png", EntryKind::File, 1, None, 0x2);
+        let listing: RootListing = Arc::new(vec![dir("sub"), file("a.png"), hidden]);
+        let (sink, rx) = collect();
+        let svc = SearchService::new(Arc::clone(&fs) as Arc<dyn Fs>, sink);
+        let g = svc.start_listed(
+            PathBuf::from(r"C:\p"),
+            false,
+            Query::parse("png", Clock::default()),
+            Some(Arc::clone(&listing)),
+        );
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", r"sub\b.png"]);
+        assert_eq!(fs.read_dir_calls(), 1, "only the subfolder was listed");
+        let g = svc.start_listed(
+            PathBuf::from(r"C:\p"),
+            true,
+            Query::parse("png", Clock::default()),
+            Some(listing),
+        );
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", "h.png", r"sub\b.png"]);
+    }
+
+    /// #1216 stays: a search started after the folder changed walks again, and takes the root's
+    /// items from the listing handed with that query.
+    #[test]
+    fn a_new_search_after_a_change_takes_the_current_listing() {
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\p", vec![dir("sub"), file("a.png")]);
+        fs.insert_dir(r"C:\p\sub", vec![file("b.png")]);
+        let (sink, rx) = collect();
+        let svc = SearchService::new(Arc::clone(&fs) as Arc<dyn Fs>, sink);
+        let root = Path::new(r"C:\p");
+        let png = || Query::parse("png", Clock::default());
+        let listing: RootListing = Arc::new(vec![dir("sub"), file("a.png")]);
+        let g = svc.start_listed(root.to_path_buf(), false, png(), Some(listing));
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", r"sub\b.png"]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while fs.watcher_count(root) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(fs.watcher_count(root), 1, "the root is watched once walked");
+
+        // A copy is made; the pane's list has it, the disk's listing is not what is used.
+        fs.emit_changed(root, &["a - Copy.png"]);
+        let now: RootListing = Arc::new(vec![dir("sub"), file("a.png"), file("a - Copy.png")]);
+        settle(&rx, svc.set_listed(Query::parse("", Clock::default()), None));
+        let g = svc.set_listed(png(), Some(now));
+        assert_eq!(
+            sorted(&settle(&rx, g)),
+            ["a - Copy.png", "a.png", r"sub\b.png"]
+        );
+    }
+
     /// From a real index of the same tree, a search finds exactly what the walk finds: hidden
     /// items only when shown, links listed but not entered, snapshots and the recycle bin not
     /// entered, build folders (not in the index) walked, and the same filters. Every hit shows the
@@ -1700,6 +1923,7 @@ mod tests {
             show_hidden: false,
             query: Query::parse("x", Clock::default()),
             index: None,
+            root_items: parking_lot::Mutex::new(None),
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = flume::bounded(1);

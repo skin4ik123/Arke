@@ -158,7 +158,7 @@ pub use entry::{Entry, EntryKind};
 pub use fs::{Fs, RealFs};
 pub use history::{History, Location, NavKind, NavPage};
 pub use model::{Delta, DeltaOutcome, DirModel};
-pub use search::{SearchHit, SearchResults, SearchService};
+pub use search::{RootListing, SearchHit, SearchResults, SearchService};
 pub use selection::Selection;
 pub use service::{DirService, Gen, IoEvent, ListOptions, ListTiming};
 pub use sort::{
