@@ -14,6 +14,7 @@ pub mod clock;
 pub mod pins;
 pub mod previews;
 pub mod screens;
+pub mod start_key;
 pub mod status;
 pub mod tasks;
 pub mod tray;

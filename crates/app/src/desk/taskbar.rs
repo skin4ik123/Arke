@@ -94,6 +94,14 @@ pub(super) fn start(cx: &mut App) -> Shared {
     let icons = shell_desk::host_tray();
     let tasks = shared.borrow().tasks.clone();
     tasks.update(cx, |tasks, cx| tasks.follow_tray(icons, cx));
+    // The Windows key alone opens the launcher, as Start's button does.
+    let presses = shell_desk::watch_start_key();
+    cx.spawn(async move |cx| {
+        while presses.recv_async().await.is_ok() {
+            cx.update(|cx| ask_for_launcher(cx));
+        }
+    })
+    .detach();
     shared
 }
 
@@ -176,6 +184,24 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
         taskbars.native_hidden = false;
     }
     taskbars.bars = bars;
+}
+
+/// Asks the resident Arke for its launcher (it opens, or closes when open); it may come forward,
+/// as the click or the key was the taskbar's. Windows' Start when there is no resident Arke.
+fn ask_for_launcher(cx: &App) {
+    shell_desk::let_others_forward();
+    cx.background_executor()
+        .spawn(async {
+            let sent = crate::instance::send(
+                &crate::instance::Request::Launcher,
+                crate::instance::CLIENT_TIMEOUT,
+            );
+            if sent != crate::instance::SendOutcome::Delivered {
+                log::warn!("taskbar: no launcher ({sent:?}); Windows' Start instead");
+                shell_desk::open_panel(Panel::Start);
+            }
+        })
+        .detach();
 }
 
 /// Opens the bar of `screen`.
@@ -537,23 +563,10 @@ impl Bar {
         }
     }
 
-    /// Asks the resident Arke for its launcher (it toggles); it may come forward, as the click
-    /// was the taskbar's.
+    /// The Start button: the launcher.
     fn open_launcher(&mut self, cx: &mut Context<Self>) {
         self.close_list(cx);
-        shell_desk::let_others_forward();
-        cx.background_executor()
-            .spawn(async {
-                let sent = crate::instance::send(
-                    &crate::instance::Request::Launcher,
-                    crate::instance::CLIENT_TIMEOUT,
-                );
-                if sent != crate::instance::SendOutcome::Delivered {
-                    log::warn!("taskbar: no launcher ({sent:?}); Windows' Start instead");
-                    shell_desk::open_panel(Panel::Start);
-                }
-            })
-            .detach();
+        ask_for_launcher(cx);
     }
 
     /// "Side by side": the window in front on the left half of its screen, the one before it on

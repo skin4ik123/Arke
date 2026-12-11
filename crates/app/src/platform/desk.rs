@@ -13,6 +13,7 @@ pub(crate) use arke_platform::windows::desk::previews::{Preview, fit as fit_prev
 pub(crate) use arke_platform::windows::desk::screens::{
     Half, Screen, keep_bar_on_top, place_bar, screen_at_pointer, screen_of_window, screens, snap,
 };
+pub(crate) use arke_platform::windows::desk::start_key::watch_start_key;
 pub(crate) use arke_platform::windows::desk::status::{Medium, Reach, Status, status};
 pub(crate) use arke_platform::windows::desk::tasks::{
     AppId, Panel, TaskEvent, TaskWindow, app_icon, bring_forward, close, covers_its_screen,
