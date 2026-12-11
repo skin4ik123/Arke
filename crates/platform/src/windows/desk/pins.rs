@@ -30,10 +30,9 @@ pub struct Pin {
 
 /// The pinned programs, in the taskbar's order. Background thread (reads shortcuts).
 pub fn pins() -> Vec<Pin> {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
+    let Some(folder) = pins_folder() else {
         return Vec::new();
     };
-    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
     let links = crate::windows::app_id::shortcuts_in(&folder, false);
     let record = favorites().unwrap_or_default();
     let Ok(_com) = Com::init() else {
@@ -55,9 +54,7 @@ pub fn pins() -> Vec<Pin> {
 /// When the pins' folder last changed (a pin added or taken away), to tell when to read them
 /// again; `None` when there is no such folder.
 pub fn pins_stamp() -> Option<std::time::SystemTime> {
-    let appdata = std::env::var_os("APPDATA")?;
-    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
-    std::fs::metadata(folder).ok()?.modified().ok()
+    std::fs::metadata(pins_folder()?).ok()?.modified().ok()
 }
 
 /// `links` in the order their names come in the taskbar's record (each pin's entry holds its
@@ -140,17 +137,47 @@ fn favorites() -> Option<Vec<u8>> {
 /// new shortcut, or why there is none. Windows' own taskbar keeps a record of what it shows, so a
 /// pin made here shows on Arke's. Background thread.
 pub fn pin(name: &str, program: Option<&Path>, model_id: Option<&str>) -> Result<PathBuf, String> {
-    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA isn't set")?;
-    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
-    std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
+    let folder = pins_folder().ok_or("APPDATA isn't set")?;
+    let start_menus: Vec<PathBuf> = ["APPDATA", "ProgramData"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|dir| {
+            Path::new(&dir)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs")
+        })
+        .collect();
     let _com = Com::init().map_err(|err| err.to_string())?;
+    pin_in(&folder, &start_menus, name, program, model_id)
+}
+
+/// [`pin`] into `folder`, with the Start menu's shortcuts in `start_menus` (the user's first).
+/// COM is initialized on this thread.
+fn pin_in(
+    folder: &Path,
+    start_menus: &[PathBuf],
+    name: &str,
+    program: Option<&Path>,
+    model_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|err| err.to_string())?;
     let store_app = model_id.is_some_and(|id| id.contains('!')) || program.is_none();
-    if !store_app && let Some(found) = start_menu_link(program, model_id) {
-        let to = free_name(&folder, &name_of(&found));
+    let found = (!store_app)
+        .then(|| {
+            start_menus
+                .iter()
+                .flat_map(|menu| crate::windows::app_id::shortcuts_in(menu, true))
+                .find(|link| read_pin(link).is_some_and(|pin| starts_app(&pin, program, model_id)))
+        })
+        .flatten();
+    if let Some(found) = found {
+        let to = free_name(folder, &name_of(&found));
         std::fs::copy(&found, &to).map_err(|err| err.to_string())?;
         return Ok(to);
     }
-    let to = free_name(&folder, &file_safe(name));
+    let to = free_name(folder, &file_safe(name));
     write_link(&to, if store_app { None } else { program }, model_id)
         .map_err(|err| err.to_string())?;
     Ok(to)
@@ -158,9 +185,12 @@ pub fn pin(name: &str, program: Option<&Path>, model_id: Option<&str>) -> Result
 
 /// Takes the pin `link` away: deletes its shortcut, which must be one in `User Pinned\TaskBar`.
 pub fn unpin(link: &Path) -> Result<(), String> {
-    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA isn't set")?;
-    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
-    if link.parent() != Some(folder.as_path())
+    unpin_in(&pins_folder().ok_or("APPDATA isn't set")?, link)
+}
+
+/// [`unpin`] for the pins in `folder`.
+fn unpin_in(folder: &Path, link: &Path) -> Result<(), String> {
+    if link.parent() != Some(folder)
         || !link
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
@@ -170,23 +200,11 @@ pub fn unpin(link: &Path) -> Result<(), String> {
     std::fs::remove_file(link).map_err(|err| err.to_string())
 }
 
-/// The Start menu shortcut (the user's, then everyone's) that starts the app `program` or
-/// `model_id` names, as [`starts_app`] tells.
-fn start_menu_link(program: Option<&Path>, model_id: Option<&str>) -> Option<PathBuf> {
-    let programs = |var: &str| {
-        std::env::var_os(var).map(|dir| {
-            Path::new(&dir)
-                .join("Microsoft")
-                .join("Windows")
-                .join("Start Menu")
-                .join("Programs")
-        })
-    };
-    [programs("APPDATA"), programs("ProgramData")]
-        .into_iter()
-        .flatten()
-        .flat_map(|folder| crate::windows::app_id::shortcuts_in(&folder, true))
-        .find(|link| read_pin(link).is_some_and(|pin| starts_app(&pin, program, model_id)))
+/// `User Pinned\TaskBar`, where the taskbar's pins are.
+fn pins_folder() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
+    Some(folder)
 }
 
 /// Whether the shortcut `pin` starts the app: the same AppUserModelID where both have one, else
@@ -311,6 +329,91 @@ fn read_pin(link: &Path) -> Option<Pin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder under %TEMP% for one test; only it is ever touched.
+    fn scratch(tag: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("arke-test-pin-{tag}-"))
+            .tempdir()
+            .unwrap()
+    }
+
+    fn notepad() -> PathBuf {
+        PathBuf::from(std::env::var_os("WINDIR").unwrap())
+            .join("System32")
+            .join("notepad.exe")
+    }
+
+    #[test]
+    fn pinning_copies_the_apps_start_menu_shortcut() {
+        let root = scratch("copy");
+        let pins = root.path().join("TaskBar");
+        let menu = root.path().join("Programs");
+        std::fs::create_dir_all(menu.join("Accessories")).unwrap();
+        let _com = Com::init().unwrap();
+        let program = notepad();
+        write_link(
+            &menu.join("Accessories").join("My Notes.lnk"),
+            Some(&program),
+            None,
+        )
+        .unwrap();
+        write_link(
+            &menu.join("Other.lnk"),
+            Some(&notepad().with_file_name("cmd.exe")),
+            None,
+        )
+        .unwrap();
+        let pinned = pin_in(&pins, &[menu], "notepad", Some(&program), None).unwrap();
+        assert_eq!(pinned, pins.join("My Notes.lnk"));
+        let read = read_pin(&pinned).unwrap();
+        assert!(arke_core::path::same(
+            read.target.as_deref().unwrap(),
+            &program
+        ));
+        // Pinned again: a name of its own, not the first one overwritten.
+        let again = pin_in(&pins, &[], "My Notes", Some(&program), None).unwrap();
+        assert_eq!(again, pins.join("My Notes (2).lnk"));
+    }
+
+    #[test]
+    fn an_app_without_a_start_menu_shortcut_gets_one_with_its_id() {
+        let root = scratch("write");
+        let pins = root.path().join("TaskBar");
+        let _com = Com::init().unwrap();
+        let program = notepad();
+        let pinned = pin_in(
+            &pins,
+            &[],
+            "Notes: daily",
+            Some(&program),
+            Some("Test.Notes"),
+        )
+        .unwrap();
+        assert_eq!(pinned, pins.join("Notes_ daily.lnk"));
+        let read = read_pin(&pinned).unwrap();
+        assert!(arke_core::path::same(
+            read.target.as_deref().unwrap(),
+            &program
+        ));
+        assert_eq!(read.model_id.as_deref(), Some("Test.Notes"));
+        unpin_in(&pins, &pinned).unwrap();
+        assert!(!pinned.exists());
+    }
+
+    #[test]
+    fn only_a_pins_shortcut_is_unpinned() {
+        let root = scratch("unpin");
+        let pins = root.path().join("TaskBar");
+        std::fs::create_dir_all(&pins).unwrap();
+        let elsewhere = root.path().join("Kept.lnk");
+        let text = pins.join("notes.txt");
+        std::fs::write(&elsewhere, b"").unwrap();
+        std::fs::write(&text, b"").unwrap();
+        assert!(unpin_in(&pins, &elsewhere).is_err());
+        assert!(unpin_in(&pins, &text).is_err());
+        assert!(elsewhere.exists() && text.exists());
+    }
 
     #[test]
     fn a_pin_is_named_as_a_file_can_be() {

@@ -201,6 +201,14 @@ function Run-Taskbar([string]$name) {
     }
     [Input]::RightClick($first, $y); Start-Sleep -Milliseconds 700
     Shot "$name-button-menu"
+    # The first button is a pinned program without windows: its menu is its name, then "Unpin"
+    # (the bottom row, just over the bar). Its shortcut must be gone from the pins after.
+    $pins = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+    $before = @(Get-ChildItem $pins -Filter *.lnk).Count
+    [Input]::Click($first + 60, $screen.Bottom - 71); Start-Sleep -Seconds 2
+    $after = @(Get-ChildItem $pins -Filter *.lnk).Count
+    "pins before $before, after unpinning the first button $after" | Set-Content (Join-Path $Out "$name-pins.txt")
+    Shot "$name-unpinned"
     [Input]::Click($screen.Width / 2, $screen.Height / 2); Start-Sleep -Milliseconds 400
     # Between the buttons and "Side by side": the bar's own empty part.
     [Input]::RightClick(590, $y); Start-Sleep -Milliseconds 700
