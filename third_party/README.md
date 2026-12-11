@@ -105,8 +105,8 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   21 MB for a maximized window on a 2880x1800 screen. On GPUs that share system memory
   (integrated graphics), that memory counts as the process's private bytes. (#95)
 - Idle vsync (`src/frame_gate.rs`, new; `src/platform.rs` `begin_vsync_thread`; `src/window.rs`
-  `frame_waker`, `schedule_frame` and `draw`; `src/events.rs` `draw_window`, `report_visibility`,
-  and the resize failure path). Upstream, the `VSyncProvider` thread invalidates every window on
+  `frame_waker`, `schedule_frame` and `draw`, which also has the resize failure path; `src/events.rs`
+  `draw_window` and `report_visibility`). Upstream, the `VSyncProvider` thread invalidates every window on
   every vblank, so an idle Arke woke its UI thread about twice per refresh (about 1,300 context
   switches a second at 164 Hz), minimized, or with no window at all in the tray. GPUI's core
   already calls a window's `frame_waker` and `schedule_frame` whenever it needs a frame, and
@@ -482,6 +482,19 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   300 ms or longer is logged with the place it was spawned at (`slow task on the main thread:
   1772 ms, spawned at crates/app/src/desk.rs:853:29`). A window froze 14 s with a favorite on a
   server that didn't answer, and no input or frame was slow: the wait was in a task.
+- Live resizing (`src/directx_renderer.rs` `resize`, `apply_pending_resize`, `resize_buffers`,
+  `render_to_image`; `src/events.rs` `handle_size_change`, `handle_timer_msg`; `src/window.rs`
+  `draw`). While a window edge is dragged, Windows sends a `WM_SIZE` for every pointer move,
+  often several per frame with a fast mouse, and upstream resized the swap chain
+  (`ResizeBuffers`, which reallocates the back buffers) in each one. `WM_SIZE` now only notes the
+  size, and `draw` resizes the swap chain to the last one noted before it draws, so a frame costs
+  one resize however many sizes came before it; a failed resize invalidates the devices from
+  there, as it did from `WM_SIZE`. A cheaper `WM_SIZE` also lets the size loop's queue empty
+  sooner, which is when it dispatches `WM_PAINT`. And the size and move loop's timer (about
+  64 Hz) no longer draws a window the vsync thread ticks: that window's `WM_PAINT` comes once per
+  vblank anyway, so the timer added a second render out of step with the display while the edge
+  moved. It still runs the queued tasks, and draws an idle window as before. Worth offering
+  upstream. (#1340)
 
 ## accesskit_windows 0.34.0
 

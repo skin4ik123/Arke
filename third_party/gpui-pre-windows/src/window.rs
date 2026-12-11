@@ -1284,6 +1284,18 @@ impl PlatformWindow for WindowsWindow {
     fn draw(&self, scene: &Scene) {
         // zed#63821: the renderer keeps the Windows 10 top border row clear.
         let top_border_height = self.top_border_height();
+        // Arke: the swap chain takes the window's size here, once per frame, rather than on every
+        // `WM_SIZE` (see `DirectXRenderer::resize`, #1340).
+        let resized = self.state.renderer.borrow_mut().apply_pending_resize();
+        if let Err(e) = resized {
+            log::error!("Failed to resize renderer, invalidating devices: {}", e);
+            self.state
+                .invalidate_devices
+                .store(true, std::sync::atomic::Ordering::Release);
+            // Arke: the vsync thread handles it, so it must not be asleep.
+            self.state.frames.wake();
+            return;
+        }
         self.state
             .renderer
             .borrow_mut()
