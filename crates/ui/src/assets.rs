@@ -212,6 +212,9 @@ icons![
     NetCell => "net-cell",
     NetOff => "net-off",
     Bell => "bell",
+    // A window's own buttons: it on the left or the right half of its screen
+    SnapLeft => "snap-left",
+    SnapRight => "snap-right",
 ];
 
 impl Icon {
