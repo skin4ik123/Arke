@@ -1921,7 +1921,12 @@ impl Settings {
     pub(crate) fn role_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for name in self.roles_text.split(',').map(str::trim) {
-            if !name.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            // Case aside, in any alphabet ("Капитан" and "капитан" are one role).
+            if !name.is_empty()
+                && !names
+                    .iter()
+                    .any(|n| n.to_lowercase() == name.to_lowercase())
+            {
                 names.push(name.to_owned());
             }
         }
