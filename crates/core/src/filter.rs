@@ -13,21 +13,31 @@ use nucleo::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use crate::entry::Entry;
 use crate::index_query::Query;
 
-/// Matching entries in input order. `None` for a blank query, meaning "no filter".
+/// Matching entries in input order. `None` for a blank query, meaning "no filter". When nothing
+/// matches the query as typed, the query as the other keyboard layout would have typed it is
+/// tried ([`crate::layout::other_layout`]: "jnxtn" finds «отчёт»).
 pub fn filter_entries(entries: &[Entry], query: &str) -> Option<Vec<Entry>> {
     if query.trim().is_empty() {
         return None;
     }
+    let found = filter_entries_as_typed(entries, query);
+    if found.is_empty()
+        && let Some(other) = crate::layout::other_layout(query)
+    {
+        return Some(filter_entries_as_typed(entries, &other));
+    }
+    Some(found)
+}
+
+fn filter_entries_as_typed(entries: &[Entry], query: &str) -> Vec<Entry> {
     let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
     let mut matcher = Matcher::default();
     let mut buf = Vec::new();
-    Some(
-        entries
-            .iter()
-            .filter(|e| name_matches(&pattern, e.shown_name(), &mut matcher, &mut buf))
-            .cloned()
-            .collect(),
-    )
+    entries
+        .iter()
+        .filter(|e| name_matches(&pattern, e.shown_name(), &mut matcher, &mut buf))
+        .cloned()
+        .collect()
 }
 
 /// Whether `pattern` matches a listed name, as typed or by its pinyin (#217; only names with Han
@@ -283,6 +293,25 @@ mod name_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_filter_typed_on_the_wrong_layout_still_finds_the_name() {
+        let entries: Vec<Entry> = ["Отчёт за ноябрь.docx", "report.xlsx", "Заявка.pdf"]
+            .iter()
+            .map(|n| Entry::new(*n, EntryKind::File, 0, None, 0))
+            .collect();
+        let names = |q: &str| -> Vec<String> {
+            filter_entries(&entries, q)
+                .unwrap()
+                .iter()
+                .map(|e| e.name.to_string())
+                .collect()
+        };
+        assert_eq!(names("pfzdrf"), ["Заявка.pdf"]);
+        assert_eq!(names("кузщке"), ["report.xlsx"]);
+        // Found as typed: the other layout isn't tried.
+        assert_eq!(names("report"), ["report.xlsx"]);
+    }
     use super::*;
     use crate::entry::EntryKind;
 

@@ -782,6 +782,28 @@ fn query_indexes(
     similar: bool,
     cancel: &AtomicBool,
 ) -> Option<Found> {
+    let found = query_indexes_as_typed(indexes, query, limit, similar, cancel)?;
+    let nothing = |f: &Found| f.exact.is_empty() && f.similar.as_ref().is_none_or(Vec::is_empty);
+    // Nothing for the text as typed: the text as the other keyboard layout would have typed it
+    // ("jnxtn" for «отчет»).
+    if nothing(&found)
+        && let Some(other) = arke_core::layout::other_layout(query)
+    {
+        let again = query_indexes_as_typed(indexes, &other, limit, similar, cancel)?;
+        if !nothing(&again) {
+            return Some(again);
+        }
+    }
+    Some(found)
+}
+
+fn query_indexes_as_typed(
+    indexes: &Indexes<'_>,
+    query: &str,
+    limit: usize,
+    similar: bool,
+    cancel: &AtomicBool,
+) -> Option<Found> {
     let Indexes {
         local: service,
         net,
