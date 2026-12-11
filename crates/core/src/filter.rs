@@ -171,6 +171,58 @@ pub fn rank_paths(candidates: &[String], query: &str) -> Vec<PathMatch> {
     scored.into_iter().map(|(_, m)| m).collect()
 }
 
+/// A scored name match: its index, its score (higher is better) and the matched **byte** ranges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameMatch {
+    /// Index into the `candidates` slice.
+    pub index: usize,
+    /// How well it matched; comparable between candidates of one call.
+    pub score: u32,
+    /// Byte ranges in the candidate that matched the query.
+    pub highlights: Vec<std::ops::Range<usize>>,
+}
+
+/// For a launcher: fuzzy-matches names (programs, settings) with the matches at a name's start
+/// and at its words' starts counting most, best first, ties in input order. A query typed with
+/// the wrong keyboard layout ([`crate::layout::other_layout`]) finds names too, when the query
+/// as typed finds none. A few thousand names take a millisecond or two.
+pub fn rank_names(candidates: &[String], query: &str) -> Vec<NameMatch> {
+    let found = rank_names_as_typed(candidates, query);
+    if !found.is_empty() {
+        return found;
+    }
+    crate::layout::other_layout(query)
+        .map_or_else(Vec::new, |other| rank_names_as_typed(candidates, &other))
+}
+
+fn rank_names_as_typed(candidates: &[String], query: &str) -> Vec<NameMatch> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let mut config = nucleo::Config::DEFAULT;
+    config.prefer_prefix = true;
+    let mut matcher = Matcher::new(config);
+    let mut buf = Vec::new();
+    let mut indices = Vec::new();
+    let mut found: Vec<NameMatch> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, text)| {
+            indices.clear();
+            let score =
+                pattern.indices(Utf32Str::new(text, &mut buf), &mut matcher, &mut indices)?;
+            Some(NameMatch {
+                index,
+                score,
+                highlights: char_ranges_to_bytes(text, &mut indices),
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
+    found
+}
+
 /// nucleo returns char positions (possibly duplicated, unsorted); convert to merged byte ranges.
 pub(crate) fn char_ranges_to_bytes(
     text: &str,
@@ -195,6 +247,37 @@ pub(crate) fn char_ranges_to_bytes(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::rank_names;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_name_that_starts_with_the_query_comes_first() {
+        let apps = names(&["Microsoft Word", "WordPad", "Notepad", "Paint"]);
+        let found = rank_names(&apps, "word");
+        let order: Vec<&str> = found.iter().map(|m| apps[m.index].as_str()).collect();
+        assert_eq!(order[0], "WordPad");
+        assert!(order.contains(&"Microsoft Word"));
+        assert!(!order.contains(&"Paint"));
+        assert_eq!(found[0].highlights, [0..4]);
+    }
+
+    #[test]
+    fn the_wrong_layout_still_finds_the_name() {
+        let apps = names(&["Проводник", "Блокнот", "Word"]);
+        let found = rank_names(&apps, "ghjd");
+        assert_eq!(found.len(), 1);
+        assert_eq!(apps[found[0].index], "Проводник");
+        let found = rank_names(&apps, "цщкв");
+        assert_eq!(apps[found[0].index], "Word");
+        assert!(rank_names(&apps, "  ").is_empty());
+    }
 }
 
 #[cfg(test)]
