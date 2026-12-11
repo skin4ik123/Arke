@@ -24,8 +24,11 @@
 ; kept or removed as asked; /KEEPSETTINGS or /REMOVESETTINGS answer for the in-app "Remove Arke".
 
 ; 6.7.0 to 6.7.3 pass RedirectionGuard on to the programs [Run] starts (see above).
-#if Ver < EncodeVer(6,7,4)
-  #error Inno Setup 6.7.4 or later is needed (6.7.0 to 6.7.3 pass RedirectionGuard on to Arke, #406)
+; 6.7.0 to 6.7.3 pass RedirectionGuard on to the program [Run] starts, as 6.7.4 does for a
+; per-user install; Prostor starts itself again through the desktop shell then (see above), so
+; any 6.6 or later builds a working setup (6.6 brought the dark wizard).
+#if Ver < EncodeVer(6,6,0)
+  #error Inno Setup 6.6 or later is needed
 #endif
 
 #ifndef AppVersion

@@ -3,10 +3,7 @@
 
 use rust_i18n::t;
 
-use gpui::{
-    AnyElement, App, ClickEvent, Pixels, SharedString, Window, WindowControlArea, div, prelude::*,
-    px, svg,
-};
+use gpui::{App, ClickEvent, SharedString, Window, WindowControlArea, div, prelude::*, px, svg};
 
 use super::super::toolbar::ToolbarStop as _;
 use crate::a11y::A11yExt as _;
@@ -101,55 +98,6 @@ fn ghost_button_inked(
         .tooltip_below(tip)
 }
 
-/// "Window on the left" and "on the right": the window laid on that half of its screen, as
-/// Windows' snapping does, which many don't know of (docs/fork/ROADMAP.md). Before Minimize, a
-/// gap apart from the system's buttons.
-fn snap_buttons(gap: Pixels) -> Vec<AnyElement> {
-    let snap = |id: &'static str, icon: Icon, tip: SharedString, half| {
-        crate::components::IconButton::new(id, icon, tip.clone())
-            .into_div()
-            .toolbar_button(id, move |_, window, _| snap_window(window, half))
-            .tooltip_below(tip)
-            .into_any_element()
-    };
-    vec![
-        snap(
-            "win-snap-left",
-            Icon::SnapLeft,
-            t!("window.snap_left").into(),
-            SnapHalf::Left,
-        ),
-        snap(
-            "win-snap-right",
-            Icon::SnapRight,
-            t!("window.snap_right").into(),
-            SnapHalf::Right,
-        ),
-        div().w(gap * 3.).into_any_element(),
-    ]
-}
-
-/// A half of the screen for [`snap_buttons`].
-#[derive(Clone, Copy)]
-enum SnapHalf {
-    Left,
-    Right,
-}
-
-/// Lays the window on `half` of its screen.
-fn snap_window(window: &Window, half: SnapHalf) {
-    #[cfg(windows)]
-    if let Some(me) = crate::shell::window_ref(window) {
-        let half = match half {
-            SnapHalf::Left => crate::platform::desk::Half::Left,
-            SnapHalf::Right => crate::platform::desk::Half::Right,
-        };
-        crate::platform::desk::snap(me, half);
-    }
-    #[cfg(not(windows))]
-    let _ = (window, half);
-}
-
 /// Window buttons styled like the other icon buttons (rounded, same stroke), not imitating Windows.
 /// Clicks are still handled by the system (`WindowControlArea`), so maximize gets the Windows 11
 /// snap layouts menu. Maximized, they also take the screen edge above them and Close the corner
@@ -213,7 +161,6 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
         .flex_none()
         .items_center()
         .gap(gap)
-        .children(snap_buttons(gap))
         .child(button(
             "win-min",
             Icon::WinMin,
