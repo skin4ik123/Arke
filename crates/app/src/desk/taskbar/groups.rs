@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::platform::desk::{AppId, Pin, TaskWindow};
+use crate::platform::desk::{AppId, Pin, TaskWindow, TrayIconId};
 use crate::platform::types::WindowRef;
 
 /// What a button stands for.
@@ -16,6 +16,8 @@ pub(super) enum GroupKey {
     App(AppId),
     /// A window whose app couldn't be read: a button of its own.
     Lone(WindowRef),
+    /// A notification area icon (its tip shows over it, as a button's windows do).
+    Tray(TrayIconId),
 }
 
 /// A button: a pinned program, or an app with windows, or both.

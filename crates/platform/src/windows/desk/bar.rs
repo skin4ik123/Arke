@@ -17,7 +17,7 @@ use windows::Win32::UI::Shell::{
     ABM_SETPOS, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
+    FindWindowExW, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
 };
 use windows::core::{PCWSTR, w};
 
@@ -165,11 +165,24 @@ const fn settled(edge: Edge, rc: RECT, thickness: i32) -> RECT {
 /// Windows' taskbar windows: the main one and those on other screens.
 fn native_bars() -> Vec<HWND> {
     let mut bars = Vec::new();
-    // SAFETY: reads only the static class names.
-    if let Ok(main) = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }
-        && !main.is_invalid()
-    {
-        bars.push(main);
+    // SAFETY (each FindWindowExW below): reads only the static class names.
+    // The first that isn't the taskbar's own notification area (`tray`), which takes the class
+    // to be found first.
+    let mut after: Option<HWND> = None;
+    loop {
+        // SAFETY: as above; `after` is a window this loop got from FindWindowExW.
+        let Ok(next) = (unsafe { FindWindowExW(None, after, w!("Shell_TrayWnd"), PCWSTR::null()) })
+        else {
+            break;
+        };
+        if next.is_invalid() {
+            break;
+        }
+        if !super::tray::is_own(next) {
+            bars.push(next);
+            break;
+        }
+        after = Some(next);
     }
     let mut after: Option<HWND> = None;
     loop {

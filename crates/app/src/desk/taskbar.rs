@@ -28,7 +28,7 @@ use crate::assets::Icon;
 use crate::components::menu_row::MenuRow;
 use crate::platform::desk::{
     self as shell_desk, ClockFace, DeskChange, Edge, Half, Medium, Panel, Reach, Screen, Status,
-    Strip,
+    Strip, TrayClick, TrayIconId,
 };
 use crate::platform::types::WindowRef;
 use crate::theme::{self, UiFont as _};
@@ -42,6 +42,13 @@ const BAR_H: f32 = 48.;
 const TILE_W: f32 = 44.;
 const TILE_H: f32 = 40.;
 const TILE_ICON: f32 = 24.;
+
+/// How many notification area icons show on the bar; the rest are listed under "^".
+const TRAY_INLINE: usize = 8;
+
+/// A notification area icon's width, and its picture's side.
+const TRAY_W: f32 = 30.;
+const TRAY_ICON: f32 = 16.;
 
 /// How long the pointer rests on a button before its windows are listed over it.
 const HOVER_OPEN: Duration = Duration::from_millis(450);
@@ -73,6 +80,10 @@ pub(super) fn start(cx: &mut App) -> Shared {
         native_hidden: false,
     }));
     arrange(&shared, false, cx);
+    // After Windows' taskbar is hidden: from now on its app bar questions come to this process.
+    let icons = shell_desk::host_tray();
+    let tasks = shared.borrow().tasks.clone();
+    tasks.update(cx, |tasks, cx| tasks.follow_tray(icons, cx));
     shared
 }
 
@@ -83,6 +94,11 @@ pub(super) fn changed(shared: &Shared, changes: &[DeskChange], cx: &mut App) {
     let restarted = changes.contains(&DeskChange::ShellRestarted);
     if restarted || changes.contains(&DeskChange::Screens) {
         arrange(shared, restarted, cx);
+    }
+    // The new Explorer asked every program for its icons, and its notification area may have
+    // been found first: ask again, for Arke's.
+    if restarted {
+        shell_desk::announce_tray();
     }
     if changes.contains(&DeskChange::Clock) {
         let tasks = shared.borrow().tasks.clone();
@@ -183,6 +199,8 @@ enum Act {
     Panel(Panel),
     /// Start Task Manager.
     TaskManager,
+    /// A click on a notification area icon, at a point of the screen.
+    Tray(TrayIconId, TrayClick, (i32, i32)),
 }
 
 /// A row of a list over the taskbar.
@@ -221,6 +239,17 @@ struct List {
 
 /// Where each button was drawn in its bar's window.
 type Drawn = Rc<RefCell<Vec<(GroupKey, Bounds<gpui::Pixels>)>>>;
+
+/// Where each notification area icon was drawn, in physical screen pixels: left, top, right,
+/// bottom.
+type TrayPlaces = Rc<RefCell<Vec<(TrayIconId, (i32, i32, i32, i32))>>>;
+
+/// How a notification area icon is drawn now.
+struct TrayLook {
+    id: TrayIconId,
+    image: Option<Arc<RenderImage>>,
+    tip: SharedString,
+}
 
 /// How a button is drawn now.
 struct TileLook {
@@ -263,6 +292,9 @@ pub(super) struct Bar {
     list: Option<List>,
     /// Where each button was drawn, in this window, for its list to open over it.
     drawn: Drawn,
+    /// Where the notification area's icons were drawn, and what programs were last told of it.
+    tray_places: TrayPlaces,
+    told_places: Vec<(TrayIconId, (i32, i32, i32, i32))>,
     _observe: [Subscription; 2],
 }
 
@@ -293,6 +325,8 @@ impl Bar {
             resting: None,
             list: None,
             drawn: Rc::default(),
+            tray_places: Rc::default(),
+            told_places: Vec::new(),
             _observe: [observe, follow_settings],
         }
     }
@@ -318,6 +352,10 @@ impl Bar {
             (left, bottom - thickness, right, bottom)
         };
         shell_desk::place_bar(me, place);
+        // Programs that place their popups by the taskbar find it where Arke's is.
+        if self.screen.primary {
+            shell_desk::place_tray(place);
+        }
         self.kept_at = scale;
         self.on_top = true;
     }
@@ -437,6 +475,12 @@ impl Bar {
             Act::Close(windows) => windows.into_iter().for_each(shell_desk::close),
             Act::Launch(key) => self.launch(&key, cx),
             Act::Panel(panel) => shell_desk::open_panel(panel),
+            Act::Tray(id, click, at) => {
+                let tasks = self.tasks.read(cx);
+                if let Some(entry) = tasks.tray.iter().find(|e| e.icon.id == id) {
+                    shell_desk::tray_click(&entry.icon, click, at);
+                }
+            }
             Act::TaskManager => {
                 cx.background_executor()
                     .spawn(async {
@@ -892,8 +936,18 @@ impl Bar {
                     .marks(marks)
                     .bold(*bold)
                     .highlighted(*lit)
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.run(act.clone(), cx);
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        let act = match &act {
+                            // A notification area icon's program opens its window or menu by
+                            // the pointer.
+                            Act::Tray(id, how, _) => Act::Tray(
+                                *id,
+                                *how,
+                                crate::popup::to_screen(window, window.mouse_position()),
+                            ),
+                            other => other.clone(),
+                        };
+                        this.run(act, cx);
                     }));
                 r = match (image, glyph) {
                     (Some(image), _) => {
@@ -970,7 +1024,7 @@ impl Bar {
     }
 
     /// A plain tool of the bar: rounded, lit under the pointer.
-    fn tool(id: &'static str, _: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn tool(id: impl Into<gpui::ElementId>, _: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
             .h(px(TILE_H))
@@ -1193,6 +1247,181 @@ impl Bar {
             .into_any_element()
     }
 
+    /// The notification area: the programs' icons, the first [`TRAY_INLINE`] on the bar and the
+    /// rest listed under "^".
+    fn tray(&self, looks: Vec<TrayLook>, cx: &mut Context<Self>) -> AnyElement {
+        self.tray_places.borrow_mut().clear();
+        let mut looks = looks.into_iter();
+        let shown: Vec<TrayLook> = looks.by_ref().take(TRAY_INLINE).collect();
+        let rest: Vec<TrayLook> = looks.collect();
+        let more = (!rest.is_empty()).then(|| {
+            let rows: Vec<Row> = rest
+                .into_iter()
+                .map(|look| Row::Item {
+                    label: look.tip,
+                    glyph: look.image.is_none().then_some(Icon::Tray),
+                    image: look.image,
+                    bold: false,
+                    lit: false,
+                    act: Act::Tray(look.id, TrayClick::Left, (0, 0)),
+                    closes: None,
+                })
+                .collect();
+            Self::tool("taskbar-tray-more", cx)
+                .w(px(TRAY_W))
+                .child(
+                    gpui::svg()
+                        .path(Icon::ArrowUp.path())
+                        .size(theme::icon())
+                        .text_color(theme::text()),
+                )
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    let at = window.mouse_position();
+                    this.open_list(None, rows.clone(), true, Some(at), window, cx);
+                }))
+                .into_any_element()
+        });
+        div()
+            .flex()
+            .items_center()
+            .children(more)
+            .children(
+                shown
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, look)| self.tray_icon(ix, look, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// One icon of the notification area: clicks go to its program as Windows' would send them,
+    /// resting on it shows its tip.
+    fn tray_icon(&self, ix: usize, look: TrayLook, cx: &mut Context<Self>) -> AnyElement {
+        let TrayLook { id, image, tip } = look;
+        let places = Rc::clone(&self.tray_places);
+        let picture: AnyElement = match image {
+            Some(image) => img(image)
+                .size(px(TRAY_ICON))
+                .flex_none()
+                .into_any_element(),
+            None => gpui::svg()
+                .path(Icon::Tray.path())
+                .size(px(TRAY_ICON))
+                .text_color(theme::text_muted())
+                .into_any_element(),
+        };
+        let at_pointer = |window: &Window| crate::popup::to_screen(window, window.mouse_position());
+        Self::tool(("taskbar-tray", ix), cx)
+            .w(px(TRAY_W))
+            .relative()
+            .child(picture)
+            .child(
+                gpui::canvas(
+                    move |bounds, window, _| {
+                        let scale = window.scale_factor();
+                        let origin = window.bounds().origin;
+                        let edge = |v: f32, o: gpui::Pixels| ((f32::from(o) + v) * scale).round() as i32;
+                        places.borrow_mut().push((
+                            id,
+                            (
+                                edge(f32::from(bounds.origin.x), origin.x),
+                                edge(f32::from(bounds.origin.y), origin.y),
+                                edge(f32::from(bounds.origin.x + bounds.size.width), origin.x),
+                                edge(f32::from(bounds.origin.y + bounds.size.height), origin.y),
+                            ),
+                        ));
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                let how = if event.click_count() >= 2 {
+                    TrayClick::Double
+                } else {
+                    TrayClick::Left
+                };
+                this.run(Act::Tray(id, how, at_pointer(window)), cx);
+            }))
+            // The program's own menu, not the bar's.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
+                    this.run(Act::Tray(id, TrayClick::Right, at_pointer(window)), cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
+                    this.run(Act::Tray(id, TrayClick::Middle, at_pointer(window)), cx);
+                }),
+            )
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                this.hover_tray(id, &tip, *hovered, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The pointer rests on a notification area icon: its tip over it after a moment.
+    fn hover_tray(
+        &mut self,
+        id: TrayIconId,
+        tip: &SharedString,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = GroupKey::Tray(id);
+        if !hovered {
+            if self.resting.as_ref().is_some_and(|(k, _)| *k == key) {
+                self.resting = None;
+            }
+            self.close_soon(cx);
+            return;
+        }
+        if tip.is_empty() || self.list.as_ref().is_some_and(|l| l.sticky) {
+            return;
+        }
+        let rows = vec![Row::Item {
+            label: tip.clone(),
+            glyph: None,
+            image: None,
+            bold: false,
+            lit: false,
+            act: Act::Tray(id, TrayClick::Left, (0, 0)),
+            closes: None,
+        }];
+        let handle = window.window_handle();
+        let rest_key = key.clone();
+        let wait = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_OPEN).await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.resting = None;
+                    let at = window.mouse_position();
+                    this.open_list(Some(rest_key), rows, false, Some(at), window, cx);
+                });
+            });
+        });
+        self.resting = Some((key, wait));
+    }
+
+    /// Tells the programs where their icons are, when that changed since the last frame.
+    fn tell_tray_places(&mut self) {
+        let places = self.tray_places.borrow().clone();
+        if self.screen.primary && places != self.told_places {
+            self.told_places.clone_from(&places);
+            shell_desk::place_icons(places);
+        }
+    }
+
     /// Notifications (Windows').
     fn notifications(cx: &mut Context<Self>) -> AnyElement {
         Self::tool("taskbar-notifications", cx)
@@ -1238,7 +1467,7 @@ impl Render for Bar {
             .read(cx)
             .settings
             .taskbar_utc;
-        let (looks, status, face) = {
+        let (looks, tray, status, face) = {
             let tasks = self.tasks.read(cx);
             let looks: Vec<TileLook> = tasks
                 .groups
@@ -1251,8 +1480,23 @@ impl Render for Bar {
                     flashing: tasks.is_flashing(group),
                 })
                 .collect();
-            (looks, tasks.status, tasks.clock.clone())
+            let tray: Vec<TrayLook> = if self.screen.primary {
+                tasks
+                    .tray
+                    .iter()
+                    .filter(|entry| !entry.icon.hidden)
+                    .map(|entry| TrayLook {
+                        id: entry.icon.id,
+                        image: entry.image.clone(),
+                        tip: entry.icon.tip.clone().into(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (looks, tray, tasks.status, tasks.clock.clone())
         };
+        self.tell_tray_places();
         let tiles: Vec<AnyElement> = looks
             .into_iter()
             .enumerate()
@@ -1288,6 +1532,7 @@ impl Render for Bar {
             )
             .child(div().flex_1())
             .child(Self::halves(cx))
+            .child(self.tray(tray, cx))
             .child(Self::quick_settings(status, cx))
             .child(Self::clock(&face, utc, cx))
             .child(Self::notifications(cx))

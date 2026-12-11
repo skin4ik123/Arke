@@ -162,7 +162,10 @@ fn change_of(msg: u32, wparam: WPARAM, area: Option<&str>, restarted: u32) -> Op
         WM_DWMCOLORIZATIONCOLORCHANGED => Some(DeskChange::Look),
         WM_TIMECHANGE => Some(DeskChange::Clock),
         WM_DISPLAYCHANGE => Some(DeskChange::Screens),
-        m if restarted != 0 && m == restarted => Some(DeskChange::ShellRestarted),
+        // The taskbar's own call for icons (its notification area) isn't Explorer starting again.
+        m if restarted != 0 && m == restarted && !super::tray::announced_lately() => {
+            Some(DeskChange::ShellRestarted)
+        }
         _ => None,
     }
 }

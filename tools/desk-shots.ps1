@@ -170,6 +170,12 @@ function Run-Taskbar([string]$name) {
     [Input]::ShowWindow($apps[0].MainWindowHandle, 3) | Out-Null
     $p = Start-Process $Exe -ArgumentList "--desk", "taskbar" -PassThru
     Start-Sleep -Seconds 8
+    # An icon added once Arke's notification area is there: it must show on Arke's bar.
+    $note = New-Object System.Windows.Forms.NotifyIcon
+    $note.Icon = [System.Drawing.SystemIcons]::Information
+    $note.Text = "Tray check"
+    $note.Visible = $true
+    Start-Sleep -Seconds 2
     if ($p.HasExited) { "exited with $($p.ExitCode)" | Set-Content (Join-Path $Out "$name-exit.txt") }
     Shot $name
     if (-not $p.HasExited) {
@@ -197,6 +203,8 @@ function Run-Taskbar([string]$name) {
     Start-Process $Exe -ArgumentList "--restore-taskbar" -Wait
     Start-Sleep -Seconds 2
     Shot "$name-restored"
+    $note.Visible = $false
+    $note.Dispose()
     $apps | ForEach-Object { if (-not $_.HasExited) { Stop-Process $_ -Force } }
 }
 Run-Taskbar "4-taskbar"

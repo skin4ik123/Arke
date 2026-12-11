@@ -14,6 +14,7 @@ pub mod pins;
 pub mod screens;
 pub mod status;
 pub mod tasks;
+pub mod tray;
 mod watch;
 
 use std::path::{Path, PathBuf};

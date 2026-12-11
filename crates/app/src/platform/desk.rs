@@ -14,6 +14,10 @@ pub(crate) use arke_platform::windows::desk::tasks::{
     describe, foreground, is_minimized, is_model_id, listed, minimize, open_panel,
     process_of_window, title, watch_windows,
 };
+pub(crate) use arke_platform::windows::desk::tray::{
+    TrayClick, TrayIcon, TrayIconId, announce as announce_tray, click as tray_click, host_tray,
+    place_icons, place_tray,
+};
 pub(crate) use arke_platform::windows::desk::{
     DeskChange, DeskItem, DeskLayout, ItemKind, KeyboardKeeper, SortBy, ViewState, ViewSwitch,
     Wallpaper, WallpaperFit, client_origin, client_size, desk_view, desktop_at_cursor,

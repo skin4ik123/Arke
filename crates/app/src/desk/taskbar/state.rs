@@ -10,7 +10,9 @@ use std::time::{Duration, SystemTime};
 use gpui::{Context, RenderImage, Task};
 
 use super::groups::{Group, GroupKey, groups};
-use crate::platform::desk::{self as shell_desk, ClockFace, Pin, Status, TaskEvent, TaskWindow};
+use crate::platform::desk::{
+    self as shell_desk, ClockFace, Pin, Status, TaskEvent, TaskWindow, TrayIcon, TrayIconId,
+};
 use crate::platform::types::WindowRef;
 
 /// The icons' side as read, in physical pixels: sharp up to twice the 24 pixels they are drawn.
@@ -46,6 +48,8 @@ pub(super) struct Tasks {
     pub(super) recent: Vec<WindowRef>,
     /// The network's reach and the sound.
     pub(super) status: Status,
+    /// The notification area's icons, in the order they came.
+    pub(super) tray: Vec<TrayEntry>,
     /// Windows asking for attention, until they come to the front.
     pub(super) flashing: HashSet<WindowRef>,
     icons: HashMap<GroupKey, Arc<RenderImage>>,
@@ -57,7 +61,7 @@ pub(super) struct Tasks {
     pins_read: bool,
     pins_seen: Option<SystemTime>,
     rescan: Option<Task<()>>,
-    _follow: Vec<Task<()>>,
+    follow: Vec<Task<()>>,
 }
 
 impl Tasks {
@@ -77,6 +81,7 @@ impl Tasks {
             active: shell_desk::foreground(),
             recent: Vec::new(),
             status: Status::default(),
+            tray: Vec::new(),
             flashing: HashSet::new(),
             icons: HashMap::new(),
             asked: HashSet::new(),
@@ -85,7 +90,7 @@ impl Tasks {
             pins_read: false,
             pins_seen: None,
             rescan: None,
-            _follow: follow,
+            follow,
         };
         this.rescan_now(cx);
         this
@@ -405,6 +410,54 @@ impl Tasks {
                 cx.background_executor().timer(STATUS_CHECK).await;
             }
         })
+    }
+}
+
+/// An icon of the notification area, and its picture.
+pub(super) struct TrayEntry {
+    pub(super) icon: TrayIcon,
+    pub(super) image: Option<Arc<RenderImage>>,
+}
+
+impl Tasks {
+    /// Follows the notification area's icons (`platform::desk::host_tray`).
+    pub(super) fn follow_tray(
+        &mut self,
+        icons: flume::Receiver<Vec<TrayIcon>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.follow.push(cx.spawn(async move |this, cx| {
+            while let Ok(first) = icons.recv_async().await {
+                // A burst of changes: only the last counts.
+                let latest = icons.try_iter().last().unwrap_or(first);
+                if this
+                    .update(cx, |this, cx| this.take_tray(latest, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Takes the icons now; a picture that didn't change is kept as it was drawn.
+    fn take_tray(&mut self, icons: Vec<TrayIcon>, cx: &mut Context<Self>) {
+        let mut before: HashMap<TrayIconId, TrayEntry> = self
+            .tray
+            .drain(..)
+            .map(|entry| (entry.icon.id, entry))
+            .collect();
+        self.tray = icons
+            .into_iter()
+            .map(|icon| {
+                let image = match before.remove(&icon.id) {
+                    Some(old) if old.icon.pixels == icon.pixels => old.image,
+                    _ => icon.pixels.clone().and_then(crate::media::to_render_image),
+                };
+                TrayEntry { icon, image }
+            })
+            .collect();
+        cx.notify();
     }
 }
 
