@@ -732,6 +732,12 @@ pub(crate) fn run_cli(args: &[String]) -> std::process::ExitCode {
         .map(|step| {
             let step = after_restore(step, restore_failed);
             let outcome = run_step(&step, &machine.exe);
+            // Prostor quit (its taskbar's process with it): Windows' taskbar comes back now, while
+            // the note of how it was is still in the data folder a later step deletes.
+            #[cfg(windows)]
+            if matches!(step, Step::QuitArke) {
+                crate::desk_host::give_taskbar_back();
+            }
             restore_failed |= matches!(step, Step::RestoreFolderHandler { .. })
                 && matches!(outcome, Outcome::Failed(_));
             console::stdout(&format!("{}\n", report_line(&step, &outcome)));

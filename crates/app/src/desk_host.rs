@@ -11,9 +11,11 @@
 //! quitting), and a desktop that stops can't take the file windows with it.
 
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Entity};
+use parking_lot::Mutex;
 
 use crate::desk::Parts;
 use crate::settings::SettingsStore;
@@ -38,7 +40,16 @@ fn pause_after(ended: u32) -> Duration {
 /// Follows the settings in the resident Arke: the desktop's process runs while a part is on.
 pub(crate) fn follow(store: &Entity<SettingsStore>, cx: &mut App) {
     let (tx, rx) = flume::unbounded::<Parts>();
-    crate::platform::spawn_thread("desk-host", move || run(&rx));
+    let running: Running = Arc::default();
+    let host = Arc::clone(&running);
+    crate::platform::spawn_thread("desk-host", move || run(&rx, &host));
+    // Prostor quitting (its tray's Quit, an update, the uninstaller): the desktop's process ends
+    // first, then Windows' taskbar comes back, before this process is gone.
+    cx.on_app_quit(move |_| {
+        end(&running);
+        async {}
+    })
+    .detach();
     let mut sent: Option<Parts> = None;
     cx.observe(store, move |store, cx| {
         let store = store.read(cx);
@@ -69,20 +80,105 @@ pub(crate) fn restore_taskbar() -> std::process::ExitCode {
 }
 
 /// Puts Windows' taskbar back if Arke's hid it and its process is gone (`platform::desk::bar`).
-fn give_taskbar_back() {
+pub(crate) fn give_taskbar_back() {
     if let Some(state) = crate::platform::desk::native_taskbar_state() {
         crate::platform::desk::restore_native(&state);
     }
 }
 
-/// The host's thread: keeps the desktop's process as `wanted` says until the channel closes.
-fn run(wanted: &flume::Receiver<Parts>) {
-    // A desktop that ended with the Arke before this one may have left Windows' taskbar hidden.
+/// The desktop's process, shared between the host's thread and the quit handler.
+type Running = Arc<Mutex<Slot>>;
+
+#[derive(Default)]
+struct Slot {
+    /// The running process and when it started.
+    child: Option<(Child, Instant)>,
+    /// Prostor is quitting: no process starts again.
+    quitting: bool,
+}
+
+/// Ends the desktop's process for good, if it runs, and gives Windows' taskbar back.
+fn end(running: &Running) {
+    let child = {
+        let mut slot = running.lock();
+        slot.quitting = true;
+        slot.child.take()
+    };
+    if let Some((mut process, _)) = child {
+        let _ = process.kill();
+        let _ = process.wait();
+    }
+    give_taskbar_back();
+}
+
+/// Kills the desktop's process in `slot`, if any; true when one ran.
+fn kill(slot: &mut Slot) -> bool {
+    let Some((mut process, _)) = slot.child.take() else {
+        return false;
+    };
+    let _ = process.kill();
+    let _ = process.wait();
+    true
+}
+
+/// One look at the desktop's process, unless Prostor is quitting: ends it when the parts went off or changed, notes when it
+/// ended on its own, and starts it when a part is on. Returns the pause to keep before it is
+/// started again after it ended on its own.
+fn tend(slot: &mut Slot, parts: Parts, running: &mut Parts, ended: &mut u32) -> Next {
+    if slot.quitting {
+        return Next::Stop;
+    }
+    let want = parts.any();
+    // Other parts, or none: the process ends (and starts again with the other parts).
+    if (!want || *running != parts) && kill(slot) {
+        give_taskbar_back();
+        *ended = 0;
+    }
+    if let Some((process, started)) = slot.child.as_mut()
+        && let Ok(Some(status)) = process.try_wait()
+    {
+        *ended = if started.elapsed() >= STEADY {
+            0
+        } else {
+            *ended + 1
+        };
+        slot.child = None;
+        give_taskbar_back();
+        if want {
+            log::warn!("desktop: its process ended ({status}); starting it again");
+            return Next::Pause(pause_after(*ended));
+        }
+    }
+    if want && slot.child.is_none() {
+        match start(parts) {
+            Ok(process) => {
+                slot.child = Some((process, Instant::now()));
+                *running = parts;
+            }
+            Err(err) => log::warn!("desktop: not started: {err}"),
+        }
+    }
+    Next::Look
+}
+
+/// What the host's thread does after a look at the desktop's process.
+enum Next {
+    /// Looks again after a while.
+    Look,
+    /// Waits this long first: the process ended on its own.
+    Pause(Duration),
+    /// Prostor is quitting: the thread ends.
+    Stop,
+}
+
+/// The host's thread: keeps the desktop's process as `wanted` says until the channel closes or
+/// Prostor quits.
+fn run(wanted: &flume::Receiver<Parts>, shared: &Running) {
+    // A desktop that ended with an earlier Prostor may have left Windows' taskbar hidden.
     give_taskbar_back();
     let mut parts = Parts::default();
     // The parts the running process draws.
     let mut running = Parts::default();
-    let mut child: Option<(Child, Instant)> = None;
     let mut ended = 0u32;
     loop {
         match wanted.recv_timeout(LOOK) {
@@ -90,51 +186,14 @@ fn run(wanted: &flume::Receiver<Parts>) {
             Err(flume::RecvTimeoutError::Timeout) => {}
             Err(flume::RecvTimeoutError::Disconnected) => break,
         }
-        let want = parts.any();
-        // Other parts: the process starts again with them.
-        if want
-            && running != parts
-            && let Some((mut process, _)) = child.take()
-        {
-            let _ = process.kill();
-            let _ = process.wait();
-            give_taskbar_back();
-            ended = 0;
-        }
-        if let Some((process, started)) = child.as_mut()
-            && let Ok(Some(status)) = process.try_wait()
-        {
-            ended = if started.elapsed() >= STEADY {
-                0
-            } else {
-                ended + 1
-            };
-            child = None;
-            give_taskbar_back();
-            if want {
-                log::warn!("desktop: its process ended ({status}); starting it again");
-                std::thread::sleep(pause_after(ended));
-            }
-        }
-        if want && child.is_none() {
-            match start(parts) {
-                Ok(process) => {
-                    child = Some((process, Instant::now()));
-                    running = parts;
-                }
-                Err(err) => log::warn!("desktop: not started: {err}"),
-            }
-        }
-        if !want && let Some((mut process, _)) = child.take() {
-            let _ = process.kill();
-            let _ = process.wait();
-            give_taskbar_back();
-            ended = 0;
+        let next = tend(&mut shared.lock(), parts, &mut running, &mut ended);
+        match next {
+            Next::Look => {}
+            Next::Pause(pause) => std::thread::sleep(pause),
+            Next::Stop => return,
         }
     }
-    if let Some((mut process, _)) = child {
-        let _ = process.kill();
-        let _ = process.wait();
+    if kill(&mut shared.lock()) {
         give_taskbar_back();
     }
 }
