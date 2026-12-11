@@ -228,7 +228,8 @@ pub fn take_keyboard(window: WindowRef) {
 /// Whether `window` has the keyboard now (another window was clicked, Alt+Tab...).
 pub fn has_keyboard(window: WindowRef) -> bool {
     // SAFETY: plain Win32 call; the desktop's thread shares its input with the shell's.
-    unsafe { GetFocus() } == to_hwnd(window)
+    let focus = unsafe { GetFocus() };
+    focus == to_hwnd(window)
 }
 
 /// The size of `window`'s client area, in physical pixels.
