@@ -1209,10 +1209,12 @@ fn a_request_that_keeps_coming_back_stops_opening_windows(cx: &mut TestAppContex
     );
 }
 
-/// The same for "Open folders in Arke": a File Explorer window on a folder that keeps coming back
-/// is left to File Explorer past the limit (answered `false`: it shows its window again).
+/// #1335: "Open folders in Arke" isn't held to #913's limit. A link to a folder clicked many times
+/// within a second or two (File Explorer's launcher ended each time, the early path) and the
+/// windows of launchers that had handed over already (the watcher) all open in Arke; none is
+/// answered `false`, which gave the folder to File Explorer, its window in front of Arke's.
 #[gpui::test]
-fn a_taken_over_folder_that_keeps_coming_back_stays_in_file_explorer(cx: &mut TestAppContext) {
+fn a_taken_over_folder_asked_for_again_and_again_always_opens(cx: &mut TestAppContext) {
     use arke_core::takeover::REPEAT_LIMIT;
     let fs = fake_fs();
     let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
@@ -1222,27 +1224,28 @@ fn a_taken_over_folder_that_keeps_coming_back_stays_in_file_explorer(cx: &mut Te
     settings(cx, |s| s.single_window = false);
     let services = services(&fs);
 
-    let replies: Vec<flume::Receiver<bool>> = cx.update(|cx| {
-        (0..=REPEAT_LIMIT)
-            .map(|_| {
-                let (reply, answer) = flume::bounded(1);
-                let request = crate::platform::takeover::OpenRequest {
-                    target: arke_core::takeover::Target::Folder(p(r"C:\b")),
-                    select: Vec::new(),
-                    explorer_thread: 0,
-                    early: false,
-                    unchecked: false,
-                    reply,
-                };
-                crate::open_request::answer_taken_over(cx, &services, request);
-                answer
-            })
-            .collect()
-    });
+    // One after another as the takeover sends them, well within #913's few seconds: twice its
+    // limit, early and late in turn.
+    let asked = 2 * (REPEAT_LIMIT + 1);
+    let replies: Vec<flume::Receiver<bool>> = (0..asked)
+        .map(|ix| {
+            let (reply, answer) = flume::bounded(1);
+            let request = crate::platform::takeover::OpenRequest {
+                target: arke_core::takeover::Target::Folder(p(r"C:\b")),
+                select: vec!["file_000000.txt".to_owned()],
+                explorer_thread: 0,
+                early: ix % 2 == 0,
+                unchecked: false,
+                reply,
+            };
+            cx.update(|cx| crate::open_request::answer_taken_over(cx, &services, request));
+            cx.run_until_parked();
+            answer
+        })
+        .collect();
     let got: Vec<bool> = replies.iter().map(|reply| answer(cx, reply)).collect();
-    let mut want = vec![true; REPEAT_LIMIT];
-    want.push(false);
-    assert_eq!(got, want);
+    assert_eq!(got, vec![true; asked], "every one opened in Arke");
     cx.run_until_parked();
-    assert_eq!(workspaces(cx).len(), 1 + REPEAT_LIMIT);
+    // Each late window went to the tab its launch opened early: one window per launch.
+    assert_eq!(workspaces(cx).len(), 1 + asked / 2);
 }

@@ -31,16 +31,18 @@ fn instant_from_unix_ms(launched_unix_ms: u64) -> Instant {
     now.checked_sub(ago).unwrap_or(now)
 }
 
-/// What the resident Arke was asked to show from outside lately, by any way ("Open folders in
-/// Arke", the folder verb, a second `arke.exe`): to stop a loop with the shell (#913).
+/// What the resident Arke was asked to show lately through the folder verb or a second `arke.exe`:
+/// to stop a loop with the shell (#913). Requests of "Open folders in Arke" aren't counted
+/// ([`answer_taken_over`]).
 #[derive(Default)]
 struct RecentRequests(Repeats);
 
 impl gpui::Global for RecentRequests {}
 
-/// Whether to act on a request from outside for `target`. One that came more than a few times
-/// within a few seconds is left alone, and logged once: Arke and the shell would otherwise hand
-/// it to each other for ever, opening a window each time (the email's `.7z`, #913).
+/// Whether to act on a request for `target` from the folder verb or a second `arke.exe`
+/// ([`handle_open`]). One that came more than a few times within a few seconds is left alone, and
+/// logged once: Arke and the shell would otherwise hand it to each other for ever, opening a
+/// window each time (the email's `.7z`, #913).
 fn act_on(cx: &mut App, target: &Target) -> bool {
     let key = target_key(target);
     let now = unix_ms_now();
@@ -92,17 +94,19 @@ pub(crate) fn hand_back(target: &str) -> Repeat {
 /// path took without looking ([`platform::takeover::OpenRequest::unchecked`]) is looked at off the
 /// UI thread first ([`open_unchecked`]) and answered once that is done; requests after it don't
 /// wait for it.
+///
+/// Every request is answered, however often the same folder comes: [`act_on`]'s count is for the
+/// folder verb, where Arke handing something to the shell can bring it straight back (#913).
+/// Nothing goes round here. Arke shows the folder (File Explorer's launcher was ended, or its
+/// window closes), or it is given back once, marked so that neither the early path nor the
+/// watcher takes it again (`given_back` and `note_reveal` in the platform's takeover). Counted,
+/// a few quick clicks on a link to a folder were answered "not opened" from the fifth on, and
+/// each of those went to File Explorer, its window in front of Arke's (#1335).
 pub(crate) fn answer_taken_over(
     cx: &mut App,
     services: &Services,
     request: platform::takeover::OpenRequest,
 ) {
-    // Answered as not opened: File Explorer keeps its window (or, from the early path, gets it
-    // back once, marked so that it isn't taken again).
-    if !act_on(cx, &request.target) {
-        let _ = request.reply.send(false);
-        return;
-    }
     if !request.unchecked {
         let opened = open_taken_over(cx, services, &request);
         let _ = request.reply.send(opened);
