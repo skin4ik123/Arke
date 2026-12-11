@@ -1216,6 +1216,26 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(taskbar_utc)),
     Row::new(
+        (P::Integration, G::WindowsShell, 28),
+        "roles",
+        "settings.roles",
+        startup::roles,
+    )
+    .words(&["roles", "people", "crew", "pinned"])
+    .windows()
+    .holds(on_off!(roles_on)),
+    Row::new(
+        (P::Integration, G::WindowsShell, 29),
+        "role-names",
+        "settings.role_names",
+        startup::role_names,
+    )
+    .sub()
+    .when(|p| p.s.roles_on)
+    .words(&["roles", "names"])
+    .windows()
+    .holds(plain!(roles_text, |s| command_words(&s.roles_text))),
+    Row::new(
         (P::Integration, G::WindowsShell, 30),
         "start-menu",
         "settings.start_menu",

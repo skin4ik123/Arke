@@ -31,6 +31,8 @@ pub(crate) struct Catalog {
     history: Frecency,
     /// The history file was read (it is written only after: a launch before that would lose it).
     history_read: bool,
+    /// The role whose history this is ("" without roles).
+    role: String,
     reading: Option<Task<()>>,
 }
 
@@ -53,10 +55,21 @@ impl Catalog {
             asked: HashSet::new(),
             history: Frecency::default(),
             history_read: false,
+            role: String::new(),
             reading: None,
         });
         cx.set_global(Kept(catalog.clone()));
         catalog
+    }
+
+    /// The role now (Settings › roles): another role has a history of its own, read with the
+    /// rest.
+    pub(crate) fn set_role(&mut self, role: &str) {
+        if role != self.role {
+            role.clone_into(&mut self.role);
+            self.history = Frecency::default();
+            self.history_read = false;
+        }
     }
 
     /// Reads everything again, in the background: the programs (one may have been installed),
@@ -66,8 +79,9 @@ impl Catalog {
             return;
         }
         let first = !self.history_read;
+        let role = self.role.clone();
         let read = cx.background_executor().spawn(async move {
-            let history = first.then(read_history).flatten();
+            let history = first.then(|| read_history(&role)).flatten();
             (
                 shell_desk::start_apps(),
                 shell_desk::control_tasks(),
@@ -165,6 +179,7 @@ impl Catalog {
         if !self.history_read {
             return;
         }
+        let role = self.role.clone();
         let lines: Vec<String> = self
             .history
             .visits()
@@ -172,7 +187,7 @@ impl Catalog {
             .collect();
         cx.background_executor()
             .spawn(async move {
-                if let Some(file) = history_file() {
+                if let Some(file) = history_file(&role) {
                     if let Some(dir) = file.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }
@@ -185,14 +200,22 @@ impl Catalog {
     }
 }
 
-/// `%LOCALAPPDATA%\Arke\launcher.history`: a line per target, its weight, its last start and
-/// itself, by tabs.
-fn history_file() -> Option<PathBuf> {
-    crate::platform::paths::local_dir().map(|dir| dir.join("launcher.history"))
+/// `%LOCALAPPDATA%\Prostor\launcher.history` (a role's: `launcher-<its hash>.history`): a line
+/// per target, its weight, its last start and itself, by tabs.
+fn history_file(role: &str) -> Option<PathBuf> {
+    let name = if role.is_empty() {
+        "launcher.history".to_owned()
+    } else {
+        format!(
+            "launcher-{:016x}.history",
+            arke_core::hash::fnv1a(role.to_lowercase().as_bytes())
+        )
+    };
+    crate::platform::paths::local_dir().map(|dir| dir.join(name))
 }
 
-fn read_history() -> Option<Frecency> {
-    let text = std::fs::read_to_string(history_file()?).ok()?;
+fn read_history(role: &str) -> Option<Frecency> {
+    let text = std::fs::read_to_string(history_file(role)?).ok()?;
     Some(parse_history(&text, now()))
 }
 

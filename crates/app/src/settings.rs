@@ -1001,6 +1001,17 @@ pub(crate) struct Settings {
     pub(crate) own_taskbar: bool,
     /// The taskbar's clock shows the time in UTC beside the local time.
     pub(crate) taskbar_utc: bool,
+    /// Roles (docs/fork/ROADMAP.md): several people at one shared computer, each with their own
+    /// pinned folders (the list under the favorites' tiles) and programs at hand in the launcher;
+    /// the tiles are everyone's. Switched in the launcher, with no other Windows account. Off:
+    /// one list for everyone.
+    pub(crate) roles_on: bool,
+    /// The roles' names as typed in Settings, by commas ("Капитан, Старпом, Вахта").
+    pub(crate) roles_text: String,
+    /// The role now ("" before one was picked).
+    pub(crate) role: String,
+    /// Each other role's pinned folders, kept while another role is the current one.
+    pub(crate) role_pins: std::collections::BTreeMap<String, Vec<PathBuf>>,
     /// One window: folders from other programs (#11), Win+E and Arke started again open as a tab
     /// in the window used last instead of a window of their own. "Open in new window" still opens
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
@@ -1262,6 +1273,10 @@ impl Default for Settings {
             own_desktop: false,
             own_taskbar: false,
             taskbar_utc: true,
+            roles_on: false,
+            roles_text: String::new(),
+            role: String::new(),
+            role_pins: std::collections::BTreeMap::new(),
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             single_window: true,
@@ -1902,6 +1917,31 @@ fn read_at_start(path: &Path) -> (Settings, bool) {
 }
 
 impl Settings {
+    /// The roles' names: [`Self::roles_text`] split at commas, without blanks or repeats.
+    pub(crate) fn role_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for name in self.roles_text.split(',').map(str::trim) {
+            if !name.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                names.push(name.to_owned());
+            }
+        }
+        names
+    }
+
+    /// Makes `name` the current role: the role before keeps its pinned folders for later, and
+    /// `name`'s come back. The first role picked keeps the folders pinned until then.
+    pub(crate) fn switch_role(&mut self, name: &str) {
+        if !self.roles_on || name.is_empty() || name == self.role {
+            return;
+        }
+        if !self.role.is_empty() {
+            let mine = std::mem::take(&mut self.pinned);
+            self.role_pins.insert(self.role.clone(), mine);
+            self.pinned = self.role_pins.remove(name).unwrap_or_default();
+        }
+        name.clone_into(&mut self.role);
+    }
+
     /// A first start's settings: the defaults, with what Prostor does differently from Arke
     /// (docs/fork/ROADMAP.md): its desktop and taskbar are on (what it is installed for), so it
     /// keeps running and starts with Windows; the whole computer's names are searched (finding
@@ -2352,6 +2392,32 @@ pub(crate) fn parse_export(bytes: &[u8]) -> Result<Settings, BackupError> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn each_role_keeps_its_pinned_folders() {
+        let mut s = Settings {
+            roles_on: true,
+            roles_text: "Капитан, Старпом, , капитан, Вахта".into(),
+            pinned: vec![PathBuf::from(r"C:\Общее")],
+            ..Settings::default()
+        };
+        assert_eq!(s.role_names(), ["Капитан", "Старпом", "Вахта"]);
+        // The first role picked keeps what was pinned.
+        s.switch_role("Капитан");
+        assert_eq!(s.pinned, [PathBuf::from(r"C:\Общее")]);
+        s.switch_role("Старпом");
+        assert!(s.pinned.is_empty());
+        s.pinned.push(PathBuf::from(r"D:\Грузовые"));
+        s.switch_role("Капитан");
+        assert_eq!(s.pinned, [PathBuf::from(r"C:\Общее")]);
+        s.switch_role("Старпом");
+        assert_eq!(s.pinned, [PathBuf::from(r"D:\Грузовые")]);
+        // Off: nothing switches.
+        s.roles_on = false;
+        s.switch_role("Капитан");
+        assert_eq!(s.role, "Старпом");
+    }
+
     use super::*;
 
     /// 0.10's enum: three variants, same rename rule. It must read what this version saves.
@@ -3710,6 +3776,7 @@ mod tests {
         let (settings, first_run) = read_at_start(&path);
         assert!(first_run, "no file: a first run");
         assert_eq!(settings, Settings::fresh());
+        assert!(!settings.roles_on, "roles only when turned on");
         assert!(
             settings.expand_more_options,
             "everything in the menu from the start"

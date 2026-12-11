@@ -103,7 +103,7 @@ settings! {
         layout_tip_seen font background_image background_opacity ui_scale sidebar_width
         sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails
         sort_descending default_icon_size remember_folder_views keep_running open_folders_in_arke
-        win_e_opens_arke own_desktop own_taskbar taskbar_utc single_window swipe_nav fast_recycle fast_copy confirm_recycle
+        win_e_opens_arke own_desktop own_taskbar taskbar_utc roles_on roles_text role role_pins single_window swipe_nav fast_recycle fast_copy confirm_recycle
         warn_extension_change queue_same_drive verify_copies external_copy double_click_up
         folder_sizes hide_dotfiles show_protected single_click point_to_select show_checkboxes
         status_chip group_rows details_tree full_dates show_modified show_created column_widths

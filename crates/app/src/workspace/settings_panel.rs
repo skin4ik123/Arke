@@ -192,6 +192,8 @@ pub(crate) struct SettingsPanel {
     preview_input: Entity<TextInput>,
     /// The message the external preview program is sent when the selection changes.
     switch_input: Entity<TextInput>,
+    /// The roles' names, by commas (Integration › Roles).
+    roles_input: Entity<TextInput>,
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
@@ -688,6 +690,19 @@ impl SettingsPanel {
                 this.on_command_input(input, event, |s| &mut s.external_preview, window, cx);
             },
         ));
+        let roles_input = cx.new(|cx| {
+            let mut input =
+                TextInput::new(t!("settings.roles_placeholder").into_owned(), cx).key_stop();
+            input.set_text(settings.roles_text.clone(), cx);
+            input
+        });
+        subscriptions.push(cx.subscribe_in(
+            &roles_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_command_input(input, event, |s| &mut s.roles_text, window, cx);
+            },
+        ));
         let switch_input = cx.new(|cx| {
             let mut input = TextInput::new(files::SWITCH_PLACEHOLDER.to_owned(), cx).key_stop();
             input.set_text(settings.external_preview_switch.clone(), cx);
@@ -774,6 +789,7 @@ impl SettingsPanel {
             copy_input,
             preview_input,
             switch_input,
+            roles_input,
             shortcuts,
             backup: None,
             dropdown: None,

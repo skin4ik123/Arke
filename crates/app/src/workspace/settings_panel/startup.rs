@@ -152,6 +152,28 @@ pub(super) fn own_taskbar(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEl
     )
 }
 
+/// Roles: several people at one computer, each with their own pinned folders and programs at
+/// hand; switched in the launcher. Off by default.
+pub(super) fn roles(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::KfUser,
+        t!("settings.roles"),
+        Some(t!("settings.roles_desc")),
+        switch("roles", p.s.roles_on, |st| st.roles_on = !st.roles_on),
+    )
+}
+
+/// The roles' names, by commas.
+pub(super) fn role_names(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let input = &p.panel.roles_input;
+    let focused = gpui::Focusable::focus_handle(input, cx).is_focused(p.window);
+    sub_row_with(
+        t!("settings.role_names"),
+        Some(t!("settings.role_names_desc")),
+        super::rows::command_field((input, focused)),
+    )
+}
+
 /// The taskbar's clock with the time in UTC beside the local time.
 pub(super) fn taskbar_utc(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     sub_row_with(

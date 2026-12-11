@@ -96,7 +96,11 @@ pub(crate) fn toggle(services: &Services, cx: &mut App) {
     }
     crate::resident::leave();
     let catalog = Catalog::global(cx);
-    catalog.update(cx, Catalog::refresh);
+    let role = current_role(cx);
+    catalog.update(cx, |catalog, cx| {
+        catalog.set_role(&role);
+        catalog.refresh(cx);
+    });
     let services = services.clone();
     let options = WindowOptions {
         // Placed in its screen's own pixels once it is open (`place`).
@@ -154,6 +158,8 @@ enum View {
     AllPrograms,
     /// The power commands.
     Power,
+    /// The roles, to switch to another.
+    Roles,
     /// What the text finds.
     Search,
 }
@@ -175,6 +181,8 @@ enum Action {
     EnableIndex,
     /// Windows' own Start menu.
     WindowsStart,
+    /// Make this role the current one.
+    Role(String),
 }
 
 /// How a row's picture is drawn.
@@ -324,6 +332,7 @@ impl Launcher {
             View::Home => self.home_rows(cx),
             View::AllPrograms => self.all_rows(cx),
             View::Power => self.power_rows(),
+            View::Roles => Self::role_rows(cx),
             View::Search => self.search_rows(&query, cx),
         };
         let count = self.choosable().len();
@@ -468,6 +477,25 @@ impl Launcher {
                 action: Action::Open(target),
             });
         }
+        rows
+    }
+
+    /// The roles, the current one marked.
+    fn role_rows(cx: &App) -> Vec<Row> {
+        let Some(settings) = settings_of(cx) else {
+            return Vec::new();
+        };
+        let mut rows = vec![Row::Heading(t!("launcher.roles").into())];
+        rows.extend(settings.role_names().into_iter().map(|name| {
+            let current = name == settings.role;
+            Row::Item {
+                title: name.clone().into(),
+                detail: current.then(|| t!("launcher.role_current").into()),
+                picture: Picture::Glyph(if current { Icon::Check } else { Icon::KfUser }),
+                highlights: Vec::new(),
+                action: Action::Role(name),
+            }
+        }));
         rows
     }
 
@@ -745,6 +773,15 @@ impl Launcher {
                 close(window, cx);
                 shell_desk::open_panel(Panel::Start);
             }
+            Action::Role(name) => {
+                let store = crate::settings::SettingsStore::global(cx);
+                store.update(cx, |store, cx| store.update(|s| s.switch_role(&name), cx));
+                self.catalog.update(cx, |catalog, cx| {
+                    catalog.set_role(&name);
+                    catalog.refresh(cx);
+                });
+                self.show(View::Home, cx);
+            }
         }
     }
 
@@ -761,6 +798,31 @@ impl Launcher {
 enum Command {
     Power(Power),
     EmptyRecycleBin,
+}
+
+/// Arke's settings, once loaded.
+fn settings_of(cx: &App) -> Option<&crate::settings::Settings> {
+    crate::settings::SettingsStore::try_global(cx).map(|store| &store.read(cx).settings)
+}
+
+/// The role now, "" without roles (Settings › roles off, or none named).
+fn current_role(cx: &App) -> String {
+    settings_of(cx)
+        .filter(|s| s.roles_on && !s.role_names().is_empty())
+        .map_or_else(String::new, |s| s.role.clone())
+}
+
+/// The footer's line about roles: the current one, or a call to pick one; `None` without roles.
+fn role_line(cx: &App) -> Option<String> {
+    let settings = settings_of(cx)?;
+    if !settings.roles_on || settings.role_names().is_empty() {
+        return None;
+    }
+    Some(if settings.role.is_empty() {
+        t!("launcher.pick_role").into_owned()
+    } else {
+        t!("launcher.role_line", name = settings.role).into_owned()
+    })
 }
 
 /// The commands and their pictures, in the order the launcher lists them.
@@ -1058,7 +1120,14 @@ impl Launcher {
                     this.run(Action::WindowsStart, false, window, cx);
                 })),
             )
-            .child(div().child(t!("launcher.hint").to_string()))
+            .child(match role_line(cx) {
+                Some(role) => link("launcher-role", Icon::KfUser, role)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(View::Roles, cx)))
+                    .into_any_element(),
+                None => div()
+                    .child(t!("launcher.hint").to_string())
+                    .into_any_element(),
+            })
             .child(
                 link(
                     "launcher-power",
@@ -1097,6 +1166,11 @@ impl Render for Launcher {
             )],
             View::Power => vec![Self::heading(
                 t!("launcher.power").into(),
+                Some((t!("launcher.back").into(), View::Home)),
+                cx,
+            )],
+            View::Roles => vec![Self::heading(
+                t!("launcher.roles").into(),
                 Some((t!("launcher.back").into(), View::Home)),
                 cx,
             )],
