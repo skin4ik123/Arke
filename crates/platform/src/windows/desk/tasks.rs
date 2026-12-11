@@ -6,7 +6,7 @@
 //! on another virtual desktop, a suspended Store app's frame). Buttons group by the window's app
 //! (its AppUserModelID, as Windows groups them, else its program's file).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use arke_core::thumbs::Thumbnail;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
@@ -184,16 +184,30 @@ fn model_id_of(hwnd: HWND) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// The icon of app `app`, `px` pixels: a Store app's (or any app with a model id) from the
-/// Applications folder, a program's from its file.
-pub fn app_icon(app: &AppId, px: u32) -> Option<Thumbnail> {
+/// The icon of app `app`, `px` pixels: an app with a model id from the Applications folder, a
+/// program from its file. The model id comes from another program, so it is used in the shell's
+/// parsing name only when it is one ([`is_model_id`]); otherwise the program's file gives it.
+pub fn app_icon(app: &AppId, program: Option<&Path>, px: u32) -> Option<Thumbnail> {
     match app {
-        AppId::Model(id) => crate::windows::icons::file_icon(
-            std::path::Path::new(&format!("shell:AppsFolder\\{id}")),
-            px,
-        ),
+        AppId::Model(id) if is_model_id(id) => {
+            crate::windows::icons::file_icon(Path::new(&format!("shell:AppsFolder\\{id}")), px)
+                .or_else(|| program.and_then(|p| crate::windows::icons::file_icon(p, px)))
+        }
+        AppId::Model(_) => program.and_then(|p| crate::windows::icons::file_icon(p, px)),
         AppId::Program(path) => crate::windows::icons::file_icon(path, px),
     }
+}
+
+/// Whether `id` can be an AppUserModelID: at most 128 characters of letters, digits and
+/// `. _ - !` (a Store app's is `PackageFamilyName!App`). Nothing else reaches a shell parsing name,
+/// so a program can't point it at a path or another namespace (`..\`, `\\server\`, `C:`).
+pub fn is_model_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.contains("..")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '!'))
 }
 
 /// A taskbar button's click on its window: forward, restored when minimized.
@@ -233,4 +247,23 @@ fn to_ref(hwnd: HWND) -> WindowRef {
 
 fn to_hwnd(window: WindowRef) -> HWND {
     HWND(window.raw() as *mut core::ffi::c_void)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_model_id;
+
+    #[test]
+    fn only_a_model_id_reaches_the_applications_folder() {
+        assert!(is_model_id("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
+        assert!(is_model_id("Chrome"));
+        assert!(is_model_id("Microsoft.Office.WINWORD.EXE.15"));
+        assert!(!is_model_id(r"..\..\Windows"));
+        assert!(!is_model_id(r"\\server\share\x"));
+        assert!(!is_model_id("C:x"));
+        assert!(!is_model_id("a/b"));
+        assert!(!is_model_id("a b"));
+        assert!(!is_model_id(""));
+        assert!(!is_model_id(&"a".repeat(129)));
+    }
 }
