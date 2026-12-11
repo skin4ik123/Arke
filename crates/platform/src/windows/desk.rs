@@ -12,7 +12,7 @@ mod watch;
 
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{HWND, POINT, PROPERTYKEY, RECT, S_OK};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, PROPERTYKEY, RECT, S_OK, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_DateModified, PKEY_ItemNameDisplay, PKEY_ItemTypeText, PKEY_Size,
@@ -42,8 +42,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor, GetClassNameW,
-    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
-    SetForegroundWindow, WINEVENT_OUTOFCONTEXT, WindowFromPoint,
+    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SW_SHOWNORMAL,
+    SendMessageTimeoutW, SetForegroundWindow, WINEVENT_OUTOFCONTEXT, WindowFromPoint,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP,
@@ -223,6 +223,7 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
     // window that has none. Fails harmlessly when it was revoked already.
     // SAFETY: this process's own window, on the thread that registered it.
     let _ = unsafe { RevokeDragDrop(child) };
+    pop_list_tooltip(parent);
     let Some((width, height)) = client_size(view) else {
         return false;
     };
@@ -526,6 +527,49 @@ pub fn translucent_marquee() -> bool {
         "ListviewAlphaSelect",
     )
     .is_none_or(|v| v != 0)
+}
+
+/// Closes the tooltip of the shell's icon list under Arke's desktop: covered, the list never hears
+/// the pointer leave, so a tooltip it showed would stay. Asks with a short timeout, so a shell
+/// that hangs doesn't hang the desktop.
+fn pop_list_tooltip(view: HWND) {
+    /// `LVM_GETTOOLTIPS`: the list's tooltip window.
+    const LVM_GETTOOLTIPS: u32 = 0x1000 + 78;
+    /// `TTM_POP`: hide the tooltip.
+    const TTM_POP: u32 = 0x0400 + 28;
+    let Some(list) = child_of_class(view, w!("SysListView32")) else {
+        return;
+    };
+    let mut tooltip = 0usize;
+    // SAFETY: a message without pointers to another process's window; `tooltip` outlives the call.
+    let asked = unsafe {
+        SendMessageTimeoutW(
+            list,
+            LVM_GETTOOLTIPS,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            200,
+            Some(&raw mut tooltip),
+        )
+    };
+    if asked.0 == 0 || tooltip == 0 {
+        return;
+    }
+    let tooltip = HWND(tooltip as *mut core::ffi::c_void);
+    let mut ignored = 0usize;
+    // SAFETY: as above.
+    let _ = unsafe {
+        SendMessageTimeoutW(
+            tooltip,
+            TTM_POP,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            200,
+            Some(&raw mut ignored),
+        )
+    };
 }
 
 /// The size of `window`'s client area, in physical pixels.
