@@ -52,6 +52,10 @@ public static class Input {
     public static void Down() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); }
     public static void Up() { mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
     public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(120); Down(); Up(); }
+    public static void RightClick(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(120);
+        mouse_event(0x0008, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
+    }
     // SHCNE_UPDATEDIR with a path (SHCNF_PATHW): the shell reads the folder again.
     public static void Refresh(string path) { SHChangeNotify(0x1000, 0x0005, path, IntPtr.Zero); }
 }
@@ -80,6 +84,22 @@ function Interact([string]$prefix) {
     [System.Windows.Forms.SendKeys]::SendWait("{HOME}"); Start-Sleep -Milliseconds 200
     [System.Windows.Forms.SendKeys]::SendWait("{DOWN}{DOWN}"); Start-Sleep -Milliseconds 500
     Shot "$prefix-keys"
+    [Input]::Click(600, 640); Start-Sleep -Milliseconds 400
+    # The item's menu, then the empty space's with View open (the pointer rests on its row).
+    [Input]::RightClick(39, 132); Start-Sleep -Milliseconds 1500
+    Shot "$prefix-menu-item"
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Milliseconds 400
+    [Input]::RightClick(400, 260); Start-Sleep -Milliseconds 1200
+    [Input]::SetCursorPos(470, 278) | Out-Null; Start-Sleep -Milliseconds 900
+    Shot "$prefix-menu-empty"
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Milliseconds 400
+    # Rename the second item in place.
+    [Input]::Click(39, 132); Start-Sleep -Milliseconds 400
+    [System.Windows.Forms.SendKeys]::SendWait("{F2}"); Start-Sleep -Milliseconds 700
+    Shot "$prefix-rename"
+    [System.Windows.Forms.SendKeys]::SendWait("Renamed $prefix{ENTER}"); Start-Sleep -Milliseconds 1800
+    Shot "$prefix-renamed"
     [Input]::Click(600, 640); Start-Sleep -Milliseconds 400
 }
 function Run-Desk([string]$name) {
