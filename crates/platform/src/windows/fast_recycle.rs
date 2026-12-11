@@ -158,6 +158,9 @@ struct Drive {
     mine_bytes: u64,
     /// Older items to delete for good when the bin is full; made when first needed.
     evictor: Option<Evictor>,
+    /// Whether `used` was checked against the bin's folder ([`Self::check_used`]): `None` not
+    /// yet, `Some(false)` it couldn't be, and no room is made.
+    used_checked: Option<bool>,
     /// What that deleted, logged once at the end.
     evicted: Evicted,
 }
@@ -221,7 +224,7 @@ impl Batch {
         } else {
             meta.len()
         };
-        match room(drive.used, drive.mine_bytes, size, drive.max_mb) {
+        match drive.room_for(size) {
             Room::Fits => {}
             Room::Full { need } if drive.can_free(need) => {}
             // Deleting every older item wouldn't make room (some aren't version 2 records, or
@@ -355,12 +358,46 @@ impl Drive {
             mine: HashSet::new(),
             mine_bytes: 0,
             evictor: None,
+            used_checked: None,
             evicted: Evicted::default(),
         })
     }
 
-    /// Whether deleting older items (none of this batch's) could free `need` bytes.
+    /// Where an item of `size` bytes stands with the bin ([`room`]), from a total checked against
+    /// the bin's folder once it seems full ([`Self::check_used`]).
+    fn room_for(&mut self, size: u64) -> Room {
+        let fits = room(self.used, self.mine_bytes, size, self.max_mb);
+        if !matches!(fits, Room::Full { .. }) || self.used_checked.is_some() {
+            return fits;
+        }
+        self.check_used();
+        room(self.used, self.mine_bytes, size, self.max_mb)
+    }
+
+    /// The first time this batch finds the bin full, its total is checked against the bin's
+    /// folder before anything is deleted to make room ([`Tracker::reconcile`]): only room that is
+    /// really needed is made (#1163). Lists the folder once per batch, and only then.
+    ///
+    /// [`Tracker::reconcile`]: crate::windows::bin_usage::Tracker::reconcile
+    fn check_used(&mut self) {
+        if self.used_checked.is_some() {
+            return;
+        }
+        let checked = tracker().reconcile(&self.bin);
+        if let Some(total) = checked {
+            self.used = total;
+        }
+        // Made from what the tracker knew before; made again from what is there.
+        self.evictor = None;
+        self.used_checked = Some(checked.is_some());
+    }
+
+    /// Whether deleting older items (none of this batch's) could free `need` bytes. Never when
+    /// the bin's total couldn't be checked.
     fn can_free(&mut self, need: u64) -> bool {
+        if self.used_checked != Some(true) {
+            return false;
+        }
         let bin = &self.bin;
         self.evictor
             .get_or_insert_with(|| Evictor::new(tracker().candidates(bin)))
@@ -384,7 +421,8 @@ impl Drive {
         self.mine_bytes = self.mine_bytes.saturating_add(size);
         self.mine.insert(name);
         let need = self.used.saturating_sub(max_bytes(self.max_mb));
-        if need == 0 {
+        // Room is made only from a total checked against the bin's folder (#1163).
+        if need == 0 || self.used_checked != Some(true) {
             return;
         }
         let bin = &self.bin;
