@@ -884,10 +884,22 @@ fn report<T: 'static>(
             });
         }
     }
-    if TypeId::of::<T>() == TypeId::of::<ExternalPaths>() {
+    if shows_ole_effect(
+        TypeId::of::<T>() == TypeId::of::<ExternalPaths>(),
+        cx.has_global::<DraggingOutside>(),
+    ) {
         let effect = hover.place.as_ref().and_then(|p| p.decision.ole_effect);
         crate::platform::sys::show_drop_effect(effect);
     }
+}
+
+/// Whether the cursor of Windows' drag shows the drop's effect on this move: for a drag from
+/// another program, and for one of Arke's own files that Arke handed to Windows ([`DraggingOutside`])
+/// and that is now over another Arke window of this process (#1259). There Windows' drop target
+/// finds Arke's own drag still running, so the window sees the files as `DraggedFiles` and not as
+/// `ExternalPaths`; without this the cursor stayed a copy, whatever the drop did and the keys held.
+const fn shows_ole_effect(external_paths: bool, own_drag_outside: bool) -> bool {
+    external_paths || own_drag_outside
 }
 
 impl Render for DragPreview {
@@ -2547,6 +2559,15 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cursor_follows_the_drop_for_drags_windows_carries() {
+        // From another program, or Arke's own files handed to Windows (#1259).
+        assert!(shows_ole_effect(true, false));
+        assert!(shows_ole_effect(false, true));
+        // An ordinary drag inside the window has Arke's own cursor and no OLE loop to tell.
+        assert!(!shows_ole_effect(false, false));
+    }
 
     #[test]
     fn a_volume_is_a_drive_a_share_or_a_server() {
