@@ -52,8 +52,17 @@ pub(crate) fn follow(store: &Entity<SettingsStore>, cx: &mut App) {
     .detach();
 }
 
+/// Puts Windows' taskbar back if Arke's hid it and its process is gone (`platform::desk::bar`).
+fn give_taskbar_back() {
+    if let Some(state) = crate::platform::desk::native_taskbar_state() {
+        crate::platform::desk::restore_native(&state);
+    }
+}
+
 /// The host's thread: keeps the desktop's process as `wanted` says until the channel closes.
 fn run(wanted: &flume::Receiver<bool>) {
+    // A desktop that ended with the Arke before this one may have left Windows' taskbar hidden.
+    give_taskbar_back();
     let mut want = false;
     let mut child: Option<(Child, Instant)> = None;
     let mut ended = 0u32;
@@ -72,6 +81,7 @@ fn run(wanted: &flume::Receiver<bool>) {
                 ended + 1
             };
             child = None;
+            give_taskbar_back();
             if want {
                 log::warn!("desktop: its process ended ({status}); starting it again");
                 std::thread::sleep(pause_after(ended));
@@ -86,11 +96,14 @@ fn run(wanted: &flume::Receiver<bool>) {
         if !want && let Some((mut process, _)) = child.take() {
             let _ = process.kill();
             let _ = process.wait();
+            give_taskbar_back();
             ended = 0;
         }
     }
     if let Some((mut process, _)) = child {
         let _ = process.kill();
+        let _ = process.wait();
+        give_taskbar_back();
     }
 }
 

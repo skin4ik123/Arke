@@ -1,0 +1,272 @@
+//! The taskbar's place on a screen, and Windows' own taskbar while Arke's is shown.
+//!
+//! Arke's taskbar keeps a strip of its screen as an app bar (`SHAppBarMessage`), so maximized
+//! windows stop at it as they stop at Windows' taskbar. Windows' taskbars (`Shell_TrayWnd`, and
+//! `Shell_SecondaryTrayWnd` on other screens) are set to hide automatically, so they keep no strip
+//! of their own, and hidden.
+//!
+//! Nobody may be left without a taskbar: before Windows' is touched, how it was is written to a
+//! file; [`restore_native`] puts it back from that file, and the resident Arke calls it whenever the
+//! desktop's process ends, however it ends, and when it starts itself.
+
+use std::path::Path;
+
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::UI::Shell::{
+    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
+    ABM_SETPOS, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, FindWindowW, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
+};
+use windows::core::{PCWSTR, w};
+
+use crate::types::WindowRef;
+
+/// The edge of its screen a taskbar is at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Edge {
+    #[default]
+    /// The bottom, as Windows has it.
+    Bottom,
+    /// The top.
+    Top,
+    /// The left.
+    Left,
+    /// The right.
+    Right,
+}
+
+impl Edge {
+    const fn code(self) -> u32 {
+        match self {
+            Self::Bottom => ABE_BOTTOM,
+            Self::Top => ABE_TOP,
+            Self::Left => ABE_LEFT,
+            Self::Right => ABE_RIGHT,
+        }
+    }
+}
+
+/// A screen's rectangle, in physical pixels: left, top, right, bottom.
+pub type ScreenRect = (i32, i32, i32, i32);
+
+/// The strip of a screen a taskbar keeps, given back on drop.
+pub struct Strip {
+    window: HWND,
+}
+
+impl Strip {
+    /// Keeps a strip `thickness` pixels wide at `edge` of `screen` for `window`. The strip it got
+    /// (another app bar may already be at that edge), or `None` when Windows refused.
+    pub fn keep(
+        window: WindowRef,
+        edge: Edge,
+        screen: ScreenRect,
+        thickness: i32,
+    ) -> Option<(Self, ScreenRect)> {
+        let window = HWND(window.raw() as *mut core::ffi::c_void);
+        let mut data = data_for(window, edge);
+        // SAFETY: `data` is a filled APPBARDATA that outlives the call.
+        if unsafe { SHAppBarMessage(ABM_NEW, &raw mut data) } == 0 {
+            return None;
+        }
+        let strip = Self { window };
+        let rect = strip.place(edge, screen, thickness)?;
+        Some((strip, rect))
+    }
+
+    /// Moves the strip to `edge` of `screen`, `thickness` wide (the screen or the taskbar's size
+    /// changed). The strip it got.
+    pub fn place(&self, edge: Edge, screen: ScreenRect, thickness: i32) -> Option<ScreenRect> {
+        let mut data = data_for(self.window, edge);
+        data.rc = wanted(edge, screen, thickness);
+        // SAFETY: as above.
+        unsafe { SHAppBarMessage(ABM_QUERYPOS, &raw mut data) };
+        // Windows may have moved the proposed edge in for another app bar: keep the thickness
+        // from the side it left.
+        data.rc = settled(edge, data.rc, thickness);
+        // SAFETY: as above.
+        unsafe { SHAppBarMessage(ABM_SETPOS, &raw mut data) };
+        let rc = data.rc;
+        Some((rc.left, rc.top, rc.right, rc.bottom))
+    }
+}
+
+impl Drop for Strip {
+    fn drop(&mut self) {
+        let mut data = data_for(self.window, Edge::Bottom);
+        // SAFETY: as above; gives the strip back.
+        unsafe { SHAppBarMessage(ABM_REMOVE, &raw mut data) };
+    }
+}
+
+fn data_for(window: HWND, edge: Edge) -> APPBARDATA {
+    APPBARDATA {
+        cbSize: u32::try_from(size_of::<APPBARDATA>()).unwrap_or(0),
+        hWnd: window,
+        uEdge: edge.code(),
+        ..Default::default()
+    }
+}
+
+/// The strip asked for at `edge` of `screen`.
+const fn wanted(edge: Edge, (left, top, right, bottom): ScreenRect, thickness: i32) -> RECT {
+    match edge {
+        Edge::Bottom => RECT {
+            left,
+            top: bottom - thickness,
+            right,
+            bottom,
+        },
+        Edge::Top => RECT {
+            left,
+            top,
+            right,
+            bottom: top + thickness,
+        },
+        Edge::Left => RECT {
+            left,
+            top,
+            right: left + thickness,
+            bottom,
+        },
+        Edge::Right => RECT {
+            left: right - thickness,
+            top,
+            right,
+            bottom,
+        },
+    }
+}
+
+/// The strip after Windows' answer: as thick as asked, from the side Windows settled.
+const fn settled(edge: Edge, rc: RECT, thickness: i32) -> RECT {
+    match edge {
+        Edge::Bottom => RECT {
+            top: rc.bottom - thickness,
+            ..rc
+        },
+        Edge::Top => RECT {
+            bottom: rc.top + thickness,
+            ..rc
+        },
+        Edge::Left => RECT {
+            right: rc.left + thickness,
+            ..rc
+        },
+        Edge::Right => RECT {
+            left: rc.right - thickness,
+            ..rc
+        },
+    }
+}
+
+/// Windows' taskbar windows: the main one and those on other screens.
+fn native_bars() -> Vec<HWND> {
+    let mut bars = Vec::new();
+    // SAFETY: reads only the static class names.
+    if let Ok(main) = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }
+        && !main.is_invalid()
+    {
+        bars.push(main);
+    }
+    let mut after: Option<HWND> = None;
+    loop {
+        // SAFETY: as above; `after` is a window this loop got from FindWindowExW.
+        let Ok(next) =
+            (unsafe { FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), PCWSTR::null()) })
+        else {
+            break;
+        };
+        if next.is_invalid() {
+            break;
+        }
+        bars.push(next);
+        after = Some(next);
+    }
+    bars
+}
+
+/// Windows' taskbar state: hides automatically, stays on top (`ABS_*`).
+fn native_state(main: HWND) -> u32 {
+    let mut data = data_for(main, Edge::Bottom);
+    // SAFETY: as above.
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &raw mut data) };
+    u32::try_from(state).unwrap_or(0)
+}
+
+fn set_native_state(main: HWND, state: u32) {
+    let mut data = data_for(main, Edge::Bottom);
+    data.lParam = LPARAM(isize::try_from(state).unwrap_or(0));
+    // SAFETY: as above.
+    unsafe { SHAppBarMessage(ABM_SETSTATE, &raw mut data) };
+}
+
+/// Hides Windows' taskbars for Arke's, after writing how they were to `saved` (for
+/// [`restore_native`]). Whether they were hidden; nothing is touched when the state couldn't be
+/// written.
+pub fn hide_native(saved: &Path) -> bool {
+    let bars = native_bars();
+    let Some(&main) = bars.first() else {
+        return false;
+    };
+    // A file left by an Arke that ended without putting them back holds how they really were.
+    if !saved.exists() {
+        let state = native_state(main);
+        if let Some(dir) = saved.parent()
+            && std::fs::create_dir_all(dir).is_err()
+        {
+            return false;
+        }
+        if std::fs::write(saved, state.to_string()).is_err() {
+            return false;
+        }
+    }
+    let state = native_state(main);
+    set_native_state(main, (state & ABS_ALWAYSONTOP) | ABS_AUTOHIDE);
+    for bar in bars {
+        // SAFETY: a window of the shell's; hiding it is undone by `restore_native`.
+        let _ = unsafe { ShowWindow(bar, SW_HIDE) };
+    }
+    true
+}
+
+/// Puts Windows' taskbars back as `saved` says they were, and forgets it. Nothing happens when
+/// there is no such file (they weren't touched).
+pub fn restore_native(saved: &Path) {
+    let Ok(text) = std::fs::read_to_string(saved) else {
+        return;
+    };
+    let bars = native_bars();
+    if let Some(&main) = bars.first() {
+        let state = text.trim().parse::<u32>().unwrap_or(ABS_ALWAYSONTOP);
+        set_native_state(main, state);
+    }
+    for bar in bars {
+        // SAFETY: a window of the shell's, shown again without taking the keyboard.
+        let _ = unsafe { ShowWindow(bar, SW_SHOWNOACTIVATE) };
+    }
+    let _ = std::fs::remove_file(saved);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strip_keeps_its_thickness_from_the_side_windows_settled() {
+        let screen = (0, 0, 1920, 1080);
+        let asked = wanted(Edge::Bottom, screen, 48);
+        assert_eq!((asked.top, asked.bottom), (1032, 1080));
+        // Another app bar took the bottom 30 pixels first.
+        let answer = RECT {
+            bottom: 1050,
+            ..asked
+        };
+        let rc = settled(Edge::Bottom, answer, 48);
+        assert_eq!((rc.top, rc.bottom), (1002, 1050));
+        let left = settled(Edge::Left, wanted(Edge::Left, screen, 60), 60);
+        assert_eq!((left.left, left.right), (0, 60));
+    }
+}
