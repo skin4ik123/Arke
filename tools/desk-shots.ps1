@@ -115,6 +115,11 @@ function Run-Desk([string]$name) {
     Start-Sleep -Seconds 10
     if ($p.HasExited) { "exited with $($p.ExitCode)" | Set-Content (Join-Path $Out "$name-exit.txt") }
     Shot $name
+    if (-not $p.HasExited) {
+        $proc = Get-Process -Id $p.Id
+        "working set $([math]::Round($proc.WorkingSet64 / 1MB)) MB, private $([math]::Round($proc.PrivateMemorySize64 / 1MB)) MB, threads $($proc.Threads.Count)" |
+            Set-Content (Join-Path $Out "$name-memory.txt")
+    }
     Interact $name
     if (-not $p.HasExited) { Stop-Process $p -Force }
     Start-Sleep -Seconds 3
