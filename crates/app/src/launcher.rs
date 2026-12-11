@@ -529,6 +529,12 @@ impl Launcher {
     fn search_rows(&self, query: &str, cx: &App) -> Vec<Row> {
         let catalog = self.catalog.read(cx);
         let mut rows = Vec::new();
+        // What was opened for this very text before ("пп"), first.
+        let taught = catalog.taught(query).cloned();
+        if let Some(row) = taught.as_ref().and_then(|t| Self::taught_row(catalog, t)) {
+            rows.push(Row::Heading(t!("launcher.taught").into()));
+            rows.push(row);
+        }
         if let Some(value) = find::calculate(query) {
             let result = find::format_number(value, find::decimal_of(query));
             rows.push(Row::Heading(t!("launcher.calculator").into()));
@@ -595,6 +601,51 @@ impl Launcher {
         }
         self.file_rows(catalog, &mut rows);
         rows
+    }
+
+    /// The row for `taught`, opened before for the text typed: a program or a task (by its
+    /// target), a file or a folder (by its path; not looked at, a server may be away).
+    fn taught_row(catalog: &Catalog, taught: &str) -> Option<Row> {
+        for (mark, folder) in [(TAUGHT_FILE, false), (TAUGHT_FOLDER, true)] {
+            if let Some(path) = taught.strip_prefix(mark) {
+                let path = PathBuf::from(path);
+                return Some(Row::Item {
+                    title: name_of(&path).into(),
+                    detail: Some(folder_of(&path).into()),
+                    picture: picture_of(
+                        catalog,
+                        &path.to_string_lossy(),
+                        if folder { Icon::Folder } else { Icon::PageLine },
+                    ),
+                    highlights: Vec::new(),
+                    action: if folder {
+                        Action::Folder(path)
+                    } else {
+                        Action::File(path)
+                    },
+                });
+            }
+        }
+        let target = taught.strip_prefix(TAUGHT_OPEN)?;
+        if let Some(app) = catalog.apps.iter().find(|a| a.target() == target) {
+            return Some(Row::Item {
+                title: app.name.clone().into(),
+                detail: None,
+                picture: picture_of(catalog, target, Icon::FtApp),
+                highlights: Vec::new(),
+                action: Action::Open(target.to_owned()),
+            });
+        }
+        if let Some(task) = catalog.tasks.iter().find(|t| t.target == target) {
+            return Some(Row::Item {
+                title: task.name.clone().into(),
+                detail: None,
+                picture: picture_of(catalog, target, Icon::Settings),
+                highlights: Vec::new(),
+                action: Action::Open(target.to_owned()),
+            });
+        }
+        None
     }
 
     /// The files and folders found, or why there are none yet.
@@ -700,6 +751,20 @@ impl Launcher {
     }
 
     fn run(&mut self, action: Action, admin: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Opened for a short text typed: that text shows it first next time.
+        let typed = self.query(cx);
+        let target = match &action {
+            Action::Open(target) => Some(format!("{TAUGHT_OPEN}{target}")),
+            Action::File(path) => Some(format!("{TAUGHT_FILE}{}", path.display())),
+            Action::Folder(path) => Some(format!("{TAUGHT_FOLDER}{}", path.display())),
+            _ => None,
+        };
+        if self.view == View::Search
+            && let Some(target) = target
+        {
+            self.catalog
+                .update(cx, |catalog, cx| catalog.teach(&typed, &target, cx));
+        }
         match action {
             Action::Open(target) => {
                 self.catalog
@@ -824,6 +889,11 @@ fn role_line(cx: &App) -> Option<String> {
         t!("launcher.role_line", name = settings.role).into_owned()
     })
 }
+
+/// How a remembered short name's target starts: a program or task, a file, a folder.
+const TAUGHT_OPEN: &str = "open|";
+const TAUGHT_FILE: &str = "file|";
+const TAUGHT_FOLDER: &str = "folder|";
 
 /// The commands and their pictures, in the order the launcher lists them.
 const COMMANDS: [(Command, Icon); 6] = [

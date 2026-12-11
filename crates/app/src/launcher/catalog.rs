@@ -29,6 +29,9 @@ pub(crate) struct Catalog {
     icons: HashMap<String, Arc<RenderImage>>,
     asked: HashSet<String>,
     history: Frecency,
+    /// What was opened last for each short text typed ("пп" → the transition plan): shown first
+    /// when the same text is typed again.
+    taught: HashMap<String, String>,
     /// The history file was read (it is written only after: a launch before that would lose it).
     history_read: bool,
     /// The role whose history this is ("" without roles).
@@ -54,6 +57,7 @@ impl Catalog {
             icons: HashMap::new(),
             asked: HashSet::new(),
             history: Frecency::default(),
+            taught: HashMap::new(),
             history_read: false,
             role: String::new(),
             reading: None,
@@ -68,6 +72,7 @@ impl Catalog {
         if role != self.role {
             role.clone_into(&mut self.role);
             self.history = Frecency::default();
+            self.taught.clear();
             self.history_read = false;
         }
     }
@@ -82,15 +87,17 @@ impl Catalog {
         let role = self.role.clone();
         let read = cx.background_executor().spawn(async move {
             let history = first.then(|| read_history(&role)).flatten();
+            let taught = first.then(|| read_taught(&role)).flatten();
             (
                 shell_desk::start_apps(),
                 shell_desk::control_tasks(),
                 shell_desk::recent_documents(RECENT),
                 history,
+                taught,
             )
         });
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let (apps, tasks, recent, history) = read.await;
+            let (apps, tasks, recent, history, taught) = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = None;
                 // An empty answer (the shell busy) keeps what was there.
@@ -103,6 +110,12 @@ impl Catalog {
                 this.recent = recent;
                 if let Some(history) = history {
                     this.history.absorb(&history, now());
+                }
+                if let Some(taught) = taught {
+                    // Taught since the launcher opened wins over the file.
+                    for (text, target) in taught {
+                        this.taught.entry(text).or_insert(target);
+                    }
                 }
                 this.history_read = true;
                 cx.notify();
@@ -173,6 +186,36 @@ impl Catalog {
             .collect()
     }
 
+    /// What was opened last for the text `typed`, if anything.
+    pub(crate) fn taught(&self, typed: &str) -> Option<&String> {
+        self.taught.get(&typed.trim().to_lowercase())
+    }
+
+    /// `target` was opened for the text `typed`: next time that text shows it first. Kept in a
+    /// file of its own, for the role.
+    pub(crate) fn teach(&mut self, typed: &str, target: &str, cx: &mut Context<Self>) {
+        let typed = typed.trim().to_lowercase();
+        if typed.is_empty() || typed.chars().count() > TAUGHT_MAX_CHARS || !self.history_read {
+            return;
+        }
+        self.taught.insert(typed, target.to_owned());
+        let role = self.role.clone();
+        let lines: Vec<String> = self
+            .taught
+            .iter()
+            .map(|(text, target)| format!("{text}\t{target}"))
+            .collect();
+        cx.background_executor()
+            .spawn(async move {
+                if let Some(file) = taught_file(&role)
+                    && let Err(err) = std::fs::write(&file, lines.join("\n"))
+                {
+                    log::warn!("launcher's short names not written: {err}");
+                }
+            })
+            .detach();
+    }
+
     /// `target` was started from the launcher: remembered, and the history written.
     pub(crate) fn launched(&mut self, target: &str, cx: &mut Context<Self>) {
         self.history.record(Path::new(target), false, now());
@@ -212,6 +255,29 @@ fn history_file(role: &str) -> Option<PathBuf> {
         )
     };
     crate::platform::paths::local_dir().map(|dir| dir.join(name))
+}
+
+/// Short texts longer than this are searches, not names to remember.
+const TAUGHT_MAX_CHARS: usize = 12;
+
+/// The history file's neighbour with the short names: `launcher.taught` (a role's beside its
+/// history).
+fn taught_file(role: &str) -> Option<PathBuf> {
+    history_file(role).map(|file| file.with_extension("taught"))
+}
+
+/// The short names: a line per text, its target after a tab.
+fn read_taught(role: &str) -> Option<HashMap<String, String>> {
+    let text = std::fs::read_to_string(taught_file(role)?).ok()?;
+    Some(
+        text.lines()
+            .filter_map(|line| {
+                let (typed, target) = line.split_once('\t')?;
+                (!typed.is_empty() && !target.is_empty())
+                    .then(|| (typed.to_owned(), target.to_owned()))
+            })
+            .collect(),
+    )
 }
 
 fn read_history(role: &str) -> Option<Frecency> {
