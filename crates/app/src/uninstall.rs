@@ -1125,7 +1125,7 @@ mod tests {
             after_restore(Step::DeleteData(data.clone()), true),
             Step::DeleteData(data)
         );
-        assert!(label(&Step::KeepForRetry(settings.clone())).contains(r"Roaming\Arke"));
+        assert!(label(&Step::KeepForRetry(settings.clone())).contains(r"Roaming\Prostor"));
         assert!(matches!(
             run_step(&Step::KeepForRetry(settings), Path::new(r"C:\x\arke.exe")),
             Outcome::Skipped(_)

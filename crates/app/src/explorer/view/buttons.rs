@@ -106,23 +106,9 @@ fn ghost_button_inked(
 /// gap apart from the system's buttons.
 fn snap_buttons(gap: Pixels) -> Vec<AnyElement> {
     let snap = |id: &'static str, icon: Icon, tip: SharedString, half| {
-        div()
-            .id(id)
-            .a11y_button(tip.clone())
-            .size(theme::h_ctl())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(theme::r_8())
-            .hover(|s| s.bg(theme::wash_strong()))
-            .child(
-                svg()
-                    .path(icon.path())
-                    .size(theme::icon())
-                    .text_color(theme::text_muted()),
-            )
-            .on_click(move |_, window, _| snap_window(window, half))
+        crate::components::IconButton::new(id, icon, tip.clone())
+            .into_div()
+            .toolbar_button(id, move |_, window, _| snap_window(window, half))
             .tooltip_below(tip)
             .into_any_element()
     };

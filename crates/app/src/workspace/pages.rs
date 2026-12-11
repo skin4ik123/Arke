@@ -541,7 +541,7 @@ impl Workspace {
             })
             .map(|(title, _)| title);
         if let Some(page) = page {
-            return format!("{page} - Arke");
+            return format!("{page} - {}", arke_core::product::NAME);
         }
         let explorer = view.read(cx);
         match explorer.display_path() {

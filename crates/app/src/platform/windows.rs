@@ -2663,7 +2663,7 @@ mod tests {
     fn arke_temp_copies_are_not_recorded_as_recent() {
         let temp = Path::new(r"C:\Users\u\AppData\Local\Temp");
         assert!(in_arke_temp(&temp.join(r"Prostor\remote\h\a.txt"), temp));
-        assert!(in_arke_temp(&temp.join(r"ARKE\Remote\a.txt"), temp));
+        assert!(in_arke_temp(&temp.join(r"PROSTOR\Remote\a.txt"), temp));
         assert!(in_arke_temp(&temp.join(r"Prostor drops\1\a.txt"), temp));
         assert!(!in_arke_temp(&temp.join("a.txt"), temp));
         assert!(!in_arke_temp(&temp.join(r"Prostorology\a.txt"), temp));

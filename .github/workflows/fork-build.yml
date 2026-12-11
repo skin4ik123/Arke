@@ -48,9 +48,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arke-exe
+      # The runner's Inno Setup may be older than the 6.7.4 the script needs: the current one from
+      # its author.
       - name: inno setup
         shell: powershell
-        run: choco install innosetup -y --no-progress
+        run: |
+          Invoke-WebRequest https://jrsoftware.org/download.php/is.exe -OutFile is.exe
+          Start-Process .\is.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/ALLUSERS' -Wait
+          (Get-Item (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe")).VersionInfo.FileVersion
       - name: setup
         shell: powershell
         run: |
