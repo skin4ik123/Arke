@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arke_core::takeover::{REPEAT_LIMIT, REPEAT_WINDOW, Repeat, Repeats, Target, target_key};
@@ -107,6 +108,18 @@ pub(crate) fn answer_taken_over(
     services: &Services,
     request: platform::takeover::OpenRequest,
 ) {
+    // The watcher stopped waiting before this came through (Arke was busy) and showed File
+    // Explorer's window again: opened now, the folder would show twice, and File Explorer's
+    // window would stay once Arke's closes (#1336). Never set on the early path, whose launcher
+    // was ended: Arke is the only one left to show its folder, however late.
+    if request.explorer_kept.load(Ordering::SeqCst) {
+        log::info!(
+            "takeover: File Explorer kept its window on {:?} (Arke answered too late), not \
+             opening it here as well",
+            request.target
+        );
+        return;
+    }
     if !request.unchecked {
         let opened = open_taken_over(cx, services, &request);
         let _ = request.reply.send(opened);

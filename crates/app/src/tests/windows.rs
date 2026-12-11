@@ -267,6 +267,7 @@ fn taken_over(path: &str, select: &[&str], early: bool) -> crate::platform::take
         early,
         unchecked: false,
         reply,
+        explorer_kept: Arc::default(),
     }
 }
 
@@ -438,6 +439,7 @@ fn unchecked(
         early: true,
         unchecked: true,
         reply,
+        explorer_kept: Arc::default(),
     };
     (request, answer)
 }
@@ -1237,6 +1239,7 @@ fn a_taken_over_folder_asked_for_again_and_again_always_opens(cx: &mut TestAppCo
                 early: ix % 2 == 0,
                 unchecked: false,
                 reply,
+                explorer_kept: Arc::default(),
             };
             cx.update(|cx| crate::open_request::answer_taken_over(cx, &services, request));
             cx.run_until_parked();
@@ -1248,4 +1251,56 @@ fn a_taken_over_folder_asked_for_again_and_again_always_opens(cx: &mut TestAppCo
     cx.run_until_parked();
     // Each late window went to the tab its launch opened early: one window per launch.
     assert_eq!(workspaces(cx).len(), 1 + asked / 2);
+}
+
+/// #1336: Arke busy for longer than the watcher waits. The watcher showed File Explorer's window
+/// again and said so (`explorer_kept`): the request that comes through afterwards opens nothing,
+/// or the folder would show in Arke and in File Explorer, whose window stays once Arke's closes.
+/// The early path never says so: its launcher was ended, so its folder opens however late, even
+/// when nobody waits for the answer any more. A window still waited for opens as usual.
+#[gpui::test]
+fn a_takeover_file_explorer_kept_does_not_open_in_arke_as_well(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
+    let first = ws.update(vcx, |ws, _| ws.active_view().clone());
+    wait_until(vcx, &first, "a", loaded(r"C:\a"));
+    let cx = &mut vcx.cx;
+    settings(cx, |s| s.single_window = false);
+    let services = services(&fs);
+    let ask = |cx: &mut TestAppContext, request: crate::platform::takeover::OpenRequest| {
+        cx.update(|cx| crate::open_request::answer_taken_over(cx, &services, request));
+        settle(cx);
+    };
+
+    // The watcher gave up first: it dropped its receiver and marked the request.
+    let kept = taken_over(r"C:\b", &["file_000000.txt"], false);
+    kept.explorer_kept
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    ask(cx, kept);
+    assert_eq!(
+        workspaces(cx).len(),
+        1,
+        "File Explorer shows it: nothing here"
+    );
+
+    // From the early path, with nobody waiting any more (`taken_over` drops the receiver).
+    let before = window_ids(cx);
+    let window = opened_window(cx, &before, |cx| {
+        ask(cx, taken_over(r"C:\c", &[], true));
+        true
+    });
+    let _ = loaded_view(cx, window, r"C:\c");
+
+    // A window the watcher still waits for.
+    let (reply, answered) = flume::bounded(1);
+    let waited = crate::platform::takeover::OpenRequest {
+        reply,
+        ..taken_over(r"C:\d", &[], false)
+    };
+    let before = window_ids(cx);
+    cx.update(|cx| crate::open_request::answer_taken_over(cx, &services, waited));
+    assert!(answer(cx, &answered), "opened and answered");
+    let window = opened_window(cx, &before, |_| true);
+    let _ = loaded_view(cx, window, r"C:\d");
+    assert_eq!(workspaces(cx).len(), 3);
 }
