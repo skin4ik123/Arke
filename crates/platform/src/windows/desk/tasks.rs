@@ -1,0 +1,236 @@
+//! The windows a taskbar shows, decided as Windows' own taskbar does, and what a taskbar button
+//! does to its window: bring it forward (restoring it when minimized), minimize it, close it.
+//!
+//! A window is on the taskbar when it is visible, top-level, and either has no owner and isn't a
+//! tool window, or asks to be there (`WS_EX_APPWINDOW`); not when the shell has cloaked it (a window
+//! on another virtual desktop, a suspended Store app's frame). Buttons group by the window's app
+//! (its AppUserModelID, as Windows groups them, else its program's file).
+
+use std::path::PathBuf;
+
+use arke_core::thumbs::Thumbnail;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SC_MINIMIZE,
+    SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+};
+use windows::core::{BOOL, PWSTR};
+
+use crate::types::WindowRef;
+use crate::windows::fileops::Com;
+
+/// What a window belongs to, for grouping its button with its app's others and for the app's
+/// icon.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AppId {
+    /// The AppUserModelID the window or its program set (Store apps, most programs that pin).
+    Model(String),
+    /// The program's file, when no model id is set.
+    Program(PathBuf),
+}
+
+/// A window on the taskbar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskWindow {
+    /// The window.
+    pub window: WindowRef,
+    /// Its title.
+    pub title: String,
+    /// What it belongs to; `None` when neither its model id nor its program could be read.
+    pub app: Option<AppId>,
+    /// Its program's file.
+    pub program: Option<PathBuf>,
+    /// Minimized now.
+    pub minimized: bool,
+}
+
+/// The windows the taskbar shows now, in z-order (top first), leaving out process `except` (the
+/// taskbar's own).
+pub fn task_windows(except: u32) -> Vec<TaskWindow> {
+    let mut found: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only pushes to `found`, which outlives the call; the LPARAM carries a
+    // pointer to it.
+    let _ = unsafe {
+        EnumWindows(
+            Some(collect),
+            LPARAM(std::ptr::from_mut(&mut found) as isize),
+        )
+    };
+    found
+        .into_iter()
+        .filter(|hwnd| process_of(*hwnd) != except && shows_on_taskbar(*hwnd))
+        .map(|hwnd| {
+            let program = program_of(process_of(hwnd));
+            let app = model_id_of(hwnd)
+                .map(AppId::Model)
+                .or_else(|| program.clone().map(AppId::Program));
+            TaskWindow {
+                window: to_ref(hwnd),
+                title: title_of(hwnd),
+                app,
+                program,
+                // SAFETY: plain Win32 call on a window EnumWindows gave.
+                minimized: unsafe { IsIconic(hwnd) }.as_bool(),
+            }
+        })
+        .collect()
+}
+
+/// Collects every top-level window (EnumWindows' callback).
+///
+/// # Safety
+///
+/// `lparam` is a pointer to the `Vec<HWND>` `task_windows` passed, alive for the enumeration.
+unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: see above.
+    let found = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+    found.push(hwnd);
+    true.into()
+}
+
+/// Whether Windows' taskbar would show `hwnd`.
+fn shows_on_taskbar(hwnd: HWND) -> bool {
+    // SAFETY: plain Win32 calls on a window EnumWindows gave; a window gone since fails them.
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return false;
+    }
+    // SAFETY: as above.
+    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let has = |flag: u32| ex & isize::try_from(flag).unwrap_or(0) != 0;
+    // SAFETY: as above.
+    let owned = unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
+    let listed = if has(WS_EX_APPWINDOW.0) {
+        true
+    } else {
+        !owned && !has(WS_EX_TOOLWINDOW.0) && !has(WS_EX_NOACTIVATE.0)
+    };
+    listed && !cloaked(hwnd)
+}
+
+/// Whether the shell has cloaked `hwnd` (another virtual desktop, a suspended Store app).
+fn cloaked(hwnd: HWND) -> bool {
+    let mut value = 0u32;
+    // SAFETY: `value` outlives the call and is as large as the attribute.
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&raw mut value).cast(),
+            u32::try_from(size_of::<u32>()).unwrap_or(4),
+        )
+    }
+    .is_ok()
+        && value != 0
+}
+
+fn title_of(hwnd: HWND) -> String {
+    // SAFETY: plain Win32 call.
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    let mut buffer = vec![0u16; usize::try_from(len).unwrap_or(0) + 1];
+    // SAFETY: `buffer` outlives the call; its length bounds what is written.
+    let read = unsafe { GetWindowTextW(hwnd, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..usize::try_from(read).unwrap_or(0)])
+}
+
+fn process_of(hwnd: HWND) -> u32 {
+    let mut process = 0u32;
+    // SAFETY: `process` outlives the call.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut process)) };
+    process
+}
+
+/// The program file of process `pid`.
+fn program_of(pid: u32) -> Option<PathBuf> {
+    // SAFETY: plain Win32 call; the handle is closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buffer = [0u16; 1024];
+    let mut len = u32::try_from(buffer.len()).unwrap_or(0);
+    // SAFETY: `buffer` is writable for `len` characters; the handle has query access.
+    let read = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &raw mut len,
+        )
+    };
+    // SAFETY: the handle OpenProcess gave, closed once.
+    let _ = unsafe { CloseHandle(process) };
+    read.ok()?;
+    Some(PathBuf::from(String::from_utf16_lossy(
+        &buffer[..len as usize],
+    )))
+}
+
+/// The AppUserModelID set on `hwnd` (its property store), if any.
+fn model_id_of(hwnd: HWND) -> Option<String> {
+    let _com = Com::init().ok()?;
+    // SAFETY: COM is initialized on this thread; a window gone since fails the call.
+    let store: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd) }.ok()?;
+    // SAFETY: a COM call on the store got above.
+    let value = unsafe { store.GetValue(&PKEY_AppUserModel_ID) }.ok()?;
+    // SAFETY: `value` is a PROPVARIANT the store filled; an empty one fails the call.
+    let text = unsafe { PropVariantToStringAlloc(&raw const value) }.ok()?;
+    let id = super::take_string(text)?;
+    (!id.is_empty()).then_some(id)
+}
+
+/// The icon of app `app`, `px` pixels: a Store app's (or any app with a model id) from the
+/// Applications folder, a program's from its file.
+pub fn app_icon(app: &AppId, px: u32) -> Option<Thumbnail> {
+    match app {
+        AppId::Model(id) => crate::windows::icons::file_icon(
+            std::path::Path::new(&format!("shell:AppsFolder\\{id}")),
+            px,
+        ),
+        AppId::Program(path) => crate::windows::icons::file_icon(path, px),
+    }
+}
+
+/// A taskbar button's click on its window: forward, restored when minimized.
+pub fn bring_forward(window: WindowRef) {
+    let hwnd = to_hwnd(window);
+    // SAFETY: plain Win32 calls; a window gone since fails them harmlessly.
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        // SAFETY: as above.
+        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+    }
+    // SAFETY: as above. Allowed: the taskbar's process just got the click.
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+}
+
+/// A taskbar button's click on the window already in front: minimized, as Windows' button does.
+pub fn minimize(window: WindowRef) {
+    // SAFETY: posts a message to another window; nothing is waited for.
+    let _ = unsafe {
+        PostMessageW(
+            Some(to_hwnd(window)),
+            WM_SYSCOMMAND,
+            WPARAM(SC_MINIMIZE as usize),
+            LPARAM(0),
+        )
+    };
+}
+
+/// "Close window" in a button's menu.
+pub fn close(window: WindowRef) {
+    // SAFETY: as above.
+    let _ = unsafe { PostMessageW(Some(to_hwnd(window)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+fn to_ref(hwnd: HWND) -> WindowRef {
+    WindowRef::from_raw(hwnd.0 as isize)
+}
+
+fn to_hwnd(window: WindowRef) -> HWND {
+    HWND(window.raw() as *mut core::ffi::c_void)
+}

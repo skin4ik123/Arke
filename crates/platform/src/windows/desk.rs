@@ -8,6 +8,7 @@
 //! from its view (`IFolderView`) and moves are written back to it, so the icons stand where Windows
 //! has them, and stay there when Arke's desktop is off.
 
+pub mod tasks;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -995,7 +996,7 @@ fn display_name(folder: &IShellFolder, id: *const ITEMIDLIST, flags: SHGDNF) -> 
 }
 
 /// A string the shell allocated with `CoTaskMemAlloc`, read and freed.
-fn take_string(text: PWSTR) -> Option<String> {
+pub(crate) fn take_string(text: PWSTR) -> Option<String> {
     if text.is_null() {
         return None;
     }
