@@ -113,3 +113,98 @@ fn the_progress_toast_keeps_its_text_on_one_line(cx: &mut TestAppContext) {
     release.send(()).unwrap();
     wait_until(cx, &view, "copy done", |v| v.running.count() == 0);
 }
+
+/// How wide `text` is in the UI font at `size`.
+fn text_width(cx: &mut VisualTestContext, text: &str, size: Pixels) -> Pixels {
+    cx.update(|window, _| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            font: crate::theme::ui_font_at(gpui::FontWeight::NORMAL),
+            color: gpui::Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(gpui::SharedString::from(text.to_owned()), size, &[run], None)
+            .width
+    })
+}
+
+/// A paste's progress toast in Chinese, German and Russian: what is done stays whole beside
+/// Cancel, and the time left and the speed get a smaller line of their own under it, across the
+/// toast, where the longest they get fits whole. They were all on the one line, which was cut off
+/// ("粘贴：已处理 226 项 · 每秒 68 MB · 剩余…"). The line under is there before they are known, so
+/// the toast doesn't grow when they come or when the numbers change.
+#[gpui::test]
+fn the_progress_toast_gives_the_time_left_and_speed_a_line_of_their_own(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    let shell = Arc::new(FakeShell::default());
+    let release = super::quiet_toasts::hold_operations(&shell);
+    let (view, cx) = super::quiet_toasts::start_paste(cx, &shell);
+    let set_done = |view: &Entity<Explorer>, cx: &mut VisualTestContext, done: u64| {
+        view.update(cx, |v, cx| {
+            let (progress, _) = v
+                .running
+                .progress
+                .as_ref()
+                .expect("the paste reports progress");
+            progress.done.store(done, Ordering::Relaxed);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    set_done(&view, cx, 3);
+    cx.executor()
+        .advance_clock(crate::op_center::TOAST_DELAY + std::time::Duration::from_millis(50));
+    cx.run_until_parked();
+    // The stack sits on the pane's bottom edge: a taller toast would start higher.
+    let first = bounds(cx, "toast-ops-text");
+    assert!(cx.debug_bounds("toast-ops-under").is_some(), "the line under is there");
+
+    for locale in ["zh-CN", "de", "ru"] {
+        rust_i18n::set_locale(locale);
+        set_done(&view, cx, 1_226);
+        let text = bounds(cx, "toast-ops-text");
+        let cancel = bounds(cx, "toast-ops-action-0");
+        let under = bounds(cx, "toast-ops-under");
+        // What is done: beside Cancel, on one line, and not cut (the text ends before the room
+        // it has does).
+        assert!(
+            text.right() + crate::theme::s_8() < cancel.left() - px(0.5),
+            "{locale}: the whole of it beside Cancel: {text:?} / {cancel:?}"
+        );
+        assert!(text.size.height < cancel.size.height * 2., "{locale}: one line");
+        // Under it, across the toast to under Cancel, one line tall; the toast as tall as with
+        // three items done.
+        assert!(
+            under.top() >= text.bottom() && under.top() >= cancel.bottom() - px(0.5),
+            "{locale}: below: {under:?} / {text:?} / {cancel:?}"
+        );
+        assert!(under.right() >= cancel.right() - px(1.), "{locale}: across: {under:?}");
+        assert!(
+            under.size.height < text.size.height * 1.5,
+            "{locale}: one line: {under:?}"
+        );
+        assert!(
+            (text.top() - first.top()).abs() < px(0.5),
+            "{locale}: the toast keeps its height: {text:?} / {first:?}"
+        );
+        // The longest time left and speed fit that line whole.
+        let longest = std::time::Duration::from_secs(2 * 3600 + 50 * 60);
+        let time = crate::op_center::duration_text(longest);
+        let pace = [
+            t!("ops.eta", time = time).into_owned(),
+            t!("ops.rate_bytes", size = arke_core::format::format_size(999 << 20)).into_owned(),
+        ]
+        .join(&t!("ops.separator"));
+        let room = under.size.width - (crate::theme::icon() + crate::theme::s_8());
+        let wide = text_width(cx, &pace, crate::theme::fs_12());
+        assert!(wide <= room, "{locale}: {pace:?} is {wide:?}, the line {room:?}");
+    }
+    rust_i18n::set_locale("en");
+
+    release.send(()).unwrap();
+    wait_until(cx, &view, "copy done", |v| v.running.count() == 0);
+}

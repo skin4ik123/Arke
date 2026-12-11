@@ -306,34 +306,44 @@ impl Job {
 
     /// Line below the title: progress, speed, time left, or the final result.
     pub(crate) fn detail(&self) -> String {
-        self.detail_in(false)
+        let Detail {
+            status,
+            left,
+            speed,
+        } = self.detail_parts();
+        let parts: Vec<String> = [Some(status), speed, left].into_iter().flatten().collect();
+        parts.join(&t!("ops.separator"))
     }
 
-    /// [`Self::detail`] for the toast, one line that is cut where it doesn't fit: the time left
-    /// comes first.
-    pub(crate) fn toast_detail(&self) -> String {
-        self.detail_in(true)
+    /// [`Self::detail`] for the toast, in two lines that each fit its width in every language:
+    /// what is done (or the state), and under it the time left and the speed (`None` while
+    /// neither is known). One line held all of it and was cut off in Chinese, German, Russian.
+    pub(crate) fn toast_lines(&self) -> (String, Option<String>) {
+        let Detail {
+            status,
+            left,
+            speed,
+        } = self.detail_parts();
+        let pace: Vec<String> = left.into_iter().chain(speed).collect();
+        let pace = (!pace.is_empty()).then(|| pace.join(&t!("ops.separator")));
+        (status, pace)
     }
 
     /// `done` (the percent or the items so far) with the speed and the time left, as far as they
     /// are known.
-    fn pace(&self, done: String, time_first: bool) -> String {
-        let left = self
-            .remaining()
-            .map(|left| t!("ops.eta", time = duration_text(round_eta(left))).into_owned());
-        let (first, last) = if time_first {
-            (left, None)
-        } else {
-            (None, left)
-        };
-        let parts = first.into_iter().chain([done]).chain(self.speed_text());
-        let parts: Vec<String> = parts.chain(last).collect();
-        parts.join(&t!("ops.separator"))
+    fn pace(&self, done: String) -> Detail {
+        Detail {
+            status: done,
+            left: self
+                .remaining()
+                .map(|left| t!("ops.eta", time = duration_text(round_eta(left))).into_owned()),
+            speed: self.speed_text(),
+        }
     }
 
-    fn detail_in(&self, time_first: bool) -> String {
+    fn detail_parts(&self) -> Detail {
         let items = usize::try_from(self.done_items()).unwrap_or(usize::MAX);
-        match &self.state {
+        let status = match &self.state {
             JobState::Running if self.progress.cancel.load(Ordering::Relaxed) => {
                 t!("ops.state_stopping").into_owned()
             }
@@ -379,35 +389,43 @@ impl Job {
                 // One large file: no item finished yet, but there is progress.
                 if let Some(f) = self.fraction() {
                     let percent = Self::percent(f);
-                    let done = t!("ops.state_percent", percent = percent).into_owned();
-                    self.pace(done, time_first)
+                    return self.pace(t!("ops.state_percent", percent = percent).into_owned());
+                }
+                // The copy engine counted the items but reports nothing until one finishes (a big
+                // folder going to the Recycle Bin is a single item): say how many. A total of
+                // bytes isn't a count (a file dragged out of a zip, before any arrived).
+                let total = self.progress.work_total.load(Ordering::Relaxed);
+                if total == 0 || self.progress.work_in_bytes.load(Ordering::Relaxed) {
+                    t!("ops.state_preparing").into_owned()
                 } else {
-                    // The copy engine counted the items but reports nothing until one finishes
-                    // (a big folder going to the Recycle Bin is a single item): say how many. A
-                    // total of bytes isn't a count (a file dragged out of a zip, before any
-                    // arrived).
-                    let total = self.progress.work_total.load(Ordering::Relaxed);
-                    if total == 0 || self.progress.work_in_bytes.load(Ordering::Relaxed) {
-                        t!("ops.state_preparing").into_owned()
-                    } else {
-                        tn!(
-                            "ops.state_preparing_items",
-                            usize::try_from(total).unwrap_or(usize::MAX)
-                        )
-                        .into_owned()
-                    }
+                    tn!(
+                        "ops.state_preparing_items",
+                        usize::try_from(total).unwrap_or(usize::MAX)
+                    )
+                    .into_owned()
                 }
             }
-            JobState::Running => {
-                self.pace(tn!("ops.state_running", items).into_owned(), time_first)
-            }
+            JobState::Running => return self.pace(tn!("ops.state_running", items).into_owned()),
             JobState::Done { took } => {
                 tn!("ops.state_done", items, time = duration_text(*took)).into_owned()
             }
             JobState::Cancelled => tn!("ops.state_cancelled", items).into_owned(),
             JobState::Failed(why) => t!("ops.state_failed", error = why).into_owned(),
+        };
+        Detail {
+            status,
+            left: None,
+            speed: None,
         }
     }
+}
+
+/// A job's detail in its pieces: what is done (or the state, or the result), and while it runs,
+/// the time left and the speed as far as they are known.
+struct Detail {
+    status: String,
+    left: Option<String>,
+    speed: Option<String>,
 }
 
 /// Stand-ins for the name and the count while a title's template is filled in: private-use
@@ -1090,6 +1108,53 @@ mod tests {
         );
         progress.work_done.store(1_572_864_000, Ordering::Relaxed);
         assert_eq!(job.detail(), t!("ops.state_finishing"));
+    }
+
+    /// The toast's text in two lines: what is done, then the time left and the speed under it,
+    /// once they are known. The operation center keeps them on one line, the time last.
+    #[test]
+    fn the_toast_puts_the_pace_on_a_line_of_its_own() {
+        let progress = Arc::new(OpProgress::default());
+        let now = Instant::now();
+        let mut job = Job {
+            id: 1,
+            verb: "op.paste",
+            subject: None,
+            progress: Arc::clone(&progress),
+            started: now - Duration::from_secs(20),
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            samples: VecDeque::new(),
+        };
+        progress.done.store(226, Ordering::Relaxed);
+        let done = tn!("ops.state_running", 226).into_owned();
+        assert_eq!(job.toast_lines(), (done.clone(), None), "no pace known yet");
+        assert_eq!(job.detail(), done);
+
+        // Half done in 20 seconds, 136 MB in the last 2.
+        progress.work_total.store(1000, Ordering::Relaxed);
+        progress.work_done.store(500, Ordering::Relaxed);
+        job.samples.push_back((now - Duration::from_secs(2), 100, 0));
+        job.samples.push_back((now, 226, 136_000_000));
+        let speed = job.speed_text().expect("a speed");
+        let left = t!(
+            "ops.eta",
+            time = duration_text(round_eta(Duration::from_secs(20)))
+        )
+        .into_owned();
+        let sep = t!("ops.separator").into_owned();
+        assert_eq!(job.toast_lines(), (done.clone(), Some(format!("{left}{sep}{speed}"))));
+        assert_eq!(job.detail(), format!("{done}{sep}{speed}{sep}{left}"));
+
+        // Stopping: the state, and nothing under it.
+        progress.cancel.store(true, Ordering::Relaxed);
+        assert_eq!(job.toast_lines(), (t!("ops.state_stopping").into_owned(), None));
     }
 
     #[test]
