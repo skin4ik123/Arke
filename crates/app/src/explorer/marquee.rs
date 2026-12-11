@@ -338,14 +338,12 @@ impl Explorer {
         let top = theme::s_4();
         let left = self.measured.grid_left;
         let tile = self.tile();
-        let row = |y: Pixels| ((y - top) / tile.h).floor();
         let col = |x: Pixels| ((x - left) / tile.w).floor();
-        let (r0, r1) = (row(y0).max(0.), row(y1));
         let (c0, c1) = (col(x0).max(0.), col(x1).min((cols - 1) as f32));
         let mut hits: Vec<usize> = Vec::new();
         // Grouped grid works per cell: find the cell rows that overlap the box.
         if let Some(groups) = self.grid_groups() {
-            let slot_h = super::groups::slot_height(tile.h);
+            let slot_h = self.laid_out_item_height(super::groups::slot_height(tile.h));
             let slot = |y: Pixels| ((y - top) / slot_h).floor().max(0.);
             let (s0, s1) = (slot(y0) as usize, slot(y1) as usize);
             if c1 >= c0 {
@@ -356,7 +354,13 @@ impl Explorer {
                     );
                 }
             }
-        } else if r1 >= r0 && c1 >= c0 {
+        } else {
+            let row_h = self.laid_out_item_height(tile.h);
+            let row = |y: Pixels| ((y - top) / row_h).floor();
+            let (r0, r1) = (row(y0).max(0.), row(y1));
+            if r1 < r0 || c1 < c0 {
+                return hits;
+            }
             for r in (r0 as usize)..=(r1 as usize) {
                 for c in (c0 as usize)..=(c1 as usize) {
                     let ix = r * cols + c;
@@ -367,6 +371,19 @@ impl Explorer {
             }
         }
         hits
+    }
+
+    /// The pitch the icon grid's list really draws its items at: the height it laid out (whole
+    /// device pixels, so at 125% or 150% not what the tile sizes add up to) over its item count.
+    /// A computed height drifts from it by a fraction a row, a row and more far down a long folder
+    /// (#1270). `fallback` is used before the first layout.
+    fn laid_out_item_height(&self, fallback: Pixels) -> Pixels {
+        let items = self.measured.grid_items;
+        let contents = self.scroll.0.borrow().last_item_size.map(|s| s.contents.height);
+        match contents {
+            Some(h) if items > 0 && h > Pixels::ZERO => h / items as f32,
+            _ => fallback,
+        }
     }
 
     /// Items whose rows the box (`area`, list content coordinates) reaches into, of `len` items.

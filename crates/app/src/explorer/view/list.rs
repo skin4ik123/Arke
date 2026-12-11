@@ -944,9 +944,11 @@ impl Explorer {
             || (len.div_ceil(self.measured.grid_cols), tile.h),
             |g| (g.slots.len(), super::super::groups::slot_height(tile.h)),
         );
+        let items = count + tail_items(item_h);
+        self.measured.grid_items = items;
         let list = uniform_list(
             "grid",
-            count + tail_items(item_h),
+            items,
             cx.processor(
                 move |this, range: Range<usize>, _window, cx| match this.grid_groups() {
                     Some(groups) => this.render_grouped_grid(&groups, range, focused, cx),

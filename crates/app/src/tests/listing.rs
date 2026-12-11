@@ -903,6 +903,49 @@ fn item_checkboxes_add_to_the_selection(cx: &mut TestAppContext) {
 /// further down.
 #[gpui::test]
 fn a_marquee_in_grouped_icons_takes_the_tiles_under_it(cx: &mut TestAppContext) {
+    // At 125% a tile is 245 px tall: a quarter of it isn't a whole pixel.
+    marquee_takes_the_tiles_under_it(cx, 2., 125, true);
+}
+
+/// The same at the display scales of Windows (#1270): the list lays its rows out at whole device
+/// pixels, so the marquee has to go by the height it laid out, not one it computed.
+#[gpui::test]
+fn a_marquee_in_grouped_icons_takes_the_tiles_under_it_at_125_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.25, 100, true);
+}
+
+#[gpui::test]
+fn a_marquee_in_grouped_icons_takes_the_tiles_under_it_at_150_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.5, 100, true);
+}
+
+#[gpui::test]
+fn a_marquee_in_plain_icons_takes_the_tiles_under_it_at_125_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.25, 100, false);
+}
+
+#[gpui::test]
+fn a_marquee_in_plain_icons_takes_the_tiles_under_it_at_150_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.5, 100, false);
+}
+
+/// Icons view with 144 px icons and 520 items, scrolled to the end, at a display scale of
+/// `window_scale` and an interface scale of `ui_pct` percent: a box drawn from the margin left of
+/// the grid to a point takes the tile there and the one before it.
+fn marquee_takes_the_tiles_under_it(
+    cx: &mut TestAppContext,
+    window_scale: f32,
+    ui_pct: u32,
+    grouped: bool,
+) {
     use crate::settings::SettingsStore;
     use gpui::{Modifiers, MouseButton, point, px};
     let fs = FakeFs::new();
@@ -911,12 +954,12 @@ fn a_marquee_in_grouped_icons_takes_the_tiles_under_it(cx: &mut TestAppContext) 
         .collect();
     fs.insert_dir(r"C:\g", names.iter().map(|n| file(n, 1)).collect());
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\g");
+    cx.simulate_scale_factor_change(window_scale);
     wait_until(cx, &view, "load", loaded(r"C:\g"));
     cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.group_rows = true, cx));
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.group_rows = grouped, cx));
     });
-    // At 125% a tile is 245 px tall: a quarter of it isn't a whole pixel.
-    crate::theme::set_scale(125);
+    crate::theme::set_scale(ui_pct);
     view.update(cx, |v, cx| {
         v.pick_icon_size(crate::explorer::IconSize::LADDER[7], cx);
     });
