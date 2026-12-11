@@ -245,3 +245,19 @@ function Run-Explorer([string]$name) {
     Get-Process prostor -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 Run-Explorer "5-explorer"
+
+# The whole shell as a set-up copy runs it: the desktop and the taskbar in one process.
+function Run-Shell([string]$name) {
+    $p = Start-Process $Exe -ArgumentList "--desk", "desktop", "taskbar" -PassThru
+    Start-Sleep -Seconds 12
+    Shot $name
+    if (-not $p.HasExited) {
+        $proc = Get-Process -Id $p.Id
+        "working set $([math]::Round($proc.WorkingSet64 / 1MB)) MB, private $([math]::Round($proc.PrivateMemorySize64 / 1MB)) MB, threads $($proc.Threads.Count)" |
+            Set-Content (Join-Path $Out "$name-memory.txt")
+        Stop-Process $p -Force
+    }
+    Start-Sleep -Seconds 2
+    Start-Process $Exe -ArgumentList "--restore-taskbar" -Wait
+}
+Run-Shell "6-prostor"
