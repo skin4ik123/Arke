@@ -130,6 +130,8 @@ struct Desk {
     /// A press on an item that was selected: its release selects it alone, unless it dragged.
     release_selects: Option<String>,
     marquee: Option<Marquee>,
+    /// Windows draws the marquee translucent (else a dotted outline), as read at the start.
+    translucent_marquee: bool,
     /// Items the pointer just left, whose highlight still fades: (parsing name, serial, when).
     hover_trail: Vec<(String, u64, Instant)>,
     hover_serial: u64,
@@ -166,6 +168,7 @@ impl Desk {
             keys_used: false,
             release_selects: None,
             marquee: None,
+            translucent_marquee: shell_desk::translucent_marquee(),
             hover_trail: Vec::new(),
             hover_serial: 0,
             typed: (String::new(), None),
@@ -571,9 +574,15 @@ impl Render for Desk {
                 .top(area.origin.y)
                 .w(area.size.width)
                 .h(area.size.height)
-                .bg(theme::desk_marquee())
                 .border_1()
-                .border_color(theme::desk_marquee_edge())
+                .when(self.translucent_marquee, |d| {
+                    d.bg(theme::desk_marquee())
+                        .border_color(theme::desk_marquee_edge())
+                })
+                .when(!self.translucent_marquee, |d| {
+                    d.border_dashed()
+                        .border_color(theme::desk_marquee_outline())
+                })
         });
         div()
             .id("desk")

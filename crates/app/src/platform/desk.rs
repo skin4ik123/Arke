@@ -3,6 +3,7 @@
 
 pub(crate) use arke_platform::windows::desk::{
     DeskItem, DeskLayout, KeyboardKeeper, Wallpaper, WallpaperFit, client_origin, client_size,
-    desk_view, embed, has_keyboard, keep_keyboard, layout, open, take_keyboard, wallpaper,
+    desk_view, embed, has_keyboard, keep_keyboard, layout, open, take_keyboard,
+    translucent_marquee, wallpaper,
 };
 pub(crate) use arke_platform::windows::icons::file_icon;

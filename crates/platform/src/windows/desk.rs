@@ -309,6 +309,18 @@ pub fn has_keyboard(window: WindowRef) -> bool {
     focus == to_hwnd(window)
 }
 
+/// Whether Windows draws the marquee translucent ("Show translucent selection rectangle" in the
+/// performance options, on unless "Adjust for best performance" turned it off); otherwise it is a
+/// dotted outline.
+pub fn translucent_marquee() -> bool {
+    crate::windows::read_reg_dword(
+        windows::Win32::System::Registry::HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+        "ListviewAlphaSelect",
+    )
+    .is_none_or(|v| v != 0)
+}
+
 /// The size of `window`'s client area, in physical pixels.
 pub fn client_size(window: WindowRef) -> Option<(i32, i32)> {
     let mut rect = RECT::default();

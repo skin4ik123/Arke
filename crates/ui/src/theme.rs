@@ -1610,6 +1610,15 @@ pub fn desk_marquee_edge() -> Rgba {
         a: 1.,
     }
 }
+/// The marquee's dotted outline when Windows draws no translucent marquee: dark, as the shell's.
+pub fn desk_marquee_outline() -> Rgba {
+    Rgba {
+        r: 0.,
+        g: 0.,
+        b: 0.,
+        a: 0.85,
+    }
+}
 /// The ring of the item the arrow keys are on, once keys were used: light, as on the wallpaper.
 pub fn desk_keyboard_ring() -> Rgba {
     Rgba {
