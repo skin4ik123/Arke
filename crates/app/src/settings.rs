@@ -996,6 +996,11 @@ pub(crate) struct Settings {
     /// Arke draws the desktop: its icons, menus and dragging (`arke.exe --desk`, `desk.rs`), kept
     /// running by the resident Arke (`desk_host.rs`). Off: Windows' own desktop.
     pub(crate) own_desktop: bool,
+    /// Arke draws the taskbar (`desk/taskbar.rs`), in the desktop's process, while Windows' own
+    /// is hidden. Off: Windows' taskbar.
+    pub(crate) own_taskbar: bool,
+    /// The taskbar's clock shows the time in UTC beside the local time.
+    pub(crate) taskbar_utc: bool,
     /// One window: folders from other programs (#11), Win+E and Arke started again open as a tab
     /// in the window used last instead of a window of their own. "Open in new window" still opens
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
@@ -1255,6 +1260,8 @@ impl Default for Settings {
             remember_folder_views: true,
             keep_running: true,
             own_desktop: false,
+            own_taskbar: false,
+            taskbar_utc: true,
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             single_window: true,
@@ -1816,6 +1823,12 @@ fn save_change(path: &Path, settings: &Settings, change: u64, written: &parking_
         Ok(()) => *written = change,
         Err(err) => log::warn!("failed to write settings {}: {err}", path.display()),
     }
+}
+
+/// The settings as the file at `path` has them now, for a process of Arke's that only reads them
+/// (the desktop's): `None` when there is no file or it can't be read. Nothing is written.
+pub(crate) fn read_only(path: &Path) -> Option<Settings> {
+    load(path)
 }
 
 /// `%APPDATA%\Arke\settings.json` (string handling only).

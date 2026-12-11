@@ -196,7 +196,11 @@ pub fn run() -> std::process::ExitCode {
     // `arke.exe --desk`: Arke's own desktop, a process of its own (`desk.rs`).
     #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(desk::ARG) {
-        return desk::run();
+        return desk::run(&args[2..]);
+    }
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some(desk_host::RESTORE_TASKBAR_ARG) {
+        return desk_host::restore_taskbar();
     }
     // Before app_main: no log file (it would hold %LOCALAPPDATA%\Arke open), residency or window.
     #[cfg(windows)]

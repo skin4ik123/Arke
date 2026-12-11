@@ -56,6 +56,7 @@ public static class Input {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(120);
         mouse_event(0x0008, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
     }
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     // SHCNE_UPDATEDIR with a path (SHCNF_PATHW): the shell reads the folder again.
     public static void Refresh(string path) { SHChangeNotify(0x1000, 0x0005, path, IntPtr.Zero); }
 }
@@ -154,3 +155,48 @@ Interact "1-shell"
 $env:ARKE_DESK_DEBUG = "1"
 Run-Desk "2-arke"
 Shot "3-shell-after"
+
+# Arke's taskbar, last (it hides Windows' own until `--restore-taskbar` gives it back): two
+# Notepads and a console open, one maximized (it must stop at the bar), then the pointer resting
+# on each of the first buttons (an app with two windows lists them), a button's menu, the bar's
+# menu; then Windows' taskbar given back.
+function Run-Taskbar([string]$name) {
+    $apps = @(
+        (Start-Process notepad -PassThru),
+        (Start-Process notepad -PassThru),
+        (Start-Process cmd -PassThru)
+    )
+    Start-Sleep -Seconds 3
+    [Input]::ShowWindow($apps[0].MainWindowHandle, 3) | Out-Null
+    $p = Start-Process $Exe -ArgumentList "--desk", "taskbar" -PassThru
+    Start-Sleep -Seconds 8
+    if ($p.HasExited) { "exited with $($p.ExitCode)" | Set-Content (Join-Path $Out "$name-exit.txt") }
+    Shot $name
+    if (-not $p.HasExited) {
+        $proc = Get-Process -Id $p.Id
+        "working set $([math]::Round($proc.WorkingSet64 / 1MB)) MB, private $([math]::Round($proc.PrivateMemorySize64 / 1MB)) MB, threads $($proc.Threads.Count)" |
+            Set-Content (Join-Path $Out "$name-memory.txt")
+    }
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $y = $screen.Bottom - 24
+    # The first button's middle: the bar's padding, Start, search and the gaps before it.
+    $first = 262
+    for ($i = 0; $i -lt 5; $i++) {
+        [Input]::SetCursorPos($first + 46 * $i, $y) | Out-Null
+        Start-Sleep -Milliseconds 900
+        Shot "$name-hover-$i"
+    }
+    [Input]::RightClick($first, $y); Start-Sleep -Milliseconds 700
+    Shot "$name-button-menu"
+    [Input]::Click($screen.Width / 2, $screen.Height / 2); Start-Sleep -Milliseconds 400
+    [Input]::RightClick($screen.Width / 2, $y); Start-Sleep -Milliseconds 700
+    Shot "$name-bar-menu"
+    [Input]::Click($screen.Width / 2, $screen.Height / 2); Start-Sleep -Milliseconds 400
+    if (-not $p.HasExited) { Stop-Process $p -Force }
+    Start-Sleep -Seconds 2
+    Start-Process $Exe -ArgumentList "--restore-taskbar" -Wait
+    Start-Sleep -Seconds 2
+    Shot "$name-restored"
+    $apps | ForEach-Object { if (-not $_.HasExited) { Stop-Process $_ -Force } }
+}
+Run-Taskbar "4-taskbar"

@@ -206,6 +206,12 @@ icons![
     Monitor => "monitor",
     Explorer => "explorer",
     WindowStart => "window-start",
+    // The taskbar: the network as quick settings shows it, notifications
+    NetWired => "net-wired",
+    NetWifi => "net-wifi",
+    NetCell => "net-cell",
+    NetOff => "net-off",
+    Bell => "bell",
 ];
 
 impl Icon {

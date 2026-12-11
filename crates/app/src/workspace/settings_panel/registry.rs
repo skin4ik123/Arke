@@ -1197,6 +1197,25 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(own_desktop)),
     Row::new(
+        (P::Integration, G::WindowsShell, 26),
+        "own-taskbar",
+        "settings.own_taskbar",
+        startup::own_taskbar,
+    )
+    .words(&["taskbar", "start", "clock"])
+    .windows()
+    .holds(on_off!(own_taskbar)),
+    Row::new(
+        (P::Integration, G::WindowsShell, 27),
+        "taskbar-utc",
+        "settings.taskbar_utc",
+        startup::taskbar_utc,
+    )
+    .sub()
+    .words(&["utc", "clock", "time"])
+    .windows()
+    .holds(on_off!(taskbar_utc)),
+    Row::new(
         (P::Integration, G::WindowsShell, 30),
         "start-menu",
         "settings.start_menu",

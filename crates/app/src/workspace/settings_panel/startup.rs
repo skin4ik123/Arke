@@ -136,6 +136,33 @@ pub(super) fn own_desktop(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEl
     )
 }
 
+/// "Arke's taskbar": Arke draws the taskbar in the desktop's process, Windows' own hidden
+/// (`desk/taskbar.rs`). It needs Arke in the background, which keeps it running.
+pub(super) fn own_taskbar(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Window,
+        t!("settings.own_taskbar"),
+        Some(t!("settings.own_taskbar_desc")),
+        switch("own-taskbar", p.s.own_taskbar, |st| {
+            st.own_taskbar = !st.own_taskbar;
+            if st.own_taskbar {
+                st.keep_running = true;
+            }
+        }),
+    )
+}
+
+/// The taskbar's clock with the time in UTC beside the local time.
+pub(super) fn taskbar_utc(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.taskbar_utc"),
+        Some(t!("settings.taskbar_utc_desc")),
+        switch("taskbar-utc", p.s.taskbar_utc, |st| {
+            st.taskbar_utc = !st.taskbar_utc;
+        }),
+    )
+}
+
 /// `row` with the line about programs running as administrator under it, while it applies.
 fn admin_line(row: AnyElement, on: bool, cx: &App) -> AnyElement {
     let status = crate::platform::takeover::admin_programs_status(cx);

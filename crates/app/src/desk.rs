@@ -12,6 +12,7 @@ mod items;
 mod menu;
 mod pick;
 mod rename;
+mod taskbar;
 mod wallpaper;
 
 use std::cell::RefCell;
@@ -36,8 +37,48 @@ use crate::theme;
 use items::{Chosen, Geometry, Look};
 use pick::{Pick, Way};
 
-/// The argument that starts the desktop.
+/// The argument that starts the desktop's process.
 pub(crate) const ARG: &str = "--desk";
+
+/// What the desktop's process draws: Arke's desktop, its taskbar, or both. Named after [`ARG`]
+/// (`--desk desktop taskbar`); `--desk` alone is the desktop, as before there was a taskbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Parts {
+    pub(crate) desktop: bool,
+    pub(crate) taskbar: bool,
+}
+
+impl Parts {
+    const DESKTOP: &'static str = "desktop";
+    const TASKBAR: &'static str = "taskbar";
+
+    /// The parts named by the words after [`ARG`].
+    pub(crate) fn from_words(words: &[String]) -> Self {
+        if words.is_empty() {
+            return Self {
+                desktop: true,
+                taskbar: false,
+            };
+        }
+        Self {
+            desktop: words.iter().any(|w| w == Self::DESKTOP),
+            taskbar: words.iter().any(|w| w == Self::TASKBAR),
+        }
+    }
+
+    /// The words that name these parts after [`ARG`].
+    pub(crate) fn words(self) -> Vec<&'static str> {
+        [(self.desktop, Self::DESKTOP), (self.taskbar, Self::TASKBAR)]
+            .into_iter()
+            .filter_map(|(on, word)| on.then_some(word))
+            .collect()
+    }
+
+    /// Whether there is anything to draw.
+    pub(crate) const fn any(self) -> bool {
+        self.desktop || self.taskbar
+    }
+}
 
 /// The labels' font: the one Windows draws desktop labels in.
 const LABEL_FONT: &str = "Segoe UI";
@@ -56,25 +97,83 @@ fn icon_px_of(layout: &DeskLayout, scale: f32) -> u32 {
 /// How often the desktop checks, while it has the keyboard, whether it still has it.
 const KEYBOARD_CHECK: Duration = Duration::from_millis(300);
 
-/// Starts Arke's desktop and runs it until it is closed.
-pub(crate) fn run() -> std::process::ExitCode {
+/// Starts Arke's desktop and taskbar, as `words` (after [`ARG`]) name them, and runs them until
+/// the process is ended.
+pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
+    let parts = Parts::from_words(words);
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     // Started with Windows, the shell may not have made its desktop yet.
-    let Some(view) = wait_for_view() else {
+    let view = if parts.desktop { wait_for_view() } else { None };
+    if view.is_none() && !parts.taskbar {
         return std::process::ExitCode::FAILURE;
-    };
+    }
     let app = application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);
     app.run(move |cx: &mut App| {
         // The rename box's editing keys (arrows, Backspace, Ctrl+A...).
         crate::text_input::bind_keys(cx);
+        follow_look(cx);
         let current: Current = Rc::default();
-        open(view, &current, cx);
-        follow_changes(current, cx);
+        if let Some(view) = view {
+            open(view, &current, cx);
+        }
+        let bars = parts.taskbar.then(|| taskbar::start(cx));
+        follow_changes(current, view.is_some(), bars, cx);
     });
     std::process::ExitCode::SUCCESS
+}
+
+/// How often the settings file is looked at for a changed look (Arke's other processes write it).
+const SETTINGS_CHECK: Duration = Duration::from_secs(2);
+
+/// The look Arke's settings give (light or dark, accent, font...), read from its settings file,
+/// which this process only reads, and again whenever the file changed.
+fn follow_look(cx: &mut App) {
+    let path = crate::settings::default_path();
+    let stamp = |path: Option<&Path>| {
+        path.and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
+    };
+    take_look(path.as_deref().and_then(crate::settings::read_only), cx);
+    let mut seen = stamp(path.as_deref());
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(SETTINGS_CHECK).await;
+            let now = stamp(path.as_deref());
+            if now == seen {
+                continue;
+            }
+            seen = now;
+            let file = path.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move { file.as_deref().and_then(crate::settings::read_only) })
+                .await;
+            cx.update(|cx| take_look(read, cx));
+        }
+    })
+    .detach();
+}
+
+/// Takes the settings `read` (kept as they were when `None`) and applies their look; Windows' own
+/// mode decides "System".
+fn take_look(read: Option<crate::settings::Settings>, cx: &mut App) {
+    let store = crate::settings::SettingsStore::global(cx);
+    if let Some(settings) = read {
+        store.update(cx, |store, cx| {
+            store.settings = settings;
+            store.loaded = true;
+            cx.notify();
+        });
+    }
+    let look = store.read(cx).settings.clone();
+    crate::workspace::apply_look(&look, cx);
+    let dark = crate::workspace::dark_mode(&look, false);
+    if dark != theme::is_dark() {
+        theme::set_dark(dark);
+    }
 }
 
 /// How long the desktop waits for the shell's desktop view (after a sign-in, or Explorer
@@ -99,15 +198,25 @@ fn wait_for_view() -> Option<WindowRef> {
 type Current = Rc<RefCell<Option<(gpui::AnyWindowHandle, WeakEntity<Desk>)>>>;
 
 /// Follows what changes the desktop (`platform::desk::watch`), a short burst at a time: items,
-/// the wallpaper and the screens go to the desktop; Explorer starting again (or the window gone
-/// with the old desktop view) opens the desktop again in the new view.
-fn follow_changes(current: Current, cx: &mut App) {
+/// the wallpaper and the screens go to the desktop (when `desktop` is drawn); Explorer starting
+/// again (or the window gone with the old desktop view) opens the desktop again in the new view.
+/// The screens, Explorer starting again, Windows' look and its clock go to the taskbars.
+fn follow_changes(current: Current, desktop: bool, bars: Option<taskbar::Shared>, cx: &mut App) {
     let changes = shell_desk::watch();
     cx.spawn(async move |cx| {
         while let Ok(first) = changes.recv_async().await {
             cx.background_executor().timer(CHANGE_PAUSE).await;
             let mut batch = vec![first];
             batch.extend(changes.try_iter());
+            if batch.contains(&DeskChange::Look) {
+                cx.update(|cx| take_look(None, cx));
+            }
+            if let Some(bars) = &bars {
+                cx.update(|cx| taskbar::changed(bars, &batch, cx));
+            }
+            if !desktop {
+                continue;
+            }
             let desk = current.borrow().clone();
             let alive = desk.as_ref().is_some_and(|(_, d)| d.upgrade().is_some());
             if batch.contains(&DeskChange::ShellRestarted) || !alive {

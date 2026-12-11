@@ -683,8 +683,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("brand.rs LARGE", "the logo, decoded once; never changes"),
     (
+        "brand.rs PROSTOR",
+        "the taskbar's mark, decoded once; never changes",
+    ),
+    (
         "desk/menu.rs SERIAL",
         "number counter telling the desktop's menus apart; never drawn",
+    ),
+    (
+        "desk/taskbar.rs SERIAL",
+        "number counter telling the taskbar's lists apart; never drawn",
     ),
     ("brand.rs SMALL", "the logo, decoded once; never changes"),
     (

@@ -1,7 +1,19 @@
 //! The shell's desktop, for Arke's own desktop (`desk.rs`): its view, layout and wallpaper, and
-//! the system icons of its items.
+//! the system icons of its items; and what Arke's taskbar needs (`desk/taskbar.rs`): the windows,
+//! the pins, the screens, the clock, the network and the sound, Windows' own panels.
 
-pub(crate) use arke_platform::windows::desk::bar::restore_native;
+pub(crate) use arke_platform::windows::desk::bar::{Edge, Strip, hide_native, restore_native};
+pub(crate) use arke_platform::windows::desk::clock::{ClockFace, clock_face};
+pub(crate) use arke_platform::windows::desk::pins::{Pin, pins, pins_stamp};
+pub(crate) use arke_platform::windows::desk::screens::{
+    Half, Screen, keep_bar_on_top, place_bar, screen_of_window, screens, snap,
+};
+pub(crate) use arke_platform::windows::desk::status::{Medium, Reach, Status, status};
+pub(crate) use arke_platform::windows::desk::tasks::{
+    AppId, Panel, TaskEvent, TaskWindow, app_icon, bring_forward, close, covers_its_screen,
+    describe, foreground, is_minimized, is_model_id, listed, minimize, open_panel,
+    process_of_window, title, watch_windows,
+};
 pub(crate) use arke_platform::windows::desk::{
     DeskChange, DeskItem, DeskLayout, ItemKind, KeyboardKeeper, SortBy, ViewState, ViewSwitch,
     Wallpaper, WallpaperFit, client_origin, client_size, desk_view, desktop_at_cursor,
@@ -9,7 +21,7 @@ pub(crate) use arke_platform::windows::desk::{
     open_uri, open_with_files, place_items, rename, set_icon_size, set_view_switch, sort_by,
     take_keyboard, translucent_marquee, view_state, wallpaper, watch,
 };
-pub(crate) use arke_platform::windows::icons::file_icon;
+pub(crate) use arke_platform::windows::icons::{bare_icon, file_icon};
 
 /// Where how Windows' taskbar was is kept while Arke's is shown (`platform::desk::bar`).
 pub(crate) fn native_taskbar_state() -> Option<std::path::PathBuf> {

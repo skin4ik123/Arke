@@ -1,0 +1,1296 @@
+//! Arke's taskbar (docs/fork/SHELL.md, "Панель задач"): a window of the desktop's process at the
+//! bottom of each screen, keeping its strip as an app bar so maximized windows stop at it, while
+//! Windows' own taskbar is hidden (and given back whenever this process ends, `desk_host.rs`).
+//!
+//! It shows what Windows' does, one button per app: the pinned programs in Windows' order, then
+//! the other apps' windows; the window in front lit, a window asking for attention marked. A
+//! click brings an app's window forward or minimizes the one in front; an app with several
+//! windows lists them over its button, as does resting the pointer on it. Windows' own panels
+//! (Start, search, quick settings, notifications, the calendar) open through the keys Windows
+//! gives them, so everything Windows has stays reachable.
+
+mod groups;
+mod state;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    AnimationExt as _, AnyElement, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
+    Render, RenderImage, SharedString, Subscription, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, point, prelude::*, px, size,
+};
+use rust_i18n::t;
+
+use crate::assets::Icon;
+use crate::components::menu_row::MenuRow;
+use crate::platform::desk::{
+    self as shell_desk, ClockFace, DeskChange, Edge, Half, Medium, Panel, Reach, Screen, Status,
+    Strip,
+};
+use crate::platform::types::WindowRef;
+use crate::theme::{self, UiFont as _};
+use groups::GroupKey;
+use state::Tasks;
+
+/// The taskbar's height in pixels at 100 %, as Windows 11's.
+const BAR_H: f32 = 48.;
+
+/// A button's size, and its icon's.
+const TILE_W: f32 = 44.;
+const TILE_H: f32 = 40.;
+const TILE_ICON: f32 = 24.;
+
+/// How long the pointer rests on a button before its windows are listed over it.
+const HOVER_OPEN: Duration = Duration::from_millis(450);
+
+/// How long a list opened by resting the pointer stays after the pointer left it and its button.
+const HOVER_CLOSE: Duration = Duration::from_millis(300);
+
+/// The next list's number.
+static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The taskbars: one per screen, and what they all show.
+pub(super) struct Taskbars {
+    tasks: Entity<Tasks>,
+    /// Each screen's bar, by the screen's id.
+    bars: Vec<(isize, WindowHandle<Bar>)>,
+    /// Windows' taskbar is hidden (its state written down first).
+    native_hidden: bool,
+}
+
+/// The taskbars, shared with what follows the desktop's changes.
+pub(super) type Shared = Rc<RefCell<Taskbars>>;
+
+/// Opens a taskbar on every screen and hides Windows' own.
+pub(super) fn start(cx: &mut App) -> Shared {
+    let tasks = cx.new(Tasks::new);
+    let shared = Rc::new(RefCell::new(Taskbars {
+        tasks,
+        bars: Vec::new(),
+        native_hidden: false,
+    }));
+    arrange(&shared, false, cx);
+    shared
+}
+
+/// What changed for the desktop, for the taskbars: the screens (a bar per screen again), Explorer
+/// started again (its taskbar is back and knows no app bars: both done again), the clock, the
+/// look.
+pub(super) fn changed(shared: &Shared, changes: &[DeskChange], cx: &mut App) {
+    let restarted = changes.contains(&DeskChange::ShellRestarted);
+    if restarted || changes.contains(&DeskChange::Screens) {
+        arrange(shared, restarted, cx);
+    }
+    if changes.contains(&DeskChange::Clock) {
+        let tasks = shared.borrow().tasks.clone();
+        tasks.update(cx, Tasks::tick);
+    }
+    if changes.contains(&DeskChange::Look) {
+        redraw(shared, cx);
+    }
+}
+
+/// Draws every bar again (the look changed).
+pub(super) fn redraw(shared: &Shared, cx: &mut App) {
+    let bars: Vec<WindowHandle<Bar>> = shared.borrow().bars.iter().map(|(_, h)| *h).collect();
+    for bar in bars {
+        let _ = bar.update(cx, |_, window, _| window.refresh());
+    }
+}
+
+/// A bar for each screen now: kept and moved where its screen still is, closed where it is gone,
+/// opened where a screen came. `again`: Explorer started again, so every strip is asked for anew
+/// and Windows' taskbar hidden again.
+fn arrange(shared: &Shared, again: bool, cx: &mut App) {
+    let screens = shell_desk::screens();
+    let (tasks, old) = {
+        let mut taskbars = shared.borrow_mut();
+        (taskbars.tasks.clone(), std::mem::take(&mut taskbars.bars))
+    };
+    let mut bars = Vec::new();
+    for (id, handle) in old {
+        if let Some(&screen) = screens.iter().find(|s| s.id == id) {
+            let moved = handle.update(cx, |bar, window, cx| bar.move_to(screen, again, window, cx));
+            if moved.is_ok() {
+                bars.push((id, handle));
+            }
+        } else {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+    for screen in &screens {
+        if bars.iter().any(|(id, _)| *id == screen.id) {
+            continue;
+        }
+        if let Some(handle) = open_bar(*screen, tasks.clone(), cx) {
+            bars.push((screen.id, handle));
+        }
+    }
+    let mut taskbars = shared.borrow_mut();
+    // Windows' taskbar is hidden only once Arke's is there.
+    if !bars.is_empty()
+        && (again || !taskbars.native_hidden)
+        && let Some(state) = shell_desk::native_taskbar_state()
+    {
+        taskbars.native_hidden = shell_desk::hide_native(&state);
+    }
+    taskbars.bars = bars;
+}
+
+/// Opens the bar of `screen`.
+fn open_bar(screen: Screen, tasks: Entity<Tasks>, cx: &mut App) -> Option<WindowHandle<Bar>> {
+    let (left, _, right, bottom) = screen.whole;
+    let options = WindowOptions {
+        // Placed in the screen's own pixels once it is open (`Bar::reserve`).
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: point(px(left as f32), px(bottom as f32 - BAR_H)),
+            size: size(px((right - left) as f32), px(BAR_H)),
+        })),
+        titlebar: None,
+        focus: false,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Opaque,
+        ..Default::default()
+    };
+    let handle = cx
+        .open_window(options, move |window, cx| {
+            let me = crate::shell::window_ref(window);
+            cx.new(|cx| Bar::new(screen, me, tasks, cx))
+        })
+        .inspect_err(|err| log::error!("taskbar: the window didn't open: {err}"))
+        .ok()?;
+    let _ = handle.update(cx, Bar::reserve);
+    Some(handle)
+}
+
+/// What a list's row does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Act {
+    /// Bring the window forward.
+    Bring(WindowRef),
+    /// Close these windows.
+    Close(Vec<WindowRef>),
+    /// Start the button's app again (a new window).
+    Launch(GroupKey),
+    /// Open one of Windows' panels.
+    Panel(Panel),
+    /// Start Task Manager.
+    TaskManager,
+}
+
+/// A row of a list over the taskbar.
+#[derive(Clone)]
+enum Row {
+    Line,
+    Item {
+        label: SharedString,
+        glyph: Option<Icon>,
+        image: Option<Arc<RenderImage>>,
+        bold: bool,
+        lit: bool,
+        act: Act,
+        /// A middle click: close the window, as on Windows' thumbnails.
+        closes: Option<WindowRef>,
+    },
+}
+
+/// A list open over the taskbar: a button's windows, a button's menu, or the bar's menu.
+struct List {
+    serial: u64,
+    /// The button it belongs to (`None`: the bar's own menu).
+    of: Option<GroupKey>,
+    rows: Vec<Row>,
+    /// Opened by a click: stays until a click elsewhere. Else it follows the pointer.
+    sticky: bool,
+    /// The pointer is over the list.
+    over: bool,
+    /// Where it opens: over this rectangle (the button), in physical screen pixels.
+    over_rect: crate::popup::ScreenRect,
+    window: ListWindow,
+    group: crate::popup::Group,
+    closing: Option<Task<()>>,
+    _closes_with: Vec<Subscription>,
+}
+
+/// Where each button was drawn in its bar's window.
+type Drawn = Rc<RefCell<Vec<(GroupKey, Bounds<gpui::Pixels>)>>>;
+
+/// How a button is drawn now.
+struct TileLook {
+    key: GroupKey,
+    image: Option<Arc<RenderImage>>,
+    /// It has windows.
+    running: bool,
+    /// One of them is in front.
+    active: bool,
+    /// One of them asks for attention.
+    flashing: bool,
+}
+
+/// A list's window.
+enum ListWindow {
+    /// To be opened after this frame.
+    Wanted,
+    /// Being opened.
+    Opening,
+    /// Open: it draws [`Bar::list_panel`] until the list is gone.
+    Open,
+    /// It couldn't be made.
+    Failed,
+}
+
+/// The taskbar of one screen.
+pub(super) struct Bar {
+    tasks: Entity<Tasks>,
+    screen: Screen,
+    me: Option<WindowRef>,
+    strip: Option<Strip>,
+    /// The window's scale when its strip was kept, to keep it again at another one.
+    kept_at: f32,
+    /// Above other windows (else behind a window covering the screen).
+    on_top: bool,
+    /// The window in front when a button was pressed (the press brings the taskbar forward).
+    pressed_active: Option<WindowRef>,
+    /// A list about to open for the button under the pointer.
+    resting: Option<(GroupKey, Task<()>)>,
+    list: Option<List>,
+    /// Where each button was drawn, in this window, for its list to open over it.
+    drawn: Drawn,
+    _observe: [Subscription; 2],
+}
+
+impl Bar {
+    fn new(
+        screen: Screen,
+        me: Option<WindowRef>,
+        tasks: Entity<Tasks>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let observe = cx.observe(&tasks, |this, tasks, cx| {
+            let covered = tasks.read(cx).covered.contains(&this.screen.id);
+            this.keep_on_top(!covered);
+            this.refresh_list(cx);
+            cx.notify();
+        });
+        // The clock's UTC, and the look, follow Arke's settings.
+        let settings = crate::settings::SettingsStore::global(cx);
+        let follow_settings = cx.observe(&settings, |_, _, cx| cx.notify());
+        Self {
+            tasks,
+            screen,
+            me,
+            strip: None,
+            kept_at: 0.,
+            on_top: true,
+            pressed_active: None,
+            resting: None,
+            list: None,
+            drawn: Rc::default(),
+            _observe: [observe, follow_settings],
+        }
+    }
+
+    /// Keeps the bar's strip at the bottom of its screen, as thick as the bar is at the window's
+    /// scale, and puts the window there.
+    fn reserve(&mut self, window: &mut Window, _: &mut Context<Self>) {
+        let Some(me) = self.me else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let thickness = (BAR_H * scale).round() as i32;
+        // The old strip goes first: Windows would count it against the new one.
+        self.strip = None;
+        let place = if let Some((strip, place)) =
+            Strip::keep(me, Edge::Bottom, self.screen.whole, thickness)
+        {
+            self.strip = Some(strip);
+            place
+        } else {
+            log::warn!("taskbar: no strip of the screen kept; drawn over its bottom");
+            let (left, _, right, bottom) = self.screen.whole;
+            (left, bottom - thickness, right, bottom)
+        };
+        shell_desk::place_bar(me, place);
+        self.kept_at = scale;
+        self.on_top = true;
+    }
+
+    /// The screen moved or changed size (`again`: Explorer started again).
+    fn move_to(
+        &mut self,
+        screen: Screen,
+        again: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Its work area changes with the strips kept on it, Arke's own too: only the screen counts.
+        let moved = screen.whole != self.screen.whole;
+        self.screen = screen;
+        if moved || again {
+            self.reserve(window, cx);
+        }
+    }
+
+    /// Steps behind a window covering the screen, and back above when it is gone.
+    fn keep_on_top(&mut self, on_top: bool) {
+        if on_top != self.on_top
+            && let Some(me) = self.me
+        {
+            self.on_top = on_top;
+            shell_desk::keep_bar_on_top(me, on_top);
+        }
+    }
+
+    // ---- What the buttons do ----
+
+    fn press(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.pressed_active = self.tasks.read(cx).active;
+    }
+
+    /// A click on a button: its app started when it has no window, its window brought forward or
+    /// minimized when it has one, its windows listed when it has several.
+    fn click_group(&mut self, key: &GroupKey, window: &mut Window, cx: &mut Context<Self>) {
+        let windows: Option<Vec<WindowRef>> = {
+            let tasks = self.tasks.read(cx);
+            tasks
+                .groups
+                .iter()
+                .find(|g| &g.key == key)
+                .map(|group| tasks.windows_of(group).map(|w| w.window).collect())
+        };
+        let Some(windows) = windows else {
+            return;
+        };
+        if window.modifiers().shift {
+            self.launch(key, cx);
+            return;
+        }
+        match windows.as_slice() {
+            [] => self.launch(key, cx),
+            [only] => {
+                let only = *only;
+                if self.pressed_active == Some(only) && !shell_desk::is_minimized(only) {
+                    shell_desk::minimize(only);
+                } else {
+                    shell_desk::bring_forward(only);
+                }
+                self.close_list(cx);
+            }
+            _ => {
+                let open_here = self
+                    .list
+                    .as_ref()
+                    .is_some_and(|l| l.sticky && l.of.as_ref() == Some(key));
+                if open_here {
+                    self.close_list(cx);
+                } else {
+                    self.open_windows_list(key, true, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Starts the button's app again: its pin's shortcut, else its Store app or its program.
+    fn launch(&mut self, key: &GroupKey, cx: &mut Context<Self>) {
+        self.close_list(cx);
+        let target = {
+            let tasks = self.tasks.read(cx);
+            tasks
+                .groups
+                .iter()
+                .find(|g| &g.key == key)
+                .and_then(|group| {
+                    if let Some(pin) = group.pin.and_then(|ix| tasks.pins.get(ix)) {
+                        return Some(pin.link.to_string_lossy().into_owned());
+                    }
+                    tasks.windows_of(group).next().and_then(|w| match &w.app {
+                        Some(shell_desk::AppId::Model(id)) if shell_desk::is_model_id(id) => {
+                            Some(format!("shell:AppsFolder\\{id}"))
+                        }
+                        _ => w.program.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    })
+                })
+        };
+        let Some(target) = target else {
+            return;
+        };
+        cx.background_executor()
+            .spawn(async move {
+                if !shell_desk::open(&target) {
+                    log::warn!("taskbar: couldn't start {target}");
+                }
+            })
+            .detach();
+    }
+
+    fn run(&mut self, act: Act, cx: &mut Context<Self>) {
+        self.close_list(cx);
+        match act {
+            Act::Bring(window) => shell_desk::bring_forward(window),
+            Act::Close(windows) => windows.into_iter().for_each(shell_desk::close),
+            Act::Launch(key) => self.launch(&key, cx),
+            Act::Panel(panel) => shell_desk::open_panel(panel),
+            Act::TaskManager => {
+                cx.background_executor()
+                    .spawn(async {
+                        if !shell_desk::open("taskmgr.exe") {
+                            log::warn!("taskbar: Task Manager didn't start");
+                        }
+                    })
+                    .detach();
+            }
+        }
+    }
+
+    /// "Side by side": the window in front on the left half of its screen, the one before it on
+    /// the right half.
+    fn side_by_side(&mut self, cx: &mut Context<Self>) {
+        let recent: Vec<WindowRef> = self.tasks.read(cx).recent.clone();
+        let mut recent = recent.into_iter();
+        if let Some(front) = recent.next() {
+            shell_desk::snap(front, Half::Left);
+            if let Some(behind) = recent.next() {
+                shell_desk::snap(behind, Half::Right);
+                shell_desk::bring_forward(behind);
+            }
+            shell_desk::bring_forward(front);
+        }
+    }
+
+    // ---- Lists over the buttons ----
+
+    /// The pointer came onto a button or left it.
+    fn hover_group(
+        &mut self,
+        key: &GroupKey,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !hovered {
+            if self.resting.as_ref().is_some_and(|(k, _)| k == key) {
+                self.resting = None;
+            }
+            self.close_soon(cx);
+            return;
+        }
+        if let Some(list) = self.list.as_mut() {
+            if list.of.as_ref() == Some(key) {
+                list.closing = None;
+                return;
+            }
+            if list.sticky {
+                return;
+            }
+        }
+        let has_windows = {
+            let tasks = self.tasks.read(cx);
+            tasks
+                .groups
+                .iter()
+                .find(|g| &g.key == key)
+                .is_some_and(|g| !g.windows.is_empty())
+        };
+        if !has_windows {
+            return;
+        }
+        let rest_key = key.clone();
+        let handle = window.window_handle();
+        let wait = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_OPEN).await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.resting = None;
+                    this.open_windows_list(&rest_key, false, window, cx);
+                });
+            });
+        });
+        self.resting = Some((key.clone(), wait));
+    }
+
+    /// Closes a list opened by resting the pointer, a little after the pointer left it, unless
+    /// the pointer came back onto it or its button.
+    fn close_soon(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.list.as_mut().filter(|l| !l.sticky) else {
+            return;
+        };
+        let serial = list.serial;
+        list.closing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_CLOSE).await;
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .list
+                    .as_ref()
+                    .is_some_and(|l| l.serial == serial && !l.over && !l.sticky)
+                {
+                    this.close_list(cx);
+                }
+            });
+        }));
+    }
+
+    /// Lists the windows of the button `key` over it.
+    fn open_windows_list(
+        &mut self,
+        key: &GroupKey,
+        sticky: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.windows_rows(key, cx);
+        if rows.is_empty() {
+            return;
+        }
+        self.open_list(Some(key.clone()), rows, sticky, None, window, cx);
+    }
+
+    fn windows_rows(&self, key: &GroupKey, cx: &App) -> Vec<Row> {
+        let tasks = self.tasks.read(cx);
+        let Some(group) = tasks.groups.iter().find(|g| &g.key == key) else {
+            return Vec::new();
+        };
+        let image = tasks.icon(key);
+        tasks
+            .windows_of(group)
+            .map(|w| Row::Item {
+                label: if w.title.is_empty() {
+                    tasks.name_of(group).into()
+                } else {
+                    w.title.clone().into()
+                },
+                glyph: image.is_none().then_some(Icon::Window),
+                image: image.clone(),
+                bold: false,
+                lit: tasks.active == Some(w.window),
+                act: Act::Bring(w.window),
+                closes: Some(w.window),
+            })
+            .collect()
+    }
+
+    /// A button's menu: its app started again, its windows closed.
+    fn open_group_menu(
+        &mut self,
+        key: &GroupKey,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = {
+            let tasks = self.tasks.read(cx);
+            let Some(group) = tasks.groups.iter().find(|g| &g.key == key) else {
+                return;
+            };
+            let windows: Vec<WindowRef> = tasks.windows_of(group).map(|w| w.window).collect();
+            let image = tasks.icon(key);
+            let mut rows = vec![Row::Item {
+                label: tasks.name_of(group).into(),
+                glyph: image.is_none().then_some(Icon::Open),
+                image,
+                bold: true,
+                lit: false,
+                act: Act::Launch(key.clone()),
+                closes: None,
+            }];
+            if !windows.is_empty() {
+                rows.push(Row::Line);
+                let label = if windows.len() == 1 {
+                    t!("taskbar.close_window")
+                } else {
+                    t!("taskbar.close_all_windows")
+                };
+                rows.push(Row::Item {
+                    label: label.into(),
+                    glyph: Some(Icon::WinClose),
+                    image: None,
+                    bold: false,
+                    lit: false,
+                    act: Act::Close(windows),
+                    closes: None,
+                });
+            }
+            rows
+        };
+        self.open_list(Some(key.clone()), rows, true, Some(at), window, cx);
+    }
+
+    /// The bar's own menu (a right click on its empty part).
+    fn open_bar_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = vec![
+            Row::Item {
+                label: t!("taskbar.task_manager").into(),
+                glyph: Some(Icon::Bolt),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::TaskManager,
+                closes: None,
+            },
+            Row::Item {
+                label: t!("taskbar.task_view").into(),
+                glyph: Some(Icon::Workspaces),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Panel(Panel::TaskView),
+                closes: None,
+            },
+            Row::Line,
+            Row::Item {
+                label: t!("taskbar.show_desktop").into(),
+                glyph: Some(Icon::KfDesktop),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Panel(Panel::ShowDesktop),
+                closes: None,
+            },
+        ];
+        self.open_list(None, rows, true, Some(at), window, cx);
+    }
+
+    /// Opens a list: over the button `of` (or at `at`, a right click), sticky or following the
+    /// pointer.
+    fn open_list(
+        &mut self,
+        of: Option<GroupKey>,
+        rows: Vec<Row>,
+        sticky: bool,
+        at: Option<gpui::Point<gpui::Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_list(cx);
+        let scale = window.scale_factor();
+        let origin = window.bounds().origin;
+        let to_screen = |x: f32, y: f32| {
+            (
+                (f32::from(origin.x) * scale + x * scale).round() as i32,
+                (f32::from(origin.y) * scale + y * scale).round() as i32,
+            )
+        };
+        let button = of.as_ref().and_then(|key| {
+            self.drawn
+                .borrow()
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, b)| *b)
+        });
+        let over_rect = match (at, button) {
+            (Some(at), _) => {
+                let (x, y) = to_screen(f32::from(at.x), 0.);
+                crate::popup::ScreenRect::new(x, y, 1, 1)
+            }
+            (None, Some(b)) => {
+                let (x, y) = to_screen(f32::from(b.origin.x), f32::from(b.origin.y));
+                let (w, h) = (
+                    (f32::from(b.size.width) * scale).round() as i32,
+                    (f32::from(b.size.height) * scale).round() as i32,
+                );
+                crate::popup::ScreenRect::new(x, y, w, h)
+            }
+            (None, None) => return,
+        };
+        // A sticky list takes the keyboard, so a click anywhere else closes it.
+        let closes_with = if sticky {
+            if let Some(me) = self.me {
+                shell_desk::take_keyboard(me);
+            }
+            crate::popup::close_with_window(window, cx, |this, _, cx| this.close_list(cx))
+        } else {
+            Vec::new()
+        };
+        self.list = Some(List {
+            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            of,
+            rows,
+            sticky,
+            over: false,
+            over_rect,
+            window: ListWindow::Wanted,
+            group: crate::popup::Group::default(),
+            closing: None,
+            _closes_with: closes_with,
+        });
+        cx.notify();
+    }
+
+    fn close_list(&mut self, cx: &mut Context<Self>) {
+        if let Some(list) = self.list.take() {
+            list.group.refresh(cx);
+            cx.notify();
+        }
+    }
+
+    /// The windows of the open list's button changed (one came, went or was renamed): its rows
+    /// again.
+    fn refresh_list(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self
+            .list
+            .as_ref()
+            .filter(|l| {
+                l.rows.iter().any(|r| {
+                    matches!(
+                        r,
+                        Row::Item {
+                            act: Act::Bring(_),
+                            ..
+                        }
+                    )
+                })
+            })
+            .and_then(|l| l.of.clone())
+        else {
+            return;
+        };
+        let rows = self.windows_rows(&key, cx);
+        if rows.is_empty() {
+            self.close_list(cx);
+        } else if let Some(list) = self.list.as_mut() {
+            list.rows = rows;
+            list.group.refresh(cx);
+        }
+    }
+
+    /// Opens the list's window after this frame, as a popup draws as it opens.
+    fn sync_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.list.as_mut() else {
+            return;
+        };
+        if !matches!(list.window, ListWindow::Wanted) {
+            return;
+        }
+        list.window = ListWindow::Opening;
+        let serial = list.serial;
+        let anchor = crate::popup::Anchor::Below {
+            control: list.over_rect,
+            align_right: false,
+        };
+        let group = list.group.clone();
+        let owner = window.window_handle();
+        let this = cx.weak_entity();
+        App::defer(cx, move |cx| {
+            let content: crate::popup::Content = {
+                let this = this.clone();
+                Rc::new(move |max_h, _, cx| {
+                    this.update(cx, |this, cx| this.list_panel(serial, max_h, cx))
+                        .ok()
+                        .flatten()
+                })
+            };
+            let dismiss: crate::popup::Dismiss = {
+                let this = this.clone();
+                Rc::new(move |cx| {
+                    let _ = this.update(cx, Self::close_list);
+                })
+            };
+            let state = crate::popup::open(owner, anchor, &group, content, dismiss, true, cx);
+            let _ = this.update(cx, |this, _| {
+                if let Some(list) = this.list.as_mut().filter(|l| l.serial == serial) {
+                    list.window = if state.is_some() {
+                        ListWindow::Open
+                    } else {
+                        ListWindow::Failed
+                    };
+                }
+            });
+        });
+    }
+
+    /// The open list's panel, as the desktop's menus are drawn. Fades in.
+    fn list_panel(
+        &mut self,
+        serial: u64,
+        max_h: gpui::Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let list = self.list.as_ref().filter(|l| l.serial == serial)?;
+        let marks = list.rows.iter().any(|r| match r {
+            Row::Item { glyph, image, .. } => glyph.is_some() || image.is_some(),
+            Row::Line => false,
+        });
+        let rows: Vec<AnyElement> = list
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| Self::list_row(row, ix, marks, cx))
+            .collect();
+        Some(
+            div()
+                .id("taskbar-list")
+                .occlude()
+                .min_w(theme::scaled_px(220.))
+                .max_w(theme::scaled_px(420.))
+                .max_h(max_h)
+                .flex()
+                .flex_col()
+                .py(theme::s_4())
+                .rounded(theme::r_12())
+                .bg(theme::overlay())
+                .shadow(theme::elev_menu())
+                .ui_font()
+                .text_size(theme::fs_14())
+                .text_color(theme::text())
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if let Some(list) = this.list.as_mut() {
+                        list.over = *hovered;
+                        if *hovered {
+                            list.closing = None;
+                        }
+                    }
+                    if !*hovered {
+                        this.close_soon(cx);
+                    }
+                }))
+                .child(
+                    div()
+                        .id("taskbar-list-rows")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
+                .with_animation(
+                    gpui::ElementId::Name(format!("taskbar-list-{serial}").into()),
+                    crate::motion::menu_enter(),
+                    crate::motion::fade_in,
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn list_row(row: &Row, ix: usize, marks: bool, cx: &mut Context<Self>) -> AnyElement {
+        match row {
+            Row::Line => div()
+                .h(px(1.))
+                .my(theme::s_4())
+                .mx(theme::s_8())
+                .bg(theme::line())
+                .into_any_element(),
+            Row::Item {
+                label,
+                glyph,
+                image,
+                bold,
+                lit,
+                act,
+                closes,
+            } => {
+                let act = act.clone();
+                let mut r = MenuRow::new(("taskbar-list-row", ix), label.clone())
+                    .marks(marks)
+                    .bold(*bold)
+                    .highlighted(*lit)
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.run(act.clone(), cx);
+                    }));
+                r = match (image, glyph) {
+                    (Some(image), _) => {
+                        r.icon_element(img(Arc::clone(image)).size(theme::icon()).flex_none())
+                    }
+                    (None, Some(glyph)) => r.icon(*glyph),
+                    (None, None) => r,
+                };
+                let closes = *closes;
+                r.into_div()
+                    .when_some(closes, |d, window| {
+                        d.on_mouse_up(
+                            MouseButton::Middle,
+                            cx.listener(move |this, _, _, cx| {
+                                this.run(Act::Close(vec![window]), cx);
+                            }),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+
+    // ---- Drawing ----
+
+    /// The Start button: Windows' Start menu for now, its own menu on a right click (Win+X).
+    fn start(cx: &mut Context<Self>) -> AnyElement {
+        Self::tool("taskbar-start", cx)
+            .w(px(TILE_W))
+            .child(crate::brand::taskbar_mark(px(TILE_ICON)))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.run(Act::Panel(Panel::Start), cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.run(Act::Panel(Panel::StartButtonMenu), cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// Search: Windows' for now.
+    fn search(cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("taskbar-search")
+            .h(px(32.))
+            .w(px(176.))
+            .mx(theme::s_4())
+            .px(theme::s_12())
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .rounded(theme::R_FULL)
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::line())
+            .text_color(theme::text_muted())
+            .text_size(theme::fs_13())
+            .hover(|s| s.bg(theme::card()))
+            .child(
+                gpui::svg()
+                    .path(Icon::Search.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(theme::text_muted()),
+            )
+            .child(t!("taskbar.search").to_string())
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.run(Act::Panel(Panel::Search), cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A plain tool of the bar: rounded, lit under the pointer.
+    fn tool(id: &'static str, _: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .h(px(TILE_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(theme::s_6())
+            .rounded(theme::r_8())
+            .hover(|s| s.bg(theme::wash()))
+            .active(|s| s.bg(theme::wash_strong()))
+    }
+
+    /// An app's button: its icon, a short line under it while it has windows (long and in the
+    /// accent while one is in front), a warm wash while one asks for attention.
+    fn tile(&self, ix: usize, look: TileLook, cx: &mut Context<Self>) -> AnyElement {
+        let TileLook {
+            key,
+            image,
+            running,
+            active,
+            flashing,
+        } = look;
+        let open_here = self
+            .list
+            .as_ref()
+            .is_some_and(|l| l.of.as_ref() == Some(&key));
+        let icon: AnyElement = match image {
+            Some(image) => img(image)
+                .size(px(TILE_ICON))
+                .flex_none()
+                .into_any_element(),
+            None => gpui::svg()
+                .path(Icon::Window.path())
+                .size(px(TILE_ICON))
+                .flex_none()
+                .text_color(theme::text_muted())
+                .into_any_element(),
+        };
+        let indicator = div()
+            .absolute()
+            .bottom(px(2.))
+            .h(px(3.))
+            .rounded(theme::R_FULL)
+            .when(running, |d| {
+                d.w(px(if active { 16. } else { 6. })).bg(if active {
+                    theme::signal()
+                } else {
+                    theme::text_subtle()
+                })
+            });
+        let drawn = Rc::clone(&self.drawn);
+        let measured_key = key.clone();
+        let (click_key, hover_key, menu_key, middle_key) =
+            (key.clone(), key.clone(), key.clone(), key);
+        div()
+            .id(("taskbar-app", ix))
+            .relative()
+            .w(px(TILE_W))
+            .h(px(TILE_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_8())
+            .when(active || open_here, |d| {
+                d.bg(theme::card()).border_1().border_color(theme::line())
+            })
+            .when(flashing, |d| d.bg(theme::signal_wash()))
+            .hover(|s| s.bg(theme::wash()))
+            .child(icon)
+            .child(indicator)
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        let mut drawn = drawn.borrow_mut();
+                        drawn.retain(|(k, _)| k != &measured_key);
+                        drawn.push((measured_key.clone(), bounds));
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                this.click_group(&click_key, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| this.launch(&middle_key, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_group_menu(&menu_key, event.position, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                this.hover_group(&hover_key, *hovered, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// "Side by side": the two windows used last, each on half of the screen.
+    fn halves(cx: &mut Context<Self>) -> AnyElement {
+        Self::tool("taskbar-side-by-side", cx)
+            .px(theme::s_8())
+            .text_size(theme::fs_12())
+            .child(
+                gpui::svg()
+                    .path(Icon::Split.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(theme::text_muted()),
+            )
+            .child(t!("taskbar.side_by_side").to_string())
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.side_by_side(cx)))
+            .into_any_element()
+    }
+
+    /// Quick settings (Windows': network, sound and the rest), showing the network and the sound
+    /// as they are: a cable, Wi-Fi or a mobile network (marked when it doesn't reach the
+    /// internet), or none; the speakers, or muted.
+    fn quick_settings(status: Status, cx: &mut Context<Self>) -> AnyElement {
+        let network = match (status.reach, status.medium) {
+            (Some(Reach::None), _) => Some(Icon::NetOff),
+            (_, Some(Medium::Wireless)) => Some(Icon::NetWifi),
+            (_, Some(Medium::Cellular)) => Some(Icon::NetCell),
+            // A cable, or a network with no gateway (a ship's own network, say).
+            (_, Some(Medium::Wired)) | (Some(_), None) => Some(Icon::NetWired),
+            (None, None) => None,
+        };
+        let limited = status.reach == Some(Reach::Local) && network != Some(Icon::NetOff);
+        let sound = status.volume.map(|v| {
+            if v.muted || v.level <= 0. {
+                Icon::VolumeMuted
+            } else {
+                Icon::Volume
+            }
+        });
+        let glyph = |glyph: Icon| {
+            gpui::svg()
+                .path(glyph.path())
+                .size(theme::icon())
+                .flex_none()
+                .text_color(theme::text())
+        };
+        Self::tool("taskbar-quick-settings", cx)
+            .px(theme::s_8())
+            .gap(theme::s_8())
+            .when_some(network, |d, network| {
+                d.child(div()
+                        .relative()
+                        .child(glyph(network))
+                        // No internet, only the local network: a dot, as Windows marks it.
+                        .when(limited, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .right(px(-3.))
+                                    .bottom(px(-2.))
+                                    .size(px(7.))
+                                    .rounded(theme::R_FULL)
+                                    .bg(theme::signal())
+                                    .border_1()
+                                    .border_color(theme::frame_solid()),
+                            )
+                        }))
+            })
+            .when_some(sound, |d, sound| d.child(glyph(sound)))
+            .when(network.is_none() && sound.is_none(), |d| {
+                d.child(glyph(Icon::Settings))
+            })
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.run(Act::Panel(Panel::QuickSettings), cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The clock: the time and date as Windows writes them; UTC beside them when chosen.
+    fn clock(face: &ClockFace, utc: bool, cx: &mut Context<Self>) -> AnyElement {
+        Self::tool("taskbar-clock", cx)
+            .px(theme::s_8())
+            .gap(theme::s_12())
+            .when(utc, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .text_color(theme::text_muted())
+                        .text_size(theme::fs_12())
+                        .child(t!("taskbar.utc").to_string())
+                        .child(face.utc.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .child(
+                        div()
+                            .text_size(theme::fs_13())
+                            .font_weight(theme::FW_STRONG)
+                            .child(face.time.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_muted())
+                            .child(face.date.clone()),
+                    ),
+            )
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.run(Act::Panel(Panel::Calendar), cx);
+            }))
+            .into_any_element()
+    }
+
+    /// Notifications (Windows').
+    fn notifications(cx: &mut Context<Self>) -> AnyElement {
+        Self::tool("taskbar-notifications", cx)
+            .w(px(36.))
+            .child(
+                gpui::svg()
+                    .path(Icon::Bell.path())
+                    .size(theme::icon())
+                    .text_color(theme::text()),
+            )
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.run(Act::Panel(Panel::Notifications), cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The thin edge at the far right that shows the desktop, as Windows' has.
+    fn desktop_edge(cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("taskbar-show-desktop")
+            .h_full()
+            .w(px(8.))
+            .ml(theme::s_4())
+            .border_l_1()
+            .border_color(theme::line())
+            .hover(|s| s.bg(theme::wash()))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.run(Act::Panel(Panel::ShowDesktop), cx);
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for Bar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Moved to a screen at another scale (or its scale changed): the strip again, as thick
+        // as the bar is there.
+        if (window.scale_factor() - self.kept_at).abs() > 0.01 {
+            cx.defer_in(window, Self::reserve);
+        }
+        self.sync_list(window, cx);
+        let utc = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .taskbar_utc;
+        let (looks, status, face) = {
+            let tasks = self.tasks.read(cx);
+            let looks: Vec<TileLook> = tasks
+                .groups
+                .iter()
+                .map(|group| TileLook {
+                    key: group.key.clone(),
+                    image: tasks.icon(&group.key),
+                    running: !group.windows.is_empty(),
+                    active: tasks.is_active(group),
+                    flashing: tasks.is_flashing(group),
+                })
+                .collect();
+            (looks, tasks.status, tasks.clock.clone())
+        };
+        let tiles: Vec<AnyElement> = looks
+            .into_iter()
+            .enumerate()
+            .map(|(ix, look)| self.tile(ix, look, cx))
+            .collect();
+        div()
+            .id("taskbar")
+            .size_full()
+            .flex()
+            .items_center()
+            .pl(theme::s_8())
+            .gap(theme::s_2())
+            .bg(theme::frame_solid())
+            .border_t_1()
+            .border_color(theme::line())
+            .ui_font()
+            .text_size(theme::fs_13())
+            .text_color(theme::text())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_bar_menu(event.position, window, cx);
+                }),
+            )
+            .child(Self::start(cx))
+            .child(Self::search(cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_2())
+                    .children(tiles),
+            )
+            .child(div().flex_1())
+            .child(Self::halves(cx))
+            .child(Self::quick_settings(status, cx))
+            .child(Self::clock(&face, utc, cx))
+            .child(Self::notifications(cx))
+            .child(Self::desktop_edge(cx))
+    }
+}

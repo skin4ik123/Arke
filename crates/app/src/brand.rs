@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gpui::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, Styled, div, img};
+use gpui::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, Pixels, Styled, div, img};
 
 use crate::theme;
 
@@ -13,6 +13,15 @@ static SMALL: LazyLock<Arc<Image>> =
     LazyLock::new(|| png(include_bytes!("../assets/brand/arke-32.png")));
 static LARGE: LazyLock<Arc<Image>> =
     LazyLock::new(|| png(include_bytes!("../assets/brand/arke-96.png")));
+
+/// Prostor's mark (docs/fork/ROADMAP.md), for the taskbar's Start button: a vector, sharp at any
+/// scale.
+static PROSTOR: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        include_bytes!("../assets/brand/prostor-mark.svg").to_vec(),
+    ))
+});
 
 fn png(bytes: &'static [u8]) -> Arc<Image> {
     Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
@@ -32,6 +41,14 @@ pub(crate) fn sidebar_mark() -> impl IntoElement {
 pub(crate) fn about_mark() -> AnyElement {
     img(LARGE.clone())
         .size(crate::theme::scaled_px(56.))
+        .flex_none()
+        .into_any_element()
+}
+
+/// The mark on the taskbar's Start button, `size` square.
+pub(crate) fn taskbar_mark(size: Pixels) -> AnyElement {
+    img(PROSTOR.clone())
+        .size(size)
         .flex_none()
         .into_any_element()
 }
