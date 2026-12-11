@@ -51,7 +51,9 @@ pub(crate) fn host_word(pid: u32) -> String {
 
 /// The process that started the desktop's, as `words` (after [`ARG`]) name it.
 pub(crate) fn host_of(words: &[String]) -> Option<u32> {
-    words.iter().find_map(|w| w.strip_prefix(HOST)?.parse().ok())
+    words
+        .iter()
+        .find_map(|w| w.strip_prefix(HOST)?.parse().ok())
 }
 
 /// What the desktop's process draws: Arke's desktop, its taskbar, or both. Named after [`ARG`]
