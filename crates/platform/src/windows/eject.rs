@@ -12,6 +12,9 @@
 //! the shell's own `eject` verb runs on the drive, as in File Explorer; it runs in the menu host
 //! (`eject_with_shell_verb`), since the drive's context menu loads third-party extensions. Only
 //! when the host isn't there does it fall back to the device request.
+//!
+//! A mounted VHD or VHDX is a fixed drive whose disk reports `BusTypeFileBackedVirtual`; it has
+//! no device to remove either, so Eject runs the same shell verb, which detaches it (#1326).
 
 use crate::error::EjectError;
 use std::path::Path;
@@ -25,8 +28,9 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Foundation::{GENERIC_READ, HANDLE, HWND};
 use windows::Win32::Storage::FileSystem::{
-    BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, OPEN_EXISTING,
+    BusType1394, BusTypeFileBackedVirtual, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, OPEN_EXISTING,
+    STORAGE_BUS_TYPE,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
@@ -101,8 +105,9 @@ fn device_number(handle: &Handle) -> Option<STORAGE_DEVICE_NUMBER> {
     Some(number)
 }
 
-/// External bus (USB, 1394, SD/MMC). Explorer offers Eject for fixed disks on these too.
-fn on_external_bus(handle: &Handle) -> bool {
+/// The bus the volume's disk sits on, from the storage device descriptor. One query on the open
+/// volume, no admin rights.
+fn bus_type(handle: &Handle) -> Option<STORAGE_BUS_TYPE> {
     let query = STORAGE_PROPERTY_QUERY {
         PropertyId: StorageDeviceProperty,
         QueryType: PropertyStandardQuery,
@@ -127,12 +132,23 @@ fn on_external_bus(handle: &Handle) -> bool {
     }
     .is_ok();
     if !ok || (returned as usize) < size_of::<STORAGE_DEVICE_DESCRIPTOR>() - 1 {
-        return false;
+        return None;
     }
     // SAFETY: the buffer is 8-aligned and holds a full STORAGE_DEVICE_DESCRIPTOR (length
     // checked above).
     let desc = unsafe { &*buf.as_ptr().cast::<STORAGE_DEVICE_DESCRIPTOR>() };
-    [BusTypeUsb, BusType1394, BusTypeSd, BusTypeMmc].contains(&desc.BusType)
+    Some(desc.BusType)
+}
+
+/// External bus (USB, 1394, SD/MMC). Explorer offers Eject for fixed disks on these too.
+fn is_external_bus(bus: STORAGE_BUS_TYPE) -> bool {
+    [BusTypeUsb, BusType1394, BusTypeSd, BusTypeMmc].contains(&bus)
+}
+
+/// The bus a mounted VHD or VHDX reports. File Explorer offers Eject on it (it detaches the
+/// disk), though the volume is a fixed drive.
+fn is_virtual_disk_bus(bus: STORAGE_BUS_TYPE) -> bool {
+    bus == BusTypeFileBackedVirtual
 }
 
 /// Whether the drive is a spinning disk (reading two places at once makes it seek back and forth).
@@ -165,8 +181,14 @@ pub fn seeks(root: &Path) -> bool {
     ok && returned as usize >= size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() && desc.IncursSeekPenalty
 }
 
-/// Whether the drive can be ejected: removable, optical, or a disk on an external bus.
-/// Cheap enough to call while opening a menu.
+/// Whether a fixed drive on `bus` can be ejected: a disk on an external bus or a mounted VHD.
+fn fixed_disk_ejectable(bus: STORAGE_BUS_TYPE) -> bool {
+    is_external_bus(bus) || is_virtual_disk_bus(bus)
+}
+
+/// Whether the drive can be ejected: removable, optical, or a disk on an external bus or a
+/// mounted VHD/VHDX. Cheap enough to call while opening a menu: one descriptor query, and only
+/// for a fixed drive.
 pub fn is_ejectable(root: &Path) -> bool {
     let Some(c) = letter(root) else {
         return false;
@@ -175,7 +197,9 @@ pub fn is_ejectable(root: &Path) -> bool {
     // SAFETY: path is NUL-terminated; only queries the drive type.
     match unsafe { GetDriveTypeW(PCWSTR(path.as_ptr())) } {
         DRIVE_REMOVABLE | DRIVE_CDROM => true,
-        DRIVE_FIXED => open(&format!(r"\\.\{c}:")).is_some_and(|h| on_external_bus(&h)),
+        DRIVE_FIXED => open(&format!(r"\\.\{c}:"))
+            .and_then(|h| bus_type(&h))
+            .is_some_and(fixed_disk_ejectable),
         _ => false,
     }
 }
@@ -276,13 +300,19 @@ fn disk_devinst(number: &STORAGE_DEVICE_NUMBER) -> Option<u32> {
 enum EjectPlan {
     /// Optical: eject the media, as Explorer does; the device stays.
     Media,
+    /// A mounted VHD or VHDX: the shell's `eject` verb detaches it, as in File Explorer, with no
+    /// admin rights. It has no device to remove (#1326).
+    Shell,
     /// Everything else: ask Plug and Play to remove the device.
     Device,
 }
 
-fn eject_plan(drive_type: u32) -> EjectPlan {
+/// `virtual_disk`: the drive is fixed and its disk is file-backed (a mounted VHD or VHDX).
+fn eject_plan(drive_type: u32, virtual_disk: bool) -> EjectPlan {
     if drive_type == DRIVE_CDROM {
         EjectPlan::Media
+    } else if drive_type == DRIVE_FIXED && virtual_disk {
+        EjectPlan::Shell
     } else {
         EjectPlan::Device
     }
@@ -395,8 +425,8 @@ enum Step {
 }
 
 /// Decides how a drive of `plan` is ejected. Optical: the media first, then the shell's `eject`
-/// verb (`None`: no menu host to run it, so the device request); the rest: the device, with
-/// neither tried.
+/// verb (`None`: no menu host to run it, so the device request); a mounted VHD: the verb alone;
+/// the rest: the device, with neither tried.
 fn decide(
     plan: EjectPlan,
     media: impl FnOnce() -> bool,
@@ -405,7 +435,7 @@ fn decide(
     if plan == EjectPlan::Device {
         return Step::Device;
     }
-    if media() {
+    if plan == EjectPlan::Media && media() {
         return Step::Done;
     }
     match verb() {
@@ -475,8 +505,13 @@ pub fn eject_drive(
     let path = wide(format!("{c}:\\"));
     // SAFETY: path is NUL-terminated; only queries the drive type.
     let drive_type = unsafe { GetDriveTypeW(PCWSTR(path.as_ptr())) };
+    // Only a fixed drive can be a mounted VHD; the descriptor is asked for no other.
+    let virtual_disk = drive_type == DRIVE_FIXED
+        && open(&format!(r"\\.\{c}:"))
+            .and_then(|h| bus_type(&h))
+            .is_some_and(is_virtual_disk_bus);
     match decide(
-        eject_plan(drive_type),
+        eject_plan(drive_type, virtual_disk),
         || eject_media(c),
         || shell_verb(Path::new(&format!("{c}:\\"))),
     ) {
@@ -523,13 +558,54 @@ pub fn eject_drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Storage::FileSystem::{BusTypeNvme, BusTypeSata};
 
     #[test]
     fn optical_drives_eject_media_and_the_rest_the_device() {
-        assert_eq!(eject_plan(DRIVE_CDROM), EjectPlan::Media);
-        assert_eq!(eject_plan(DRIVE_REMOVABLE), EjectPlan::Device);
-        assert_eq!(eject_plan(DRIVE_FIXED), EjectPlan::Device);
-        assert_eq!(eject_plan(0), EjectPlan::Device);
+        assert_eq!(eject_plan(DRIVE_CDROM, false), EjectPlan::Media);
+        assert_eq!(eject_plan(DRIVE_REMOVABLE, false), EjectPlan::Device);
+        assert_eq!(eject_plan(DRIVE_FIXED, false), EjectPlan::Device);
+        assert_eq!(eject_plan(0, false), EjectPlan::Device);
+    }
+
+    #[test]
+    fn a_mounted_vhd_is_ejected_by_the_shell_verb() {
+        assert_eq!(eject_plan(DRIVE_FIXED, true), EjectPlan::Shell);
+        // Only a fixed drive can be one.
+        assert_eq!(eject_plan(DRIVE_REMOVABLE, true), EjectPlan::Device);
+    }
+
+    #[test]
+    fn only_the_shell_verb_runs_for_a_vhd() {
+        let vhd = EjectPlan::Shell;
+        assert_eq!(
+            decide(vhd, || panic!("media must not be tried"), || Some(Ok(()))),
+            Step::Done
+        );
+        assert_eq!(
+            decide(
+                vhd,
+                || panic!("media must not be tried"),
+                || Some(Err("busy".into()))
+            ),
+            Step::Failed("busy".into())
+        );
+        // No menu host: the device request, as for an optical drive.
+        assert_eq!(
+            decide(vhd, || panic!("media must not be tried"), || None),
+            Step::Device
+        );
+    }
+
+    #[test]
+    fn fixed_disks_are_ejectable_on_external_and_file_backed_buses_only() {
+        assert!(fixed_disk_ejectable(BusTypeUsb));
+        assert!(fixed_disk_ejectable(BusTypeSd));
+        assert!(fixed_disk_ejectable(BusTypeFileBackedVirtual));
+        assert!(!fixed_disk_ejectable(BusTypeSata));
+        assert!(!fixed_disk_ejectable(BusTypeNvme));
+        assert!(is_virtual_disk_bus(BusTypeFileBackedVirtual));
+        assert!(!is_virtual_disk_bus(BusTypeUsb));
     }
 
     #[test]
