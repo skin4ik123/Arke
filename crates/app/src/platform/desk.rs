@@ -2,9 +2,9 @@
 //! the system icons of its items.
 
 pub(crate) use arke_platform::windows::desk::{
-    DeskItem, DeskLayout, KeyboardKeeper, SortBy, ViewState, ViewSwitch, Wallpaper, WallpaperFit,
-    client_origin, client_size, desk_view, desktop_folder, edit_name, embed, has_keyboard,
-    keep_keyboard, layout, open, open_uri, rename, set_icon_size, set_view_switch, sort_by,
-    take_keyboard, translucent_marquee, view_state, wallpaper,
+    DeskChange, DeskItem, DeskLayout, KeyboardKeeper, SortBy, ViewState, ViewSwitch, Wallpaper,
+    WallpaperFit, client_origin, client_size, desk_view, desktop_folder, edit_name, embed,
+    has_keyboard, keep_keyboard, layout, open, open_uri, rename, set_icon_size, set_view_switch,
+    sort_by, take_keyboard, translucent_marquee, view_state, wallpaper, watch,
 };
 pub(crate) use arke_platform::windows::icons::file_icon;

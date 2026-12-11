@@ -8,6 +8,8 @@
 //! from its view (`IFolderView`) and moves are written back to it, so the icons stand where Windows
 //! has them, and stay there when Arke's desktop is off.
 
+mod watch;
+
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HWND, POINT, PROPERTYKEY, RECT, S_OK};
@@ -51,6 +53,7 @@ use windows::core::{Interface, PCWSTR, PWSTR, w};
 
 use crate::types::WindowRef;
 use crate::windows::fileops::Com;
+pub use watch::{DeskChange, watch};
 
 /// One icon on the desktop, as the shell's view has it.
 #[derive(Clone, Debug, PartialEq, Eq)]

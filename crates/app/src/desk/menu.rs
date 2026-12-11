@@ -15,15 +15,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, ElementId, Pixels, RenderImage,
-    SharedString, Task, WeakEntity, Window, canvas, div, img, prelude::*, px,
+    AnimationExt as _, AnyElement, AnyWindowHandle, App, Bounds, Context, ElementId, Pixels,
+    RenderImage, SharedString, Task, WeakEntity, Window, canvas, div, img, prelude::*, px,
 };
 use rust_i18n::t;
 
 use super::Desk;
 use crate::assets::Icon;
 use crate::components::menu_row::MenuRow;
-use crate::platform::desk::{self as shell_desk, SortBy, ViewState, ViewSwitch};
+use crate::platform::desk::{self as shell_desk, SortBy, ViewSwitch};
 use crate::shell::{ShellMenu, ShellMenuEntry};
 use crate::theme::{self, UiFont as _};
 
@@ -910,7 +910,7 @@ impl Desk {
                     .disabled(!*enabled)
                     .highlighted(shape.lit == Some(ix))
                     .on_hover(crate::popup::listener_in(
-                        owner,
+                        shape.owner,
                         cx,
                         move |this, hovered: &bool, _, cx| {
                             if *hovered {
@@ -919,7 +919,7 @@ impl Desk {
                         },
                     ))
                     .on_click(crate::popup::listener_in(
-                        owner,
+                        shape.owner,
                         cx,
                         move |this, _: &gpui::ClickEvent, window, cx| {
                             this.run_act(act.clone(), window, cx);
@@ -944,7 +944,7 @@ impl Desk {
                     .highlighted(shape.lit == Some(ix) || shape.open_here == Some(ix))
                     .submenu(false)
                     .on_hover(crate::popup::listener_in(
-                        owner,
+                        shape.owner,
                         cx,
                         move |this, hovered: &bool, _, cx| {
                             if *hovered {
@@ -953,7 +953,7 @@ impl Desk {
                         },
                     ))
                     .on_click(crate::popup::listener_in(
-                        owner,
+                        shape.owner,
                         cx,
                         move |this, _: &gpui::ClickEvent, _, cx| {
                             this.open_submenu(level, ix, cx);
@@ -961,7 +961,7 @@ impl Desk {
                     ));
                 measured(
                     row_look(r, *glyph, image.clone()).into_div(),
-                    &geometry,
+                    shape.geometry,
                     (level, ix),
                 )
             }

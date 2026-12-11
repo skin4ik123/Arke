@@ -12,21 +12,23 @@ mod pick;
 mod rename;
 mod wallpaper;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, QuitMode, Render, RenderImage, Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, QuitMode, Render, RenderImage, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*,
     px, rgb, size,
 };
 use gpui_platform::application;
 
 use crate::assets::Assets;
-use crate::platform::desk::{self as shell_desk, DeskLayout, Wallpaper, WallpaperFit};
+use crate::platform::desk::{self as shell_desk, DeskChange, DeskLayout, Wallpaper, WallpaperFit};
 use crate::platform::types::WindowRef;
 use crate::theme;
 use items::{Chosen, Geometry, Look};
@@ -48,7 +50,8 @@ const KEYBOARD_CHECK: Duration = Duration::from_millis(300);
 pub(crate) fn run() -> std::process::ExitCode {
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
-    let Some(view) = shell_desk::desk_view() else {
+    // Started with Windows, the shell may not have made its desktop yet.
+    let Some(view) = wait_for_view() else {
         return std::process::ExitCode::FAILURE;
     };
     let app = application()
@@ -57,13 +60,74 @@ pub(crate) fn run() -> std::process::ExitCode {
     app.run(move |cx: &mut App| {
         // The rename box's editing keys (arrows, Backspace, Ctrl+A...).
         crate::text_input::bind_keys(cx);
-        open(view, cx);
+        let current: Current = Rc::default();
+        open(view, &current, cx);
+        follow_changes(current, cx);
     });
     std::process::ExitCode::SUCCESS
 }
 
+/// How long the desktop waits for the shell's desktop view (after a sign-in, or Explorer
+/// starting again).
+const VIEW_WAIT: Duration = Duration::from_secs(60);
+
+/// The shell's desktop view, waiting up to [`VIEW_WAIT`] for it.
+fn wait_for_view() -> Option<WindowRef> {
+    let until = Instant::now() + VIEW_WAIT;
+    loop {
+        if let Some(view) = shell_desk::desk_view() {
+            return Some(view);
+        }
+        if Instant::now() > until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The desktop's window now (it is made again when Explorer starts again).
+type Current = Rc<RefCell<Option<(gpui::AnyWindowHandle, WeakEntity<Desk>)>>>;
+
+/// Follows what changes the desktop (`platform::desk::watch`), a short burst at a time: items,
+/// the wallpaper and the screens go to the desktop; Explorer starting again (or the window gone
+/// with the old desktop view) opens the desktop again in the new view.
+fn follow_changes(current: Current, cx: &mut App) {
+    let changes = shell_desk::watch();
+    cx.spawn(async move |cx| {
+        while let Ok(first) = changes.recv_async().await {
+            cx.background_executor().timer(CHANGE_PAUSE).await;
+            let mut batch = vec![first];
+            batch.extend(changes.try_iter());
+            let desk = current.borrow().clone();
+            let alive = desk.as_ref().is_some_and(|(_, d)| d.upgrade().is_some());
+            if batch.contains(&DeskChange::ShellRestarted) || !alive {
+                if let Some((window, _)) = desk {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+                let view = cx
+                    .background_executor()
+                    .spawn(async { wait_for_view() })
+                    .await;
+                if let Some(view) = view {
+                    let current = Rc::clone(&current);
+                    cx.update(|cx| open(view, &current, cx));
+                }
+                continue;
+            }
+            if let Some((_, desk)) = desk {
+                let _ = desk.update(cx, |desk, cx| desk.changed(&batch, cx));
+            }
+        }
+    })
+    .detach();
+}
+
+/// How long changes are gathered before the desktop acts on them (a copy of many files is one
+/// read of the desktop).
+const CHANGE_PAUSE: Duration = Duration::from_millis(150);
+
 /// Opens the desktop's window and lays it into the shell's desktop view `view`.
-fn open(view: WindowRef, cx: &mut App) {
+fn open(view: WindowRef, current: &Current, cx: &mut App) {
     let (width, height) = shell_desk::client_size(view).unwrap_or((1280, 720));
     let options = WindowOptions {
         // Laid out again in the view's pixels once it is in the view (`embed`).
@@ -89,9 +153,15 @@ fn open(view: WindowRef, cx: &mut App) {
         let scale = window.scale_factor();
         cx.new(|cx| Desk::new(view, me, scale, cx))
     });
-    if let Err(err) = opened {
-        log::error!("desktop: the window didn't open: {err}");
-        cx.quit();
+    match opened {
+        Ok(handle) => {
+            let desk = handle.update(cx, |_, _, cx| cx.entity().downgrade()).ok();
+            *current.borrow_mut() = desk.map(|desk| (handle.into(), desk));
+        }
+        Err(err) => {
+            log::error!("desktop: the window didn't open: {err}");
+            cx.quit();
+        }
     }
 }
 
@@ -284,6 +354,32 @@ impl Desk {
             });
         })
         .detach();
+    }
+
+    /// What changed on the desktop (a burst of changes): the items are read again, the wallpaper,
+    /// and for the screens the window's size and place in the view too.
+    fn changed(&mut self, changes: &[DeskChange], cx: &mut Context<Self>) {
+        if changes.contains(&DeskChange::Screens) {
+            if let Some(me) = self.me {
+                shell_desk::embed(me, self.view);
+            }
+            self.origin = shell_desk::client_origin(self.view).unwrap_or(self.origin);
+        }
+        if changes
+            .iter()
+            .any(|c| matches!(c, DeskChange::Wallpaper | DeskChange::Screens))
+        {
+            self.wallpaper = shell_desk::wallpaper().unwrap_or_default();
+            self.picture_sizes = vec![None; self.wallpaper.screens.len()];
+            self.read_picture_sizes(cx);
+        }
+        if changes
+            .iter()
+            .any(|c| matches!(c, DeskChange::Items | DeskChange::Screens))
+        {
+            self.reload(cx);
+        }
+        cx.notify();
     }
 
     /// Reads the shell's layout again (F5, and whenever the desktop changed): items, places,

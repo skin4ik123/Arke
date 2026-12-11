@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use gpui::{Context, Entity, Focusable as _, Subscription, Window};
+use gpui::{AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
 
 use super::Desk;
 use crate::platform::desk as shell_desk;
