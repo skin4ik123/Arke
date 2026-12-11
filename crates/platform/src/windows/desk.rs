@@ -36,9 +36,9 @@ use windows::Win32::UI::Shell::{
     SVGIO_FLAG_VIEWORDER, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows, StrRetToStrW,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHBindToParent,
-    SHELLEXECUTEINFOW, SHGDN_FOREDITING, SHGDN_INFOLDER, SHGetKnownFolderPath, SHParseDisplayName,
-    SVSI_POSITIONITEM, ShellExecuteExW,
+    FOLDERID_Desktop, FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST,
+    SEE_MASK_NOASYNC, SHBindToParent, SHELLEXECUTEINFOW, SHGDN_FOREDITING, SHGDN_INFOLDER,
+    SHGetKnownFolderPath, SHParseDisplayName, SVSI_POSITIONITEM, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor,
@@ -325,6 +325,18 @@ pub fn desktop_folder() -> Option<PathBuf> {
     // SAFETY: plain Win32 call; the returned string is ours to free (`take_string`).
     let path = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }.ok()?;
     take_string(path).map(PathBuf::from)
+}
+
+/// The folders the desktop shows the files of: the user's desktop and the public one.
+pub fn desktop_folders() -> Vec<PathBuf> {
+    [FOLDERID_Desktop, FOLDERID_PublicDesktop]
+        .iter()
+        .filter_map(|id| {
+            // SAFETY: plain Win32 call; the returned string is ours to free (`take_string`).
+            let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+            take_string(path).map(PathBuf::from)
+        })
+        .collect()
 }
 
 /// An item's parent folder and its id in it, for its names: the item parsed from `parsing` and

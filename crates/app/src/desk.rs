@@ -6,6 +6,7 @@
 //! Its window presents through DirectComposition like Arke's others: checked on Windows 10's and
 //! 11's shells, a child of Explorer's desktop view shows it as a top-level window does.
 
+mod cache;
 mod dnd;
 mod items;
 mod menu;
@@ -43,6 +44,14 @@ const LABEL_FONT: &str = "Segoe UI";
 
 /// How long typed letters count as one name being typed.
 const TYPING_PAUSE: Duration = Duration::from_millis(1000);
+
+/// How long after the last change the cache is written.
+const SAVE_PAUSE: Duration = Duration::from_secs(2);
+
+/// The icons' side in physical pixels for `layout` at `scale`.
+fn icon_px_of(layout: &DeskLayout, scale: f32) -> u32 {
+    (Geometry::new(layout, scale).icon.as_f32() * scale.max(1.)).round() as u32
+}
 
 /// How often the desktop checks, while it has the keyboard, whether it still has it.
 const KEYBOARD_CHECK: Duration = Duration::from_millis(300);
@@ -218,6 +227,10 @@ struct Desk {
     picture_sizes: Vec<Option<(u32, u32)>>,
     /// The items' icons by parsing name; missing until read.
     icons: HashMap<String, Arc<RenderImage>>,
+    /// The icons' pixels and their files' modified times, for the cache (`desk/cache.rs`).
+    kept_icons: HashMap<String, cache::KeptIcon>,
+    /// Writing the cache, a moment after the last change.
+    save: Option<gpui::Task<()>>,
     /// The icons' side in physical pixels they were read at.
     icon_px: u32,
     /// Physical pixels per logical one, as last drawn.
@@ -248,16 +261,32 @@ struct Desk {
 
 impl Desk {
     fn new(view: WindowRef, me: Option<WindowRef>, scale: f32, cx: &mut Context<Self>) -> Self {
-        let layout = shell_desk::layout().unwrap_or_default();
+        // What the desktop showed last time, at once (one read), when its icons are of this size;
+        // the shell is asked again right after. Without it, the shell is asked now.
+        let kept = cache::path()
+            .and_then(|p| cache::read(&p))
+            .filter(|k| icon_px_of(&k.layout, scale) == k.icon_px);
+        let (layout, kept_icons) = match kept {
+            Some(kept) => (kept.layout, kept.icons),
+            None => (shell_desk::layout().unwrap_or_default(), HashMap::new()),
+        };
+        let icons = kept_icons
+            .iter()
+            .filter_map(|(name, icon)| {
+                crate::media::to_render_image(icon.pixels.clone()).map(|i| (name.clone(), i))
+            })
+            .collect();
         let wallpaper = shell_desk::wallpaper().unwrap_or_default();
         let origin = shell_desk::client_origin(view).unwrap_or((0, 0));
-        let icon_px = (Geometry::new(&layout, scale).icon.as_f32() * scale.max(1.)).round() as u32;
-        let this = Self {
+        let icon_px = icon_px_of(&layout, scale);
+        let mut this = Self {
+            kept_icons,
+            save: None,
             scale,
             view,
             me,
             picture_sizes: vec![None; wallpaper.screens.len()],
-            icons: HashMap::new(),
+            icons,
             icon_px,
             layout,
             wallpaper,
@@ -284,7 +313,7 @@ impl Desk {
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
             keys_seen: 0,
         };
-        this.read_icons(cx);
+        this.reload(cx);
         this.read_picture_sizes(cx);
         // GPUI may still place and show the window as a top-level one after building it; lay it
         // back into the view once that is done.
@@ -309,37 +338,87 @@ impl Desk {
             .collect()
     }
 
-    /// Reads the icons not read yet off the UI thread.
-    fn read_icons(&self, cx: &mut Context<Self>) {
+    /// Reads the icons not read yet (and those in `again`), on a thread of its own at background priority (CPU, disk,
+    /// memory: on a hard disk the desktop's icons wait for what the user is doing), with each
+    /// file's modified time for the cache; then the cache is written.
+    fn read_icons(
+        &self,
+        stamps: HashMap<String, u64>,
+        again: &HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
         let side = self.icon_px;
-        let wanted: Vec<String> = self
+        let wanted: Vec<(String, u64)> = self
             .layout
             .items
             .iter()
-            .filter(|i| !self.icons.contains_key(&i.parsing))
-            .map(|i| i.parsing.clone())
+            .filter(|i| !self.icons.contains_key(&i.parsing) || again.contains(&i.parsing))
+            .map(|i| {
+                (
+                    i.parsing.clone(),
+                    stamps.get(&i.parsing).copied().unwrap_or(0),
+                )
+            })
             .collect();
         if wanted.is_empty() {
             return;
         }
-        let read = cx.background_executor().spawn(async move {
-            wanted
+        let (tx, rx) = flume::bounded(1);
+        crate::platform::spawn_thread("desk-icons", move || {
+            if let Err(err) = crate::platform::sys::set_thread_background_priority() {
+                log::debug!("desktop icons: background priority refused: {err}");
+            }
+            let read: Vec<(String, cache::KeptIcon)> = wanted
                 .into_iter()
-                .filter_map(|parsing| {
-                    let icon = shell_desk::file_icon(Path::new(&parsing), side)
-                        .and_then(crate::media::to_render_image)?;
-                    Some((parsing, icon))
+                .filter_map(|(parsing, stamp)| {
+                    let pixels = shell_desk::file_icon(Path::new(&parsing), side)?;
+                    Some((parsing, cache::KeptIcon { stamp, pixels }))
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            let _ = tx.send(read);
         });
         cx.spawn(async move |this, cx| {
-            let icons = read.await;
+            let Ok(read) = rx.recv_async().await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
-                this.icons.extend(icons);
+                for (name, icon) in read {
+                    if let Some(image) = crate::media::to_render_image(icon.pixels.clone()) {
+                        this.icons.insert(name.clone(), image);
+                    }
+                    this.kept_icons.insert(name, icon);
+                }
+                this.save_soon(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Writes the cache a moment after the last change, off the UI thread.
+    fn save_soon(&mut self, cx: &mut Context<Self>) {
+        self.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_PAUSE).await;
+            let Ok(Some((path, kept))) = this.update(cx, |this, _| {
+                cache::path().map(|path| {
+                    let kept = cache::Kept {
+                        icon_px: this.icon_px,
+                        layout: this.layout.clone(),
+                        icons: this.kept_icons.clone(),
+                    };
+                    (path, kept)
+                })
+            }) else {
+                return;
+            };
+            let written = cx
+                .background_executor()
+                .spawn(async move { cache::write(&path, &kept) })
+                .await;
+            if let Err(err) = written {
+                log::debug!("desktop: cache not written: {err}");
+            }
+        }));
     }
 
     /// Reads the pictures' sizes off the UI thread, for Center and Tile.
@@ -398,19 +477,41 @@ impl Desk {
         cx.notify();
     }
 
-    /// Reads the shell's layout again (F5, and whenever the desktop changed): items, places,
-    /// spacing. Icons already read are kept; the selection forgets what is gone.
+    /// Reads the shell's layout again (at the start, F5, whenever the desktop changed), off the
+    /// UI thread: items, places, spacing, View and Sort by, and the files' modified times. An icon
+    /// is kept when its file didn't change; the shell's own items (the Recycle Bin, full or empty)
+    /// are read again, which costs no disk. The selection forgets what is gone.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let Some(layout) = shell_desk::layout() else {
-            return;
-        };
-        self.view_state = shell_desk::view_state();
+        let read = cx.background_executor().spawn(async move {
+            let layout = shell_desk::layout()?;
+            let view = shell_desk::view_state();
+            let stamps = cache::stamps(&shell_desk::desktop_folders());
+            Some((layout, view, stamps))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((layout, view, stamps)) = read.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| this.take_layout(layout, view, stamps, cx));
+        })
+        .detach();
+    }
+
+    /// A layout just read: what [`Self::reload`] describes.
+    fn take_layout(
+        &mut self,
+        layout: DeskLayout,
+        view: Option<shell_desk::ViewState>,
+        stamps: HashMap<String, u64>,
+        cx: &mut Context<Self>,
+    ) {
+        self.view_state = view;
         // Icons of another size (View › Large icons...) are read again.
-        let icon_px =
-            (Geometry::new(&layout, self.scale).icon.as_f32() * self.scale.max(1.)).round() as u32;
+        let icon_px = icon_px_of(&layout, self.scale);
         if icon_px != self.icon_px {
             self.icon_px = icon_px;
             self.icons.clear();
+            self.kept_icons.clear();
         }
         self.layout = layout;
         let names: HashSet<&str> = self
@@ -420,8 +521,33 @@ impl Desk {
             .map(|i| i.parsing.as_str())
             .collect();
         self.pick.keep_only(&names);
+        let stale: Vec<String> = self
+            .kept_icons
+            .iter()
+            .filter(|(name, icon)| {
+                !names.contains(name.as_str())
+                    || name.starts_with("::")
+                    || stamps.get(name.as_str()).is_some_and(|s| *s != icon.stamp)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &stale {
+            self.kept_icons.remove(name);
+            if name.starts_with("::") && names.contains(name.as_str()) {
+                // Kept on screen until the new one comes.
+                continue;
+            }
+            self.icons.remove(name);
+        }
         self.icons.retain(|name, _| names.contains(name.as_str()));
-        self.read_icons(cx);
+        // The shell's own items are read again all the same; they keep their icon until then.
+        let again: HashSet<String> = names
+            .iter()
+            .filter(|n| n.starts_with("::"))
+            .map(|n| (*n).to_owned())
+            .collect();
+        self.read_icons(stamps, &again, cx);
+        self.save_soon(cx);
         cx.notify();
     }
 
