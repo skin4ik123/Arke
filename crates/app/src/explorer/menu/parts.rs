@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use gpui::Context;
 
-use super::windows_menu::{find_pinned, pin_key};
+use super::windows_menu::{find_pinned, partly_read_may_have, pin_key};
 use super::{ContextMenu, MenuEntry};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::settings::SettingsStore;
@@ -314,12 +314,16 @@ impl Explorer {
             .map(|e| MenuEntry::from_shell_in(e, &[], Some(part.session)))
             .collect();
         // Rows drawn ahead that this source turned out not to have (hidden for these items).
-        // Only a source read in full says so: one cut short may still have them, and taking
-        // that for "not shown here" kept them from being drawn ahead next time (#278).
+        // Only what was read in full says so: a submenu cut short or left to fill may still have
+        // them, and taking that for "not shown here" kept them from being drawn ahead next time
+        // (#278); the rest of a source read partly does say so (#1290).
         let (shown, missing): (Vec<String>, Vec<String>) = expected
             .into_iter()
             .partition(|key| find_pinned(&entries, key).is_some());
-        let missing = if part.partial { Vec::new() } else { missing };
+        let missing: Vec<String> = missing
+            .into_iter()
+            .filter(|key| !part.partial || !partly_read_may_have(&entries, key))
+            .collect();
         menu.drop_coming(&missing);
         // An extension: where its rows can be drawn ahead next time.
         if let Some(kind) = kind {
