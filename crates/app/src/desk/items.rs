@@ -117,6 +117,35 @@ pub(super) struct Look {
     pub(super) fading: Option<u64>,
 }
 
+/// A file's type on its icon (DOCX, PDF...) when its label leaves the extension out, as Windows'
+/// does unless extensions are shown: the type reads at a glance (docs/fork/ROADMAP.md).
+fn type_badge(item: &DeskItem) -> Option<AnyElement> {
+    let path = std::path::Path::new(&item.parsing);
+    let extension = path.extension()?.to_str()?;
+    let color = theme::type_badge(extension)?;
+    let shown = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy() == item.name);
+    if shown {
+        return None;
+    }
+    Some(
+        div()
+            .absolute()
+            .right(px(-4.))
+            .bottom(px(1.))
+            .px(px(3.))
+            .rounded(theme::r_4())
+            .bg(color)
+            .text_color(theme::type_badge_text())
+            .text_size(theme::fs_badge())
+            .font_weight(theme::FW_STRONG)
+            .line_height(gpui::relative(1.35))
+            .child(extension.to_ascii_uppercase())
+            .into_any_element(),
+    )
+}
+
 impl Desk {
     /// One item, at its place, with its mouse handling.
     pub(super) fn item_view(
@@ -159,13 +188,14 @@ impl Desk {
                 d.bg(theme::desk_selected(look.chosen == Chosen::Focused))
             })
             .child(hover_layer(&group, look.fading))
-            .child(match image {
-                Some(image) => img(image)
+            .child(
+                div()
+                    .relative()
                     .size(geometry.icon)
                     .flex_none()
-                    .into_any_element(),
-                None => div().size(geometry.icon).flex_none().into_any_element(),
-            })
+                    .children(image.map(|image| img(image).size(geometry.icon)))
+                    .children(type_badge(item)),
+            )
             .child(label_block(item, &look, rename_shift(bounds.origin.x, bounds.size.width)))
             .on_mouse_down(
                 MouseButton::Left,

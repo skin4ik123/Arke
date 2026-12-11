@@ -156,6 +156,8 @@ macro_rules! scaled {
 // Tiny marks beside other text only (a menu button's access key, counts and sort numbers);
 // everything else reads at 12 px or more, key labels too (`components::Keycap`).
 scaled!(fs_11, 11.);
+// A file type's badge on an icon (DOCX, PDF): read at a glance, never as text to read.
+scaled!(fs_badge, 9.);
 // Secondary text: dates, types, sizes, captions, hints; a panel's labels.
 scaled!(fs_12, 12.);
 // Dense body: card headings, Properties' labels, the corner cards' text.
@@ -1549,6 +1551,26 @@ pub fn wash_strong() -> Rgba {
 pub fn signal() -> Rgba {
     accent(0).unwrap_or_else(|| p().signal)
 }
+/// The colour of the badge a file of type `extension` shows on its icon, so the type reads even
+/// with extensions hidden (docs/fork/ROADMAP.md): documents in their programs' colours, PDF red,
+/// the old Office formats gray so they tell apart from the new. `None`: no badge.
+pub fn type_badge(extension: &str) -> Option<Rgba> {
+    let color = match extension.to_ascii_lowercase().as_str() {
+        "docx" | "docm" | "dotx" | "odt" | "rtf" => 0x2b5cb8,
+        "xlsx" | "xlsm" | "xlsb" | "csv" | "ods" => 0x1e7b45,
+        "pptx" | "pptm" | "ppsx" | "odp" => 0xc44b1c,
+        "pdf" => 0xc23a2b,
+        "doc" | "dot" | "xls" | "xlt" | "ppt" | "pps" => 0x6b7280,
+        _ => return None,
+    };
+    Some(hex(color))
+}
+
+/// Text on a [`type_badge`]: white, on every badge colour.
+pub fn type_badge_text() -> Rgba {
+    hex(0xffffff)
+}
+
 /// A label on the desktop, over the wallpaper: white, as the shell draws it, whatever the theme.
 pub fn desk_label() -> Rgba {
     Rgba {
