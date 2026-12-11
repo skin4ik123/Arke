@@ -214,6 +214,15 @@ pub fn drag_object_out(
     // SAFETY: SHDoDragDrop runs on the UI thread, which is OLE-initialized.
     let effect = unsafe { SHDoDragDrop(None, data, &source, effects) }?;
     if returned.get() {
+        // Arke's drag goes on: it takes the mouse back, so it still sees the pointer when it
+        // goes on over another program's window on top of Arke (the one it was dragged to over
+        // the taskbar) and hands the drag out again there, and sees the release. Without it,
+        // the pointer over that window reached nobody, and the drop went nowhere (#1261).
+        // SAFETY: home is a window of this thread; a button is down, so the capture holds over
+        // other programs' windows too.
+        unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(home);
+        }
         return Ok(Some(DragOutcome::Returned));
     }
     Ok(if effect.0 & DROPEFFECT_MOVE.0 != 0 {
@@ -528,6 +537,8 @@ mod drag_source {
         seen_down: Cell<bool>,
         /// The pointer has been seen off Arke in this drag.
         been_away: Cell<bool>,
+        /// Windows has asked whether to go on at least once (for the log).
+        asked: Cell<bool>,
     }
 
     impl ReturnAware {
@@ -538,6 +549,7 @@ mod drag_source {
                 after_lost_press,
                 seen_down: Cell::new(false),
                 been_away: Cell::new(false),
+                asked: Cell::new(false),
             }
         }
 
@@ -605,7 +617,21 @@ mod drag_source {
                 return DRAGDROP_S_CANCEL;
             }
             let down = keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0) != 0;
-            match self.answer(down, || self.cursor_home()) {
+            let (asked, away) = (self.asked.replace(true), self.been_away.get());
+            if !asked {
+                log::info!(
+                    "drag out: first asked ({})",
+                    super::cursor_window_note(self.home)
+                );
+            }
+            let answer = self.answer(down, || self.cursor_home());
+            if !away && self.been_away.get() {
+                log::info!(
+                    "drag out: off Arke ({})",
+                    super::cursor_window_note(self.home)
+                );
+            }
+            match answer {
                 Answer::Drop => DRAGDROP_S_DROP,
                 Answer::Cancel => DRAGDROP_S_CANCEL,
                 Answer::Home => {
