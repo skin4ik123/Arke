@@ -101,18 +101,18 @@ function Interact([string]$prefix) {
     [System.Windows.Forms.SendKeys]::SendWait("Renamed $prefix{ENTER}"); Start-Sleep -Milliseconds 1800
     Shot "$prefix-renamed"
     [Input]::Click(600, 640); Start-Sleep -Milliseconds 400
-    # Drag the second item to the middle of the screen and let go there.
+    # Drag the second item to empty space (clear of the dialog a runner may show) and let go.
     [Input]::SetCursorPos(39, 132) | Out-Null; Start-Sleep -Milliseconds 200
     [Input]::Down()
-    foreach ($step in 1..12) { [Input]::SetCursorPos(39 + 30 * $step, 132 + 20 * $step) | Out-Null; Start-Sleep -Milliseconds 40 }
+    foreach ($step in 1..12) { [Input]::SetCursorPos(39 + 18 * $step, 132 + 9 * $step) | Out-Null; Start-Sleep -Milliseconds 40 }
     Start-Sleep -Milliseconds 300
     Shot "$prefix-dragging"
     [Input]::Up(); Start-Sleep -Milliseconds 1500
     Shot "$prefix-dropped"
     # And back where it was, so the next desktop starts from the same layout.
-    [Input]::SetCursorPos(399, 372) | Out-Null; Start-Sleep -Milliseconds 200
+    [Input]::SetCursorPos(255, 240) | Out-Null; Start-Sleep -Milliseconds 200
     [Input]::Down()
-    foreach ($step in 1..12) { [Input]::SetCursorPos(399 - 30 * $step, 372 - 20 * $step) | Out-Null; Start-Sleep -Milliseconds 40 }
+    foreach ($step in 1..12) { [Input]::SetCursorPos(255 - 18 * $step, 240 - 9 * $step) | Out-Null; Start-Sleep -Milliseconds 40 }
     Start-Sleep -Milliseconds 300
     [Input]::Up(); Start-Sleep -Milliseconds 1500
     Shot "$prefix-back"
