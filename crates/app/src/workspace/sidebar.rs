@@ -1054,8 +1054,9 @@ impl Workspace {
     }
 }
 
-/// Highlight for the current location (favorite tile, tab): a paper surface (the selection's
-/// wash when the frame is the paper already, #576). Background and border are drawn on this
+/// Highlight for the current location (favorite tile, tab): a paper surface, lifted a little in
+/// the dark theme so it stands out from the frame (#1150); the selection's wash when the frame
+/// is the paper already (#576). Background and border are drawn on this
 /// layer, text above it. The tab or folder changes at once; the highlight travels to it
 /// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
 fn here_layer() -> AnyElement {
@@ -1069,7 +1070,7 @@ fn here_layer() -> AnyElement {
         // The outline goes inside: a shadow outside is cut off where a tile or a row touches the
         // edge of the scrolling sidebar (#220).
         .border_1()
-        .border_color(theme::line())
+        .border_color(theme::here_line())
         .into_any_element()
 }
 
@@ -1077,7 +1078,7 @@ fn here_layer() -> AnyElement {
 fn here_look() -> crate::motion::Look {
     crate::motion::Look {
         fill: theme::here_fill(),
-        line: Some(theme::line()),
+        line: Some(theme::here_line()),
         radius: theme::r_8(),
     }
 }

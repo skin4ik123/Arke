@@ -1324,12 +1324,34 @@ pub fn frame_solid() -> Rgba {
 
 /// The highlight of the current place in the sidebar (a favorite tile, the active tab): the
 /// paper, as if the list showed through, or the neutral selection when the frame is the paper
-/// already and the paper wouldn't show on it.
+/// already and the paper wouldn't show on it. In the dark theme the paper is only a step above
+/// the frame, so the active tab hardly stood out from the others (#1150): it is lifted a little
+/// toward the ink ([`HERE_LIFT_DARK`]), about as far as the selection is from the paper.
 pub fn here_fill() -> Rgba {
     if frame_is_paper() {
-        selection()
+        return selection();
+    }
+    let paper = paper();
+    if !is_dark() {
+        return paper;
+    }
+    Rgba {
+        a: paper.a,
+        ..mix(paper, p().ink, HERE_LIFT_DARK)
+    }
+}
+
+/// How far [`here_fill`] moves from the paper toward the ink in the dark theme: the near-black
+/// paper #18191b becomes #252628, the gray one's #272727 #353535 (the overlay's gray).
+const HERE_LIFT_DARK: f32 = 0.07;
+
+/// The edge of [`here_fill`]: the hairline in the light theme; a little stronger in the dark one
+/// (12% ink, the hairline's 8%), so the active tab's outline shows on the dark frame (#1150).
+pub fn here_line() -> Rgba {
+    if is_dark() {
+        alpha(p().ink, 0.12)
     } else {
-        paper()
+        line()
     }
 }
 
