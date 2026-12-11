@@ -1,15 +1,16 @@
 //! The programs pinned to Windows' taskbar, for Arke's to show in the same order: the shortcuts in
 //! `User Pinned\TaskBar`, ordered as the taskbar keeps them (its `Taskband\Favorites` record).
+//! Pinning from Arke's taskbar adds a shortcut there, and unpinning takes one away.
 
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{IShellLinkW, SHParseDisplayName, ShellLink};
 use windows::core::{Interface as _, PCWSTR, w};
 
 use crate::windows::fileops::Com;
@@ -132,6 +133,141 @@ fn favorites() -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// Pins an app to the taskbar, as Windows does: its Start menu shortcut (the one that starts
+/// `program` or carries `model_id`) is copied to `User Pinned\TaskBar`. An app with none gets a
+/// shortcut of its own named `name`: to `program`, carrying `model_id` so the app's windows group
+/// under it, or, for a Store app (a `model_id` with `!`, or no program), to the app itself. The
+/// new shortcut, or why there is none. Windows' own taskbar keeps a record of what it shows, so a
+/// pin made here shows on Arke's. Background thread.
+pub fn pin(name: &str, program: Option<&Path>, model_id: Option<&str>) -> Result<PathBuf, String> {
+    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA isn't set")?;
+    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
+    std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
+    let _com = Com::init().map_err(|err| err.to_string())?;
+    let store_app = model_id.is_some_and(|id| id.contains('!')) || program.is_none();
+    if !store_app && let Some(found) = start_menu_link(program, model_id) {
+        let to = free_name(&folder, &name_of(&found));
+        std::fs::copy(&found, &to).map_err(|err| err.to_string())?;
+        return Ok(to);
+    }
+    let to = free_name(&folder, &file_safe(name));
+    write_link(&to, if store_app { None } else { program }, model_id)
+        .map_err(|err| err.to_string())?;
+    Ok(to)
+}
+
+/// Takes the pin `link` away: deletes its shortcut, which must be one in `User Pinned\TaskBar`.
+pub fn unpin(link: &Path) -> Result<(), String> {
+    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA isn't set")?;
+    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
+    if link.parent() != Some(folder.as_path())
+        || !link
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+    {
+        return Err(format!("{} isn't a pin", link.display()));
+    }
+    std::fs::remove_file(link).map_err(|err| err.to_string())
+}
+
+/// The Start menu shortcut (the user's, then everyone's) that starts the app `program` or
+/// `model_id` names, as [`starts_app`] tells.
+fn start_menu_link(program: Option<&Path>, model_id: Option<&str>) -> Option<PathBuf> {
+    let programs = |var: &str| {
+        std::env::var_os(var).map(|dir| {
+            Path::new(&dir)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs")
+        })
+    };
+    [programs("APPDATA"), programs("ProgramData")]
+        .into_iter()
+        .flatten()
+        .flat_map(|folder| crate::windows::app_id::shortcuts_in(&folder, true))
+        .find(|link| read_pin(link).is_some_and(|pin| starts_app(&pin, program, model_id)))
+}
+
+/// Whether the shortcut `pin` starts the app: the same AppUserModelID where both have one, else
+/// the same program (as the taskbar groups windows under pins).
+fn starts_app(pin: &Pin, program: Option<&Path>, model_id: Option<&str>) -> bool {
+    match (pin.model_id.as_deref(), model_id) {
+        (Some(pin_id), Some(id)) => pin_id.eq_ignore_ascii_case(id),
+        _ => matches!((&pin.target, program), (Some(target), Some(program))
+            if arke_core::path::same(target, program)),
+    }
+}
+
+/// `name` as a shortcut's file name: characters a file name can't have become `_`.
+fn file_safe(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = name.trim().trim_end_matches('.').trim();
+    if name.is_empty() {
+        "Program".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// `folder\name.lnk`, or `name (2).lnk`… when that is taken.
+fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let mut at = folder.join(format!("{name}.lnk"));
+    let mut n = 2;
+    while at.exists() {
+        at = folder.join(format!("{name} ({n}).lnk"));
+        n += 1;
+    }
+    at
+}
+
+/// Writes the shortcut `to`: starting `program`, or else the Store app `model_id`; carrying
+/// `model_id` when there is one. COM is initialized on this thread.
+fn write_link(
+    to: &Path,
+    program: Option<&Path>,
+    model_id: Option<&str>,
+) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::E_INVALIDARG;
+    // SAFETY: COM is initialized (the caller's word); ShellLink is Windows' own component.
+    let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
+    match (program, model_id) {
+        (Some(program), _) => {
+            let program = arke_core::wide(program.as_os_str());
+            // SAFETY: a COM call on the link; `program` is NUL-terminated and outlives it.
+            unsafe { link.SetPath(PCWSTR(program.as_ptr())) }?;
+        }
+        (None, Some(id)) if crate::windows::desk::tasks::is_model_id(id) => {
+            let name = windows::core::HSTRING::from(format!("shell:AppsFolder\\{id}"));
+            let mut list = std::ptr::null_mut();
+            // SAFETY: `name` is NUL-terminated; `list` is a valid out pointer.
+            unsafe { SHParseDisplayName(&name, None, &raw mut list, 0, None) }?;
+            // SAFETY: a COM call on the link; `list` is the ID list just parsed.
+            let set = unsafe { link.SetIDList(list) };
+            // SAFETY: the list was allocated for this function and isn't used after this.
+            unsafe { CoTaskMemFree(Some(list.cast_const().cast())) };
+            set?;
+        }
+        _ => return Err(E_INVALIDARG.into()),
+    }
+    if let Some(id) = model_id {
+        crate::windows::app_id::set_for_link(&link, id)?;
+    }
+    let file: IPersistFile = link.cast()?;
+    let path = arke_core::wide(to.as_os_str());
+    // SAFETY: a COM call on the link; `path` is NUL-terminated and outlives it.
+    unsafe { file.Save(PCWSTR(path.as_ptr()), true) }
+}
+
 fn name_of(link: &Path) -> String {
     link.file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
@@ -175,6 +311,42 @@ fn read_pin(link: &Path) -> Option<Pin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pin_is_named_as_a_file_can_be() {
+        assert_eq!(file_safe("Word"), "Word");
+        assert_eq!(file_safe("a/b: c?"), "a_b_ c_");
+        assert_eq!(file_safe("  name. "), "name");
+        assert_eq!(file_safe("..."), "Program");
+    }
+
+    #[test]
+    fn a_start_menu_shortcut_starts_the_app_by_id_or_program() {
+        let pin = |target: Option<&str>, id: Option<&str>| Pin {
+            link: PathBuf::from("x.lnk"),
+            name: "x".into(),
+            target: target.map(PathBuf::from),
+            model_id: id.map(String::from),
+        };
+        let word = Path::new(r"C:\Office\WINWORD.EXE");
+        assert!(starts_app(
+            &pin(Some(r"C:\Office\winword.exe"), None),
+            Some(word),
+            None
+        ));
+        assert!(starts_app(
+            &pin(None, Some("Office.Word")),
+            None,
+            Some("office.word")
+        ));
+        // Two ids that differ: other apps, whatever they start.
+        assert!(!starts_app(
+            &pin(Some(r"C:\Office\WINWORD.EXE"), Some("Other")),
+            Some(word),
+            Some("Office.Word")
+        ));
+        assert!(!starts_app(&pin(None, None), Some(word), None));
+    }
 
     fn utf16(text: &str) -> Vec<u8> {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()

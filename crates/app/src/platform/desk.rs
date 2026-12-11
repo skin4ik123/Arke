@@ -10,7 +10,7 @@ pub(crate) use arke_platform::windows::desk::bar::{
     Edge, Strip, hide_native, hold_native_hidden, let_native_go, restore_native,
 };
 pub(crate) use arke_platform::windows::desk::clock::{ClockFace, clock_face};
-pub(crate) use arke_platform::windows::desk::pins::{Pin, pins, pins_stamp};
+pub(crate) use arke_platform::windows::desk::pins::{Pin, pin, pins, pins_stamp, unpin};
 pub(crate) use arke_platform::windows::desk::previews::{Preview, fit as fit_preview};
 pub(crate) use arke_platform::windows::desk::screens::{
     Half, Screen, keep_bar_on_top, place_bar, screen_at_pointer, screen_of_window, screens, snap,

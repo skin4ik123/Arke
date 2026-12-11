@@ -11,7 +11,7 @@ use gpui::{Context, RenderImage, Task};
 
 use super::groups::{Group, GroupKey, groups};
 use crate::platform::desk::{
-    self as shell_desk, ClockFace, Pin, Status, TaskEvent, TaskWindow, TrayIcon, TrayIconId,
+    self as shell_desk, AppId, ClockFace, Pin, Status, TaskEvent, TaskWindow, TrayIcon, TrayIconId,
 };
 use crate::platform::types::WindowRef;
 
@@ -382,17 +382,7 @@ impl Tasks {
                     })
                     .await;
                 if let Some((now, pins)) = read {
-                    let Ok(()) = this.update(cx, |this, cx| {
-                        this.pins_read = true;
-                        this.pins_seen = now;
-                        if this.pins != pins {
-                            this.pins = pins;
-                            // A pin's icon is its shortcut's: read again with the new pins.
-                            this.asked.retain(|key| !matches!(key, GroupKey::Pin(_)));
-                            this.icons.retain(|key, _| !matches!(key, GroupKey::Pin(_)));
-                            this.regroup(cx);
-                        }
-                    }) else {
+                    let Ok(()) = this.update(cx, |this, cx| this.take_pins(now, pins, cx)) else {
                         break;
                     };
                 }
@@ -400,6 +390,77 @@ impl Tasks {
             }
         })
     }
+
+    /// The pins as read when their folder changed last at `now`.
+    fn take_pins(&mut self, now: Option<SystemTime>, pins: Vec<Pin>, cx: &mut Context<Self>) {
+        self.pins_read = true;
+        self.pins_seen = now;
+        if self.pins != pins {
+            self.pins = pins;
+            // A pin's icon is its shortcut's: read again with the new pins.
+            self.asked.retain(|key| !matches!(key, GroupKey::Pin(_)));
+            self.icons.retain(|key, _| !matches!(key, GroupKey::Pin(_)));
+            self.regroup(cx);
+        }
+    }
+
+    /// Pins the button `key`'s app, or takes its pin away, and shows the pins as they are then at
+    /// once (without waiting for the next look at their folder).
+    pub(super) fn toggle_pin(&mut self, key: &GroupKey, cx: &mut Context<Self>) {
+        let Some(group) = self.groups.iter().find(|g| &g.key == key) else {
+            return;
+        };
+        let change = if let Some(pin) = group.pin.and_then(|ix| self.pins.get(ix)) {
+            PinChange::Unpin(pin.link.clone())
+        } else {
+            let Some(first) = self.windows_of(group).next() else {
+                return;
+            };
+            let model_id = match &first.app {
+                Some(AppId::Model(id)) => Some(id.clone()),
+                _ => None,
+            };
+            PinChange::Pin {
+                name: self.name_of(group),
+                program: first.program.clone(),
+                model_id,
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    let done = match change {
+                        PinChange::Pin {
+                            name,
+                            program,
+                            model_id,
+                        } => shell_desk::pin(&name, program.as_deref(), model_id.as_deref())
+                            .map(drop),
+                        PinChange::Unpin(link) => shell_desk::unpin(&link),
+                    };
+                    if let Err(err) = done {
+                        log::warn!("taskbar: the pin didn't change: {err}");
+                    }
+                    (shell_desk::pins_stamp(), shell_desk::pins())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.take_pins(read.0, read.1, cx));
+        })
+        .detach();
+    }
+}
+
+/// A pin to add or take away ([`Tasks::toggle_pin`]).
+enum PinChange {
+    /// Pin an app by its program and AppUserModelID.
+    Pin {
+        name: String,
+        program: Option<PathBuf>,
+        model_id: Option<String>,
+    },
+    /// Take the pin with this shortcut away.
+    Unpin(PathBuf),
 }
 
 impl Tasks {

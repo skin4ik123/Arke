@@ -280,6 +280,8 @@ enum Act {
     Run(&'static str, String),
     /// A click on a notification area icon, at a point of the screen.
     Tray(TrayIconId, TrayClick, (i32, i32)),
+    /// Pin the button's app to the taskbar, or take its pin away.
+    TogglePin(GroupKey),
 }
 
 /// A row of a list over the taskbar.
@@ -580,6 +582,9 @@ impl Bar {
             }
             Act::TaskManager => run_program("taskmgr.exe", String::new(), cx),
             Act::Run(program, arguments) => run_program(program, arguments, cx),
+            Act::TogglePin(key) => self
+                .tasks
+                .update(cx, |tasks, cx| tasks.toggle_pin(&key, cx)),
             Act::Open(target) => {
                 cx.background_executor()
                     .spawn(async move {
@@ -753,6 +758,25 @@ impl Bar {
                 act: Act::Launch(key.clone()),
                 closes: None,
             }];
+            // A pinned button can be unpinned; an app's can be pinned (a window whose program
+            // couldn't be read can't).
+            let pinned = group.pin.is_some();
+            if pinned || matches!(key, GroupKey::App(_)) {
+                rows.push(Row::Item {
+                    label: if pinned {
+                        t!("taskbar.unpin")
+                    } else {
+                        t!("taskbar.pin")
+                    }
+                    .into(),
+                    glyph: Some(Icon::Pin),
+                    image: None,
+                    bold: false,
+                    lit: false,
+                    act: Act::TogglePin(key.clone()),
+                    closes: None,
+                });
+            }
             if !windows.is_empty() {
                 rows.push(Row::Line);
                 let label = if windows.len() == 1 {
