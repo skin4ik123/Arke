@@ -1564,7 +1564,89 @@ pub fn desk_label_shadow() -> Rgba {
         r: 0.,
         g: 0.,
         b: 0.,
-        a: 0.7,
+        a: 0.4,
+    }
+}
+/// A desktop item under the pointer: a faint light wash with a lighter edge, as the shell's.
+pub fn desk_hover() -> Rgba {
+    Rgba {
+        r: 1.,
+        g: 1.,
+        b: 1.,
+        a: 0.12,
+    }
+}
+/// The edge of [`desk_hover`].
+pub fn desk_hover_edge() -> Rgba {
+    Rgba {
+        r: 1.,
+        g: 1.,
+        b: 1.,
+        a: 0.26,
+    }
+}
+/// A selected desktop item: the shell's translucent blue while the desktop has the keyboard, a
+/// light wash when it doesn't.
+pub fn desk_selected(focused: bool) -> Rgba {
+    if focused {
+        Rgba {
+            r: 0.40,
+            g: 0.66,
+            b: 1.,
+            a: 0.40,
+        }
+    } else {
+        Rgba {
+            r: 1.,
+            g: 1.,
+            b: 1.,
+            a: 0.20,
+        }
+    }
+}
+/// The edge of [`desk_selected`].
+pub fn desk_selected_edge(focused: bool) -> Rgba {
+    if focused {
+        Rgba {
+            r: 0.60,
+            g: 0.80,
+            b: 1.,
+            a: 0.75,
+        }
+    } else {
+        Rgba {
+            r: 1.,
+            g: 1.,
+            b: 1.,
+            a: 0.32,
+        }
+    }
+}
+/// The marquee drawn on the desktop: the shell's translucent blue with a solid edge.
+pub fn desk_marquee() -> Rgba {
+    Rgba {
+        r: 0.20,
+        g: 0.60,
+        b: 1.,
+        a: 0.30,
+    }
+}
+/// The edge of [`desk_marquee`].
+pub fn desk_marquee_edge() -> Rgba {
+    Rgba {
+        r: 0.20,
+        g: 0.60,
+        b: 1.,
+        a: 1.,
+    }
+}
+/// The ring of the item the arrow keys are on, once keys were used: light, as on the wallpaper.
+pub fn desk_keyboard_ring() -> Rgba {
+    Rgba {
+        r: 1.,
+        g: 1.,
+        b: 1.,
+        a: 0.70,
     }
 }
 /// How strong the accent's wash of a selected row is (the palette's, or the one worked out for
