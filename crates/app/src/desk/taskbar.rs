@@ -43,6 +43,13 @@ const TILE_W: f32 = 44.;
 const TILE_H: f32 = 40.;
 const TILE_ICON: f32 = 24.;
 
+/// Up to how many windows an app's list shows their pictures.
+const PREVIEWS_UP_TO: usize = 4;
+
+/// A window's picture's room in the list.
+const PREVIEW_W: f32 = 236.;
+const PREVIEW_H: f32 = 132.;
+
 /// How many notification area icons show on the bar; the rest are listed under "^".
 const TRAY_INLINE: usize = 8;
 
@@ -207,6 +214,8 @@ enum Act {
 #[derive(Clone)]
 enum Row {
     Line,
+    /// A window's live picture, under its title.
+    Preview(WindowRef),
     Item {
         label: SharedString,
         glyph: Option<Icon>,
@@ -234,11 +243,16 @@ struct List {
     window: ListWindow,
     group: crate::popup::Group,
     closing: Option<Task<()>>,
+    /// The windows' live pictures, made once the list's window is there.
+    previews: Previews,
     _closes_with: Vec<Subscription>,
 }
 
 /// Where each button was drawn in its bar's window.
 type Drawn = Rc<RefCell<Vec<(GroupKey, Bounds<gpui::Pixels>)>>>;
+
+/// The live pictures of a list's windows, by window.
+type Previews = Rc<RefCell<Vec<(WindowRef, shell_desk::Preview)>>>;
 
 /// Where each notification area icon was drawn, in physical screen pixels: left, top, right,
 /// bottom.
@@ -601,20 +615,25 @@ impl Bar {
             return Vec::new();
         };
         let image = tasks.icon(key);
+        // Pictures of the windows while they fit one above another; titles only past that.
+        let previews = group.windows.len() <= PREVIEWS_UP_TO;
         tasks
             .windows_of(group)
-            .map(|w| Row::Item {
-                label: if w.title.is_empty() {
-                    tasks.name_of(group).into()
-                } else {
-                    w.title.clone().into()
-                },
-                glyph: image.is_none().then_some(Icon::Window),
-                image: image.clone(),
-                bold: false,
-                lit: tasks.active == Some(w.window),
-                act: Act::Bring(w.window),
-                closes: Some(w.window),
+            .flat_map(|w| {
+                let title = Row::Item {
+                    label: if w.title.is_empty() {
+                        tasks.name_of(group).into()
+                    } else {
+                        w.title.clone().into()
+                    },
+                    glyph: image.is_none().then_some(Icon::Window),
+                    image: image.clone(),
+                    bold: false,
+                    lit: tasks.active == Some(w.window),
+                    act: Act::Bring(w.window),
+                    closes: Some(w.window),
+                };
+                std::iter::once(title).chain(previews.then_some(Row::Preview(w.window)))
             })
             .collect()
     }
@@ -766,6 +785,7 @@ impl Bar {
             window: ListWindow::Wanted,
             group: crate::popup::Group::default(),
             closing: None,
+            previews: Rc::default(),
             _closes_with: closes_with,
         });
         cx.notify();
@@ -804,6 +824,11 @@ impl Bar {
             self.close_list(cx);
         } else if let Some(list) = self.list.as_mut() {
             list.rows = rows;
+            // A window that went takes its picture with it.
+            let rows = &list.rows;
+            list.previews
+                .borrow_mut()
+                .retain(|(w, _)| rows.iter().any(|r| matches!(r, Row::Preview(p) if p == w)));
             list.group.refresh(cx);
         }
     }
@@ -828,8 +853,9 @@ impl Bar {
         App::defer(cx, move |cx| {
             let content: crate::popup::Content = {
                 let this = this.clone();
-                Rc::new(move |max_h, _, cx| {
-                    this.update(cx, |this, cx| this.list_panel(serial, max_h, cx))
+                Rc::new(move |max_h, window, cx| {
+                    let popup = crate::shell::window_ref(window);
+                    this.update(cx, |this, cx| this.list_panel(serial, max_h, popup, cx))
                         .ok()
                         .flatten()
                 })
@@ -858,18 +884,32 @@ impl Bar {
         &mut self,
         serial: u64,
         max_h: gpui::Pixels,
+        popup: Option<WindowRef>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let list = self.list.as_ref().filter(|l| l.serial == serial)?;
+        // The windows' pictures, drawn into the list's window once it is there.
+        if let Some(popup) = popup {
+            let mut previews = list.previews.borrow_mut();
+            for row in &list.rows {
+                if let Row::Preview(source) = row
+                    && !previews.iter().any(|(w, _)| w == source)
+                    && let Some(preview) = shell_desk::Preview::new(popup, *source)
+                {
+                    previews.push((*source, preview));
+                }
+            }
+        }
         let marks = list.rows.iter().any(|r| match r {
             Row::Item { glyph, image, .. } => glyph.is_some() || image.is_some(),
-            Row::Line => false,
+            Row::Line | Row::Preview(_) => false,
         });
+        let previews = Rc::clone(&list.previews);
         let rows: Vec<AnyElement> = list
             .rows
             .iter()
             .enumerate()
-            .map(|(ix, row)| Self::list_row(row, ix, marks, cx))
+            .map(|(ix, row)| Self::list_row(row, ix, marks, &previews, cx))
             .collect();
         Some(
             div()
@@ -914,8 +954,53 @@ impl Bar {
         )
     }
 
-    fn list_row(row: &Row, ix: usize, marks: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn list_row(
+        row: &Row,
+        ix: usize,
+        marks: bool,
+        previews: &Previews,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match row {
+            Row::Preview(source) => {
+                let (source, previews) = (*source, Rc::clone(previews));
+                div()
+                    .id(("taskbar-list-preview", ix))
+                    .mx(theme::s_8())
+                    .mb(theme::s_6())
+                    .w(px(PREVIEW_W))
+                    .h(px(PREVIEW_H))
+                    .rounded(theme::r_8())
+                    .bg(theme::wash())
+                    .child(
+                        gpui::canvas(
+                            move |bounds, window, _| {
+                                let scale = window.scale_factor();
+                                let at = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
+                                let room = (
+                                    at(bounds.origin.x),
+                                    at(bounds.origin.y),
+                                    at(bounds.origin.x + bounds.size.width),
+                                    at(bounds.origin.y + bounds.size.height),
+                                );
+                                if let Some((_, preview)) =
+                                    previews.borrow().iter().find(|(w, _)| *w == source)
+                                {
+                                    let place = preview
+                                        .source_size()
+                                        .map(|size| shell_desk::fit_preview(size, room));
+                                    preview.show(place);
+                                }
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .size_full(),
+                    )
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.run(Act::Bring(source), cx);
+                    }))
+                    .into_any_element()
+            }
             Row::Line => div()
                 .h(px(1.))
                 .my(theme::s_4())
