@@ -261,3 +261,51 @@ function Run-Shell([string]$name) {
     Start-Process $Exe -ArgumentList "--restore-taskbar" -Wait
 }
 Run-Shell "6-prostor"
+
+# Prostor ending without quitting (a crash, Task Manager): the taskbar's process, started for a
+# stand-in host, must put Windows' taskbar back by itself and end. The host is killed outright.
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class NativeBar {
+    delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h, string s);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint m, ref APPBARDATA d);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] struct APPBARDATA { public uint cbSize; public IntPtr hWnd; public uint uCallbackMessage; public uint uEdge; public RECT rc; public IntPtr lParam; }
+    static IntPtr Find() {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            var s = new StringBuilder(64); GetClassName(h, s, 64);
+            if (s.ToString() == "Shell_TrayWnd" && GetProp(h, "ArkeTaskbarTray") == IntPtr.Zero) { found = h; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static string State() {
+        var h = Find();
+        var d = new APPBARDATA(); d.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA)); d.hWnd = h;
+        var state = (uint)SHAppBarMessage(4, ref d);
+        return "visible=" + IsWindowVisible(h) + " autohide=" + ((state & 1) != 0);
+    }
+}
+"@
+function Run-HostEnd([string]$name) {
+    $report = Join-Path $Out "$name.txt"
+    "at start: $([NativeBar]::State())" | Set-Content $report
+    $host_ = Start-Process powershell -ArgumentList "-NoProfile", "-Command", "Start-Sleep 600" -WindowStyle Hidden -PassThru
+    $desk = Start-Process $Exe -ArgumentList "--desk", "taskbar", "host=$($host_.Id)" -PassThru
+    Start-Sleep -Seconds 12
+    "with Prostor's taskbar: $([NativeBar]::State())" | Add-Content $report
+    Stop-Process $host_ -Force
+    Start-Sleep -Seconds 5
+    "after the host was killed: $([NativeBar]::State()) desk-ended=$($desk.HasExited)" | Add-Content $report
+    Shot $name
+    if (-not $desk.HasExited) { Stop-Process $desk -Force }
+    Start-Process $Exe -ArgumentList "--restore-taskbar" -Wait
+}
+Run-HostEnd "7-host-end"

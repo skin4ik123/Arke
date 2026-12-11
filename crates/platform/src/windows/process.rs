@@ -471,6 +471,29 @@ pub fn wait_for_process(pid: u32, timeout: std::time::Duration) {
     }
 }
 
+/// Calls `then` on a thread of its own once the process `pid` ends, however it ends. False, with
+/// nothing watched, when that process can't be waited for (it is gone already, or isn't there).
+pub fn when_process_ends(pid: u32, then: impl FnOnce() + Send + 'static) -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Threading::{
+        INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    // SAFETY: only requests wait access; no pointers.
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+        return false;
+    };
+    // Handles aren't Send: the thread takes it over as a raw value.
+    let raw = handle.0 as isize;
+    crate::spawn_thread("process-end", move || {
+        // SAFETY: OpenProcess returned this handle above and only this thread holds it now.
+        let handle = unsafe { Owned::new(HANDLE(raw as *mut _)) };
+        // SAFETY: `handle` is open with wait access.
+        let _ = unsafe { WaitForSingleObject(*handle, INFINITE) };
+        then();
+    });
+    true
+}
+
 /// This thread at background priority: CPU, disk and memory.
 pub fn set_thread_background_priority() -> Result<(), impl std::fmt::Display> {
     use windows::Win32::System::Threading::{

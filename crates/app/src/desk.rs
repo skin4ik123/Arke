@@ -40,6 +40,20 @@ use pick::{Pick, Way};
 /// The argument that starts the desktop's process.
 pub(crate) const ARG: &str = "--desk";
 
+/// The word after [`ARG`] naming the resident Prostor's process that started this one
+/// (`host=<pid>`, from `desk_host.rs`).
+const HOST: &str = "host=";
+
+/// The word after [`ARG`] naming the process `pid` as the one that started the desktop's.
+pub(crate) fn host_word(pid: u32) -> String {
+    format!("{HOST}{pid}")
+}
+
+/// The process that started the desktop's, as `words` (after [`ARG`]) name it.
+pub(crate) fn host_of(words: &[String]) -> Option<u32> {
+    words.iter().find_map(|w| w.strip_prefix(HOST)?.parse().ok())
+}
+
 /// What the desktop's process draws: Arke's desktop, its taskbar, or both. Named after [`ARG`]
 /// (`--desk desktop taskbar`); `--desk` alone is the desktop, as before there was a taskbar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,7 +68,7 @@ impl Parts {
 
     /// The parts named by the words after [`ARG`].
     pub(crate) fn from_words(words: &[String]) -> Self {
-        if words.is_empty() {
+        if words.iter().all(|w| w.starts_with(HOST)) {
             return Self {
                 desktop: true,
                 taskbar: false,
@@ -101,6 +115,12 @@ const KEYBOARD_CHECK: Duration = Duration::from_millis(300);
 /// the process is ended.
 pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
     let parts = Parts::from_words(words);
+    if let Some(host) = host_of(words)
+        && !end_with_host(host)
+    {
+        log::warn!("desktop: the process that started it is gone already");
+        return std::process::ExitCode::FAILURE;
+    }
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     // Started with Windows, the shell may not have made its desktop yet.
@@ -123,6 +143,19 @@ pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
         follow_changes(current, view.is_some(), bars, cx);
     });
     std::process::ExitCode::SUCCESS
+}
+
+/// Ends this process when the resident Prostor's (`host`) ends, however that one ends: a crash or
+/// Task Manager leaves it no time to put Windows' taskbar back, so this process does that first.
+/// (Quitting Prostor ends this process itself, then puts the taskbar back: `desk_host.rs`.) False
+/// when `host` can't be waited for.
+fn end_with_host(host: u32) -> bool {
+    crate::platform::sys::when_process_ends(host, || {
+        crate::platform::desk::let_native_go();
+        crate::desk_host::give_taskbar_back();
+        log::info!("desktop: Prostor ended; Windows' taskbar is back");
+        std::process::exit(0);
+    })
 }
 
 /// How often the settings file is looked at for a changed look (Arke's other processes write it).

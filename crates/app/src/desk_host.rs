@@ -2,9 +2,10 @@
 //! taskbar`, `desk.rs`) while Settings › Integration › "Arke's desktop" or "Arke's taskbar" is on:
 //! it starts the process with the parts that are on, starts it again when it ends on its own
 //! (after a pause that grows while it keeps ending soon after starting), starts it anew when the
-//! parts change, and ends it when both go off. A job ends it with Arke however Arke ends, and
-//! Windows' own desktop shows again then, as it does whenever the desktop's process is gone;
-//! Windows' taskbar is put back here (`give_taskbar_back`).
+//! parts change, and ends it when both go off. Quitting Prostor ends it first and then puts
+//! Windows' taskbar back (`give_taskbar_back`); when Prostor ends any other way (a crash, Task
+//! Manager) the desktop's process sees it, puts the taskbar back itself and ends (`desk.rs`).
+//! Windows' own desktop shows again whenever the desktop's process is gone.
 //!
 //! The desktop runs in a process of its own rather than as a window of the resident one: the
 //! resident Arke goes by whether it has windows open (background priority, quiet updates,
@@ -198,18 +199,19 @@ fn run(wanted: &flume::Receiver<Parts>, shared: &Running) {
     }
 }
 
-/// Starts this exe as the desktop's process drawing `parts`, in the job that ends it with Arke.
+/// Starts this exe as the desktop's process drawing `parts`. It ends itself when this process
+/// ends, after it put Windows' taskbar back: a job that ended it with this one would leave the
+/// taskbar hidden after a crash.
 fn start(parts: Parts) -> std::io::Result<Child> {
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg(crate::desk::ARG)
         .args(parts.words())
+        .arg(crate::desk::host_word(std::process::id()))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let child = command.spawn()?;
-    crate::platform::sys::end_with_arke(&child);
-    Ok(child)
+    command.spawn()
 }
 
 #[cfg(test)]
@@ -240,6 +242,24 @@ mod tests {
             }
         );
         assert!(!Parts::default().any());
+        // The host's word names no part.
+        let hosted: Vec<String> = vec!["taskbar".into(), crate::desk::host_word(42)];
+        assert_eq!(
+            Parts::from_words(&hosted),
+            Parts {
+                desktop: false,
+                taskbar: true
+            }
+        );
+        assert_eq!(crate::desk::host_of(&hosted), Some(42));
+        assert_eq!(crate::desk::host_of(&["taskbar".into()]), None);
+        assert_eq!(
+            Parts::from_words(&[crate::desk::host_word(42)]),
+            Parts {
+                desktop: true,
+                taskbar: false
+            }
+        );
     }
 
     #[test]

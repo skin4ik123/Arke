@@ -10,6 +10,7 @@
 //! desktop's process ends, however it ends, and when it starts itself.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::Shell::{
@@ -281,6 +282,16 @@ pub fn hold_native_hidden() {
     });
 }
 
+/// Set once this process lets Windows' taskbars be ([`let_native_go`]): the hook of
+/// [`hold_native_hidden`] stops hiding them.
+static LET_GO: AtomicBool = AtomicBool::new(false);
+
+/// Stops [`hold_native_hidden`] from hiding Windows' taskbars again, before they are put back for
+/// good while this process ends.
+pub fn let_native_go() {
+    LET_GO.store(true, Ordering::SeqCst);
+}
+
 /// A window was shown: hidden again when it is one of Windows' taskbars.
 ///
 /// # Safety
@@ -296,7 +307,7 @@ unsafe extern "system" fn shown(
     _: u32,
 ) {
     use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, OBJID_WINDOW};
-    if object != OBJID_WINDOW.0 || hwnd.is_invalid() {
+    if object != OBJID_WINDOW.0 || hwnd.is_invalid() || LET_GO.load(Ordering::SeqCst) {
         return;
     }
     let mut class = [0u16; 32];
