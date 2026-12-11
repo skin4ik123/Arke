@@ -231,6 +231,8 @@ struct Desk {
     kept_icons: HashMap<String, cache::KeptIcon>,
     /// Writing the cache, a moment after the last change.
     save: Option<gpui::Task<()>>,
+    /// Reading the shell's layout again.
+    reading: Option<gpui::Task<()>>,
     /// The icons' side in physical pixels they were read at.
     icon_px: u32,
     /// Physical pixels per logical one, as last drawn.
@@ -282,6 +284,7 @@ impl Desk {
         let mut this = Self {
             kept_icons,
             save: None,
+            reading: None,
             scale,
             view,
             me,
@@ -488,13 +491,13 @@ impl Desk {
             let stamps = cache::stamps(&shell_desk::desktop_folders());
             Some((layout, view, stamps))
         });
-        cx.spawn(async move |this, cx| {
+        // A newer read replaces one still under way (a copy of many files is one read).
+        self.reading = Some(cx.spawn(async move |this, cx| {
             let Some((layout, view, stamps)) = read.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| this.take_layout(layout, view, stamps, cx));
-        })
-        .detach();
+        }));
     }
 
     /// A layout just read: what [`Self::reload`] describes.

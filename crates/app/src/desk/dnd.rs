@@ -120,7 +120,8 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.release_selects = None;
-        if self.handed_out || !self.shell.covered_at_cursor(self.me) {
+        // Over the desktop (Arke's window is a child of the shell's) the drag stays the desktop's.
+        if self.handed_out || shell_desk::desktop_at_cursor() {
             return;
         }
         let paths: Vec<PathBuf> = event

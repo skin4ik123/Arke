@@ -41,9 +41,9 @@ use windows::Win32::UI::Shell::{
     SHGetKnownFolderPath, SHParseDisplayName, SVSI_POSITIONITEM, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor,
-    GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL, SetForegroundWindow,
-    WINEVENT_OUTOFCONTEXT,
+    ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor, GetClassNameW,
+    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
+    SetForegroundWindow, WINEVENT_OUTOFCONTEXT, WindowFromPoint,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP,
@@ -484,6 +484,29 @@ unsafe extern "system" fn on_focus(
         // input with the shell's.
         let _ = unsafe { SetFocus(Some(HWND(desk as *mut core::ffi::c_void))) };
     }
+}
+
+/// Whether the window under the cursor belongs to the desktop (Arke's or the shell's: Progman,
+/// a WorkerW, the desktop view): a drag there stays the desktop's own, one over any other
+/// program's window is that program's.
+pub fn desktop_at_cursor() -> bool {
+    let mut at = POINT::default();
+    // SAFETY: `at` outlives the call.
+    if unsafe { GetCursorPos(&raw mut at) }.is_err() {
+        return true;
+    }
+    // SAFETY: plain Win32 call.
+    let under = unsafe { WindowFromPoint(at) };
+    if under.is_invalid() {
+        return true;
+    }
+    // SAFETY: as above; `under` is a window WindowFromPoint returned.
+    let root = unsafe { GetAncestor(under, GA_ROOT) };
+    let mut class = [0u16; 64];
+    // SAFETY: `class` outlives the call; its length bounds what is written.
+    let len = unsafe { GetClassNameW(root, &mut class) };
+    let class = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or(0)]);
+    class == "Progman" || class == "WorkerW"
 }
 
 /// Whether `window` has the keyboard now (another window was clicked, Alt+Tab...).
