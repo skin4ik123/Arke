@@ -153,6 +153,11 @@ Start-Sleep -Seconds 4
 Shot "1-shell"
 Interact "1-shell"
 $env:ARKE_DESK_DEBUG = "1"
+# Settings of a copy already set up: the resident Prostor the launcher needs leaves the desktop
+# and taskbar to the ones this script starts, and doesn't add itself to Windows' startup.
+$settingsDir = Join-Path $env:APPDATA "Prostor"
+New-Item -ItemType Directory -Force $settingsDir | Out-Null
+Set-Content (Join-Path $settingsDir "settings.json") '{"own_desktop": false, "own_taskbar": false, "autostart": false, "onboarding_done": true, "expand_more_options": true}'
 Run-Desk "2-arke"
 Shot "3-shell-after"
 
