@@ -18,11 +18,11 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
-    DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FILL, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH,
-    DWPOS_TILE, DesktopWallpaper, FOLDERVIEWMODE, IDesktopWallpaper, IEnumIDList, IFolderView,
-    IFolderView2, IShellBrowser, IShellFolder, IShellView, IShellWindows, SHGDN_FORPARSING,
-    SHGDN_NORMAL, SHGDNF, SID_STopLevelBrowser, SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH,
-    ShellWindows, StrRetToStrW,
+    DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
+    DesktopWallpaper, FOLDERVIEWMODE, IDesktopWallpaper, IEnumIDList, IFolderView, IFolderView2,
+    IShellBrowser, IShellFolder, IShellView, IShellWindows, SHGDN_FORPARSING, SHGDN_NORMAL, SHGDNF,
+    SID_STopLevelBrowser, SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+    StrRetToStrW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP,
@@ -399,6 +399,7 @@ fn to_hwnd(window: WindowRef) -> HWND {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Shell::DWPOS_FILL;
 
     #[test]
     fn wallpaper_positions_map_to_fits() {
