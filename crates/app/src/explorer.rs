@@ -118,6 +118,7 @@ pub(crate) use confirm::{ConfirmButton, ConfirmKeys, confirm_keys};
 pub(crate) use conflicts::Answers;
 #[cfg(test)]
 pub(crate) use conflicts::Choice;
+pub(crate) use marquee::marquee_box;
 pub(crate) use ops::commit_problem;
 pub(crate) use ops::{
     CopyFiles, CutFiles, DeleteFiles, NewFolder, PasteFiles, RedoFileOp, RedoStack, RenameFile,

@@ -1238,19 +1238,11 @@ impl RecycleBin {
             let offset = self.scroll.0.borrow().base_handle.offset();
             let start = marquee.start + offset - origin;
             let end = marquee.current - origin;
-            out.push(
-                div()
-                    .absolute()
-                    .left(start.x.min(end.x))
-                    .top(start.y.min(end.y))
-                    .w((start.x - end.x).abs())
-                    .h((start.y - end.y).abs())
-                    .rounded(theme::r_4())
-                    .bg(theme::signal_wash())
-                    .border_1()
-                    .border_color(theme::signal_line())
-                    .into_any_element(),
-            );
+            out.extend(crate::explorer::marquee_box(
+                start,
+                end,
+                self.list_bounds.get().size,
+            ));
         }
         out
     }

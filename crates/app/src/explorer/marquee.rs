@@ -494,22 +494,41 @@ impl Explorer {
                 point(start.x.max(left), start.y),
                 point(end.x.max(left), end.y),
             );
-            let (x0, y0) = (start.x.min(end.x), start.y.min(end.y));
-            let (w, h) = ((start.x - end.x).abs(), (start.y - end.y).abs());
-            out.push(
-                div()
-                    .absolute()
-                    .left(x0)
-                    .top(y0)
-                    .w(w)
-                    .h(h)
-                    .rounded(theme::r_4())
-                    .bg(theme::signal_wash())
-                    .border_1()
-                    .border_color(theme::signal_line())
-                    .into_any_element(),
-            );
+            out.extend(marquee_box(start, end, self.list_bounds.get().size));
         }
         out
     }
+}
+
+/// The marquee's box from `start` to `end` (relative to the list), cut to the list's `size`: once
+/// the list has scrolled, where the drag started can be far above or below what is shown, and the
+/// box drew over the tabs and the toolbar (#1313). `None` once nothing of it is in view.
+pub(crate) fn marquee_box(
+    start: Point<Pixels>,
+    end: Point<Pixels>,
+    size: gpui::Size<Pixels>,
+) -> Option<AnyElement> {
+    let clamp = |v: Pixels, max: Pixels| v.max(Pixels::ZERO).min(max);
+    let (x0, x1) = (
+        clamp(start.x.min(end.x), size.width),
+        clamp(start.x.max(end.x), size.width),
+    );
+    let (y0, y1) = (
+        clamp(start.y.min(end.y), size.height),
+        clamp(start.y.max(end.y), size.height),
+    );
+    (x1 > x0 && y1 > y0).then(|| {
+        div()
+            .debug_selector(|| "marquee-box".to_owned())
+            .absolute()
+            .left(x0)
+            .top(y0)
+            .w(x1 - x0)
+            .h(y1 - y0)
+            .rounded(theme::r_4())
+            .bg(theme::signal_wash())
+            .border_1()
+            .border_color(theme::signal_line())
+            .into_any_element()
+    })
 }
