@@ -24,12 +24,12 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
-    DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
-    DesktopWallpaper, FOLDERFLAGS, FOLDERVIEWMODE, FVM_ICON, FWF_AUTOARRANGE, FWF_NOICONS,
-    FWF_SNAPTOGRID, IDesktopWallpaper, IEnumIDList, IFolderView, IFolderView2, IShellBrowser,
-    IShellFolder, IShellView, IShellWindows, SHGDN_FORPARSING, SHGDN_NORMAL, SHGDNF,
-    SID_STopLevelBrowser, SORT_ASCENDING, SORT_DESCENDING, SORTCOLUMN, SVGIO_ALLVIEW, SWC_DESKTOP,
-    SWFO_NEEDDISPATCH, ShellWindows, StrRetToStrW,
+    _SVGIO, DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH,
+    DWPOS_TILE, DesktopWallpaper, FOLDERFLAGS, FOLDERVIEWMODE, FVM_ICON, FWF_AUTOARRANGE,
+    FWF_NOICONS, FWF_SNAPTOGRID, IDesktopWallpaper, IEnumIDList, IFolderView, IFolderView2,
+    IShellBrowser, IShellFolder, IShellView, IShellWindows, SHGDN_FORPARSING, SHGDN_NORMAL, SHGDNF,
+    SID_STopLevelBrowser, SORT_ASCENDING, SORT_DESCENDING, SORTCOLUMN, SVGIO_ALLVIEW,
+    SVGIO_FLAG_VIEWORDER, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows, StrRetToStrW,
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHBindToParent,
@@ -425,8 +425,10 @@ pub fn layout() -> Option<DeskLayout> {
     let view = folder_view().ok()?;
     // SAFETY: a COM call on the view got above, on this thread.
     let folder: IShellFolder = unsafe { view.GetFolder() }.ok()?;
+    // In the view's order (as Home, End and Shift+click go), not the folder's.
+    let order = _SVGIO(SVGIO_ALLVIEW.0 | SVGIO_FLAG_VIEWORDER.0);
     // SAFETY: as above.
-    let list: IEnumIDList = unsafe { view.Items(SVGIO_ALLVIEW) }.ok()?;
+    let list: IEnumIDList = unsafe { view.Items(order) }.ok()?;
     let mut items = Vec::new();
     loop {
         let mut one = [std::ptr::null_mut::<ITEMIDLIST>()];
