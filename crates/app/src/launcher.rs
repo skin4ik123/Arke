@@ -396,7 +396,46 @@ impl Launcher {
             rows = vec![Row::Heading(t!("launcher.all_programs").into())];
             rows.extend(self.all_rows(cx));
         }
+        let mut shares = Self::share_rows(cx);
+        if !shares.is_empty() {
+            // Before the long list of every program, after the documents.
+            let at = if catalog.recent.is_empty() {
+                0
+            } else {
+                rows.len()
+            };
+            shares.insert(0, Row::Heading(t!("launcher.shares").into()));
+            rows.splice(at..at, shares);
+        }
         rows
+    }
+
+    /// The network folders searched with the computer: whether their server answers, and how
+    /// many names the search holds of each (an unreachable one is searched in its saved list).
+    fn share_rows(cx: &App) -> Vec<Row> {
+        let Some(search) = crate::global_search::GlobalSearch::global(cx) else {
+            return Vec::new();
+        };
+        search
+            .read(cx)
+            .net
+            .iter()
+            .map(|share| {
+                let count = share.status.count.unwrap_or(0).to_string();
+                let detail = match (share.offline, share.status.count) {
+                    (true, _) => t!("launcher.share_offline", count = count),
+                    (false, Some(_)) => t!("launcher.share_ready", count = count),
+                    (false, None) => t!("launcher.share_building"),
+                };
+                Row::Item {
+                    title: share.root.to_string_lossy().into_owned().into(),
+                    detail: Some(detail.into()),
+                    picture: Picture::Glyph(Icon::NetDrive),
+                    highlights: Vec::new(),
+                    action: Action::Folder(share.root.clone()),
+                }
+            })
+            .collect()
     }
 
     fn all_rows(&self, cx: &App) -> Vec<Row> {
