@@ -9,6 +9,8 @@
 //! has them, and stay there when Arke's desktop is off.
 
 pub mod bar;
+pub mod clock;
+pub mod pins;
 pub mod screens;
 pub mod tasks;
 mod watch;

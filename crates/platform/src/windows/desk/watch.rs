@@ -1,7 +1,8 @@
 //! What changes the desktop: its items (the user's and the public desktop's, and the shell's own
 //! items), the wallpaper, the screens, and Explorer starting again (which makes a new desktop view
 //! for Arke's desktop to lay itself into). A hidden top-level window on a thread of its own hears
-//! them, as broadcasts reach only top-level windows, and passes them on; nothing is polled.
+//! them, as broadcasts reach only top-level windows, and passes them on; nothing is polled. The
+//! taskbar hears Windows' look and clock changing the same way.
 
 use std::cell::Cell;
 
@@ -17,8 +18,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
-    RegisterWindowMessageW, SPI_SETDESKWALLPAPER, WM_APP, WM_DISPLAYCHANGE, WM_SETTINGCHANGE,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    RegisterWindowMessageW, SPI_SETDESKWALLPAPER, WM_APP, WM_DISPLAYCHANGE,
+    WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_TIMECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::w;
 
@@ -33,6 +35,10 @@ pub enum DeskChange {
     Screens,
     /// Explorer started again: the desktop view is a new one.
     ShellRestarted,
+    /// Windows' light or dark mode, or its accent color.
+    Look,
+    /// The time zone, the clock's time, or how the user has dates and times written.
+    Clock,
 }
 
 /// The message the shell's change notices come as.
@@ -143,13 +149,18 @@ fn run(changes: flume::Sender<DeskChange>) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// What a message to the window means for the desktop.
-fn change_of(msg: u32, wparam: WPARAM, restarted: u32) -> Option<DeskChange> {
+/// What a message to the window means for the desktop; `area` is the name a setting change
+/// carries (`ImmersiveColorSet`, `intl`).
+fn change_of(msg: u32, wparam: WPARAM, area: Option<&str>, restarted: u32) -> Option<DeskChange> {
     match msg {
         WM_DESK_ITEMS => Some(DeskChange::Items),
         WM_SETTINGCHANGE if wparam.0 == SPI_SETDESKWALLPAPER.0 as usize => {
             Some(DeskChange::Wallpaper)
         }
+        WM_SETTINGCHANGE if area == Some("ImmersiveColorSet") => Some(DeskChange::Look),
+        WM_SETTINGCHANGE if area == Some("intl") => Some(DeskChange::Clock),
+        WM_DWMCOLORIZATIONCOLORCHANGED => Some(DeskChange::Look),
+        WM_TIMECHANGE => Some(DeskChange::Clock),
         WM_DISPLAYCHANGE => Some(DeskChange::Screens),
         m if restarted != 0 && m == restarted => Some(DeskChange::ShellRestarted),
         _ => None,
@@ -173,8 +184,13 @@ unsafe extern "system" fn window_proc(
         s.set(sink);
         copy
     });
+    let area = (msg == WM_SETTINGCHANGE && lparam.0 != 0).then(|| {
+        // SAFETY: a setting change's LPARAM, when not 0, is a NUL-terminated string that lives
+        // for the call (the message is sent).
+        unsafe { windows::core::PCWSTR(lparam.0 as *const u16).to_string() }.unwrap_or_default()
+    });
     if let Some((tx, restarted)) = sink
-        && let Some(change) = change_of(msg, wparam, restarted)
+        && let Some(change) = change_of(msg, wparam, area.as_deref(), restarted)
     {
         let _ = tx.send(change);
     }
@@ -200,26 +216,47 @@ mod tests {
     fn messages_map_to_changes() {
         let restarted = 0xC123;
         assert_eq!(
-            change_of(WM_DESK_ITEMS, WPARAM(0), restarted),
+            change_of(WM_DESK_ITEMS, WPARAM(0), None, restarted),
             Some(DeskChange::Items)
         );
         assert_eq!(
             change_of(
                 WM_SETTINGCHANGE,
                 WPARAM(SPI_SETDESKWALLPAPER.0 as usize),
+                None,
                 restarted
             ),
             Some(DeskChange::Wallpaper)
         );
-        assert_eq!(change_of(WM_SETTINGCHANGE, WPARAM(0x2A), restarted), None);
         assert_eq!(
-            change_of(WM_DISPLAYCHANGE, WPARAM(0), restarted),
+            change_of(WM_SETTINGCHANGE, WPARAM(0x2A), None, restarted),
+            None
+        );
+        assert_eq!(
+            change_of(
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                Some("ImmersiveColorSet"),
+                restarted
+            ),
+            Some(DeskChange::Look)
+        );
+        assert_eq!(
+            change_of(WM_SETTINGCHANGE, WPARAM(0), Some("intl"), restarted),
+            Some(DeskChange::Clock)
+        );
+        assert_eq!(
+            change_of(WM_TIMECHANGE, WPARAM(0), None, restarted),
+            Some(DeskChange::Clock)
+        );
+        assert_eq!(
+            change_of(WM_DISPLAYCHANGE, WPARAM(0), None, restarted),
             Some(DeskChange::Screens)
         );
         assert_eq!(
-            change_of(restarted, WPARAM(0), restarted),
+            change_of(restarted, WPARAM(0), None, restarted),
             Some(DeskChange::ShellRestarted)
         );
-        assert_eq!(change_of(0, WPARAM(0), 0), None);
+        assert_eq!(change_of(0, WPARAM(0), None, 0), None);
     }
 }

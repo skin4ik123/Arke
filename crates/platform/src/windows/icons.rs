@@ -64,6 +64,16 @@ pub fn is_fixed_disk(path: &Path) -> bool {
 
 /// System icon for a file as straight-alpha RGBA. `None` means use the theme icon.
 pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
+    let mut icon = bare_icon(path, size)?;
+    if path.extension().is_some_and(is_link_extension) {
+        add_link_arrow(&mut icon, size);
+    }
+    Some(icon)
+}
+
+/// The icon a file is drawn with, a shortcut's without its arrow (a taskbar's pin, which Windows
+/// draws plain). `None` when the shell has none.
+pub fn bare_icon(path: &Path, size: u32) -> Option<Thumbnail> {
     let _com = Com::init().ok()?;
     let w = wide(path.as_os_str());
     // SAFETY: COM is initialized on this thread; w is NUL-terminated and outlives the call.
@@ -74,11 +84,7 @@ pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
     let bitmap = unsafe { factory.GetImage(SIZE { cx: edge, cy: edge }, SIIGBF_ICONONLY) }.ok()?;
     // SAFETY: GetImage hands us ownership of the HBITMAP; deleted on drop, after it is read.
     let bitmap = unsafe { Owned::new(bitmap) };
-    let mut icon = bitmap_pixels(*bitmap)?;
-    if path.extension().is_some_and(is_link_extension) {
-        add_link_arrow(&mut icon, size);
-    }
-    Some(icon)
+    bitmap_pixels(*bitmap)
 }
 
 /// Whether files with this extension are shortcuts (`.lnk`, `.url`), which File Explorer draws

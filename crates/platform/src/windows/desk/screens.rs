@@ -8,8 +8,8 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromWindow,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, HWND_TOPMOST, IsZoomed, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+    GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsZoomed, SW_RESTORE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
 };
 use windows::core::BOOL;
 
@@ -104,6 +104,31 @@ pub fn place_bar(window: WindowRef, (left, top, right, bottom): ScreenRect) {
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         )
     };
+}
+
+/// Puts the taskbar's `window` above ordinary windows, or, with `on_top` false, behind the window
+/// covering its screen (a film, a game), as Windows' taskbar steps back for one.
+pub fn keep_bar_on_top(window: WindowRef, on_top: bool) {
+    // Behind: out of the topmost band first, as HWND_BOTTOM alone leaves a topmost window topmost.
+    let steps: &[HWND] = if on_top {
+        &[HWND_TOPMOST]
+    } else {
+        &[HWND_NOTOPMOST, HWND_BOTTOM]
+    };
+    for &after in steps {
+        // SAFETY: plain Win32 call on the taskbar's own window.
+        let _ = unsafe {
+            SetWindowPos(
+                to_hwnd(window),
+                Some(after),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )
+        };
+    }
 }
 
 /// A half of a screen.

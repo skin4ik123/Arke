@@ -321,7 +321,7 @@ fn arguments_of(link: &IShellLinkW) -> String {
 }
 
 /// The file a shortcut starts, `None` when it starts no file (a shell item, a URL).
-fn target_of(link: &IShellLinkW) -> Option<PathBuf> {
+pub(crate) fn target_of(link: &IShellLinkW) -> Option<PathBuf> {
     let mut buf = vec![0u16; 32_768];
     // Flags 0: the long path, environment variables expanded.
     // SAFETY: a COM call on the link; the buffer is writable for its whole length, and no find

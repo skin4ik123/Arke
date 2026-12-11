@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use arke_core::thumbs::Thumbnail;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
@@ -27,8 +27,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterShellHookWindow, RegisterWindowMessageW, WNDCLASSW, WS_POPUP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SC_MINIMIZE,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetShellWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW, SC_MINIMIZE,
     SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
@@ -65,6 +66,12 @@ pub struct TaskWindow {
 /// The windows the taskbar shows now, in z-order (top first), leaving out process `except` (the
 /// taskbar's own).
 pub fn task_windows(except: u32) -> Vec<TaskWindow> {
+    listed(except).into_iter().map(describe).collect()
+}
+
+/// The windows the taskbar shows now, in z-order (top first), leaving out process `except`: only
+/// which they are, a few quick calls each ([`describe`] reads the rest).
+pub fn listed(except: u32) -> Vec<WindowRef> {
     let mut found: Vec<HWND> = Vec::new();
     // SAFETY: the callback only pushes to `found`, which outlives the call; the LPARAM carries a
     // pointer to it.
@@ -77,28 +84,82 @@ pub fn task_windows(except: u32) -> Vec<TaskWindow> {
     found
         .into_iter()
         .filter(|hwnd| process_of(*hwnd) != except && shows_on_taskbar(*hwnd))
-        .map(|hwnd| {
-            let program = program_of(process_of(hwnd));
-            let app = model_id_of(hwnd)
-                .map(AppId::Model)
-                .or_else(|| program.clone().map(AppId::Program));
-            TaskWindow {
-                window: to_ref(hwnd),
-                title: title_of(hwnd),
-                app,
-                program,
-                // SAFETY: plain Win32 call on a window EnumWindows gave.
-                minimized: unsafe { IsIconic(hwnd) }.as_bool(),
-            }
-        })
+        .map(to_ref)
         .collect()
+}
+
+/// What the taskbar shows of `window`: its title, app and program, and whether it is minimized.
+/// Reads its process and property store: call once per window, then [`title`] and
+/// [`is_minimized`] for what changes.
+pub fn describe(window: WindowRef) -> TaskWindow {
+    let hwnd = to_hwnd(window);
+    let program = program_of(process_of(hwnd));
+    let app = model_id_of(hwnd)
+        .map(AppId::Model)
+        .or_else(|| program.clone().map(AppId::Program));
+    TaskWindow {
+        window,
+        title: title_of(hwnd),
+        app,
+        program,
+        minimized: is_minimized(window),
+    }
+}
+
+/// `window`'s title now.
+pub fn title(window: WindowRef) -> String {
+    title_of(to_hwnd(window))
+}
+
+/// Whether `window` is minimized now.
+pub fn is_minimized(window: WindowRef) -> bool {
+    // SAFETY: plain Win32 call; a window gone since isn't.
+    unsafe { IsIconic(to_hwnd(window)) }.as_bool()
+}
+
+/// The window in front now, `None` for none (the desktop, say).
+pub fn foreground() -> Option<WindowRef> {
+    // SAFETY: plain Win32 call.
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.is_invalid()).then(|| to_ref(hwnd))
+}
+
+/// Whether `window` covers its whole screen (a film, a game, a slide show, F11 in a browser): the
+/// taskbar on that screen steps behind it then, as Windows' does. Neither the desktop nor a
+/// maximized window counts, as they leave the taskbar its strip.
+pub fn covers_its_screen(window: WindowRef) -> bool {
+    let hwnd = to_hwnd(window);
+    // SAFETY: plain Win32 calls; a window gone since fails them.
+    if hwnd == unsafe { GetShellWindow() } || unsafe { IsZoomed(hwnd) }.as_bool() {
+        return false;
+    }
+    let class = class_of(hwnd);
+    if matches!(class.as_str(), "Progman" | "WorkerW") {
+        return false;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: `rect` outlives the call.
+    if unsafe { GetWindowRect(hwnd, &raw mut rect) }.is_err() {
+        return false;
+    }
+    super::screens::screen_of_window(window).is_some_and(|screen| {
+        let (left, top, right, bottom) = screen.whole;
+        rect.left <= left && rect.top <= top && rect.right >= right && rect.bottom >= bottom
+    })
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 64];
+    // SAFETY: `buffer` outlives the call; its length bounds what is written.
+    let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..usize::try_from(len).unwrap_or(0)])
 }
 
 /// Collects every top-level window (EnumWindows' callback).
 ///
 /// # Safety
 ///
-/// `lparam` is a pointer to the `Vec<HWND>` `task_windows` passed, alive for the enumeration.
+/// `lparam` is a pointer to the `Vec<HWND>` `listed` passed, alive for the enumeration.
 unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: see above.
     let found = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
