@@ -120,6 +120,22 @@ pub(super) fn takeover(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
     unless_portable(admin_line(row, on, cx))
 }
 
+/// "Arke's desktop": Arke draws the desktop's icons, menus and dragging over Windows' own
+/// (`desk.rs`). It needs Arke in the background, which keeps it running.
+pub(super) fn own_desktop(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::KfDesktop,
+        t!("settings.own_desktop"),
+        Some(t!("settings.own_desktop_desc")),
+        switch("own-desktop", p.s.own_desktop, |st| {
+            st.own_desktop = !st.own_desktop;
+            if st.own_desktop {
+                st.keep_running = true;
+            }
+        }),
+    )
+}
+
 /// `row` with the line about programs running as administrator under it, while it applies.
 fn admin_line(row: AnyElement, on: bool, cx: &App) -> AnyElement {
     let status = crate::platform::takeover::admin_programs_status(cx);

@@ -72,6 +72,8 @@ mod commands;
 mod crashlog;
 #[cfg(windows)]
 mod desk;
+#[cfg(windows)]
+mod desk_host;
 mod explorer;
 mod external;
 mod finish_first;
@@ -540,6 +542,9 @@ fn app_main(mut args: Args) {
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);
+            // Arke's own desktop, in a process the resident Arke keeps running (`desk_host.rs`).
+            #[cfg(windows)]
+            desk_host::follow(&store, cx);
         }
         // The key that brings Arke forward from any program (#293); none is set by default.
         if bench.is_none() {

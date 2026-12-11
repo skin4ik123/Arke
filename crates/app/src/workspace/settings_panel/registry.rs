@@ -1188,6 +1188,15 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(win_e_opens_arke)),
     Row::new(
+        (P::Integration, G::WindowsShell, 25),
+        "own-desktop",
+        "settings.own_desktop",
+        startup::own_desktop,
+    )
+    .words(&["desktop", "icons", "wallpaper"])
+    .windows()
+    .holds(on_off!(own_desktop)),
+    Row::new(
         (P::Integration, G::WindowsShell, 30),
         "start-menu",
         "settings.start_menu",
