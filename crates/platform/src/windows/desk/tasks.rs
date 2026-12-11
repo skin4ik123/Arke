@@ -9,21 +9,26 @@
 use std::path::{Path, PathBuf};
 
 use arke_core::thumbs::Thumbnail;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
+    RegisterShellHookWindow, RegisterWindowMessageW, WNDCLASSW, WS_POPUP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SC_MINIMIZE,
     SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, PWSTR};
+use windows::core::{BOOL, PWSTR, w};
 
 use crate::types::WindowRef;
 use crate::windows::fileops::Com;
@@ -184,6 +189,143 @@ fn model_id_of(hwnd: HWND) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+/// What happened to a window, for the taskbar to follow (the shell's hook).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskEvent {
+    /// A top-level window came.
+    Created(WindowRef),
+    /// One went.
+    Destroyed(WindowRef),
+    /// One came to the front (`None`: none of the taskbar's, the desktop say).
+    Activated(Option<WindowRef>),
+    /// One's title or icon changed.
+    Redrawn(WindowRef),
+    /// One asks for attention (its button flashes).
+    Flashing(WindowRef),
+    /// One moved to another screen.
+    MovedScreen(WindowRef),
+}
+
+/// The shell hook's codes (`HSHELL_*`); with the high bit, the "rude" activation and the flash.
+mod hook {
+    pub(super) const CREATED: usize = 1;
+    pub(super) const DESTROYED: usize = 2;
+    pub(super) const ACTIVATED: usize = 4;
+    pub(super) const REDRAW: usize = 6;
+    pub(super) const REPLACED: usize = 13;
+    pub(super) const MONITOR: usize = 16;
+    pub(super) const HIGH: usize = 0x8000;
+}
+
+/// What a shell hook message (`code`, `window`) means for the taskbar.
+fn event_of(code: usize, window: isize) -> Option<TaskEvent> {
+    let target = WindowRef::from_raw(window);
+    match code {
+        hook::CREATED | hook::REPLACED => Some(TaskEvent::Created(target)),
+        hook::DESTROYED => Some(TaskEvent::Destroyed(target)),
+        c if c == hook::ACTIVATED || c == hook::ACTIVATED | hook::HIGH => {
+            Some(TaskEvent::Activated((window != 0).then_some(target)))
+        }
+        hook::REDRAW => Some(TaskEvent::Redrawn(target)),
+        c if c == hook::REDRAW | hook::HIGH => Some(TaskEvent::Flashing(target)),
+        hook::MONITOR => Some(TaskEvent::MovedScreen(target)),
+        _ => None,
+    }
+}
+
+thread_local! {
+    /// Where the hook window passes events on to, and the hook message's number.
+    static HOOK_SINK: std::cell::Cell<Option<(flume::Sender<TaskEvent>, u32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Starts following the windows (the shell's hook, on a hidden window of a thread of its own);
+/// what happens to them arrives on the returned channel.
+pub fn watch_windows() -> flume::Receiver<TaskEvent> {
+    let (tx, rx) = flume::unbounded();
+    crate::spawn_thread("taskbar-hook", move || {
+        if let Err(err) = run_hook(tx) {
+            log::warn!("taskbar: windows unheard: {err}");
+        }
+    });
+    rx
+}
+
+fn run_hook(events: flume::Sender<TaskEvent>) -> windows::core::Result<()> {
+    let class = w!("ArkeTaskbarHook");
+    // SAFETY: module handle of this exe; the class struct and its strings outlive the call.
+    let instance = unsafe { GetModuleHandleW(None) }?;
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(hook_proc),
+        hInstance: instance.into(),
+        lpszClassName: class,
+        ..WNDCLASSW::default()
+    };
+    // SAFETY: wc is fully initialized.
+    if unsafe { RegisterClassW(&raw const wc) } == 0 {
+        return Err(windows::core::Error::from_thread());
+    }
+    // SAFETY: reads only the static name.
+    let message = unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) };
+    HOOK_SINK.with(|s| s.set(Some((events, message))));
+    // Hidden and top-level (the shell hook takes only those), a tool window: never on a taskbar.
+    // SAFETY: the class was registered above on this thread.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class,
+            w!("Arke taskbar windows"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+    }?;
+    // SAFETY: this thread's own window.
+    if !unsafe { RegisterShellHookWindow(hwnd) }.as_bool() {
+        return Err(windows::core::Error::from_thread());
+    }
+    let mut msg = MSG::default();
+    // SAFETY: standard message loop for this thread's window.
+    while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.as_bool() {
+        // SAFETY: msg was filled in by GetMessageW.
+        unsafe { DispatchMessageW(&raw const msg) };
+    }
+    Ok(())
+}
+
+/// The hook window's procedure.
+///
+/// # Safety
+///
+/// Called by Windows for this thread's window.
+unsafe extern "system" fn hook_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let sink = HOOK_SINK.with(|s| {
+        let sink = s.take();
+        let copy = sink.as_ref().map(|(tx, m)| (tx.clone(), *m));
+        s.set(sink);
+        copy
+    });
+    if let Some((tx, message)) = sink
+        && msg == message
+        && let Some(event) = event_of(wparam.0, lparam.0)
+    {
+        let _ = tx.send(event);
+    }
+    // SAFETY: default handling for every message of our own window.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
 /// The icon of app `app`, `px` pixels: an app with a model id from the Applications folder, a
 /// program from its file. The model id comes from another program, so it is used in the shell's
 /// parsing name only when it is one ([`is_model_id`]); otherwise the program's file gives it.
@@ -252,6 +394,27 @@ fn to_hwnd(window: WindowRef) -> HWND {
 #[cfg(test)]
 mod tests {
     use super::is_model_id;
+
+    #[test]
+    fn shell_hook_codes_map_to_events() {
+        use super::{TaskEvent, event_of, hook};
+        let w = crate::types::WindowRef::from_raw(42);
+        assert_eq!(event_of(hook::CREATED, 42), Some(TaskEvent::Created(w)));
+        assert_eq!(event_of(hook::DESTROYED, 42), Some(TaskEvent::Destroyed(w)));
+        assert_eq!(
+            event_of(hook::ACTIVATED | hook::HIGH, 42),
+            Some(TaskEvent::Activated(Some(w)))
+        );
+        assert_eq!(
+            event_of(hook::ACTIVATED, 0),
+            Some(TaskEvent::Activated(None))
+        );
+        assert_eq!(
+            event_of(hook::REDRAW | hook::HIGH, 42),
+            Some(TaskEvent::Flashing(w))
+        );
+        assert_eq!(event_of(99, 42), None);
+    }
 
     #[test]
     fn only_a_model_id_reaches_the_applications_folder() {
