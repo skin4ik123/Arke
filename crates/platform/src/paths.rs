@@ -217,6 +217,6 @@ mod tests {
 
     #[test]
     fn remote_downloads_go_to_the_temp_folder() {
-        assert!(remote_cache_dir().ends_with(r"Arke\remote"));
+        assert!(remote_cache_dir().ends_with(r"Prostor\remote"));
     }
 }

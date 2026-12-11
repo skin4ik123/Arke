@@ -487,7 +487,12 @@ mod tests {
         std::fs::write(&other, b"").unwrap();
         let link = |name: &str| root.join(name);
         make_link(&link("plain.lnk"), &exe, "", None);
-        make_link(&link("old.lnk"), &exe, "", Some("Koimsurai.Arke.old"));
+        make_link(
+            &link("old.lnk"),
+            &exe,
+            "",
+            Some("ArturAndClaude.Prostor.old"),
+        );
         make_link(&link("background.lnk"), &exe, "--background", None);
         make_link(&link("folder.lnk"), &exe, r#""C:\Work""#, None);
         make_link(&link("current.lnk"), &exe, "", Some(INSTALLED));
@@ -547,14 +552,17 @@ mod tests {
     fn the_installed_copy_has_the_installers_id() {
         assert_eq!(
             for_exe(Path::new(r"C:\Program Files\Arke\arke.exe"), true),
-            "Koimsurai.Arke"
+            "ArturAndClaude.Prostor"
         );
     }
 
     #[test]
     fn another_copy_has_an_id_of_its_own_from_its_path() {
         let portable = for_exe(Path::new(r"D:\Tools\Arke\arke.exe"), false);
-        assert!(portable.starts_with("Koimsurai.Arke."), "{portable}");
+        assert!(
+            portable.starts_with("ArturAndClaude.Prostor."),
+            "{portable}"
+        );
         assert_ne!(portable, INSTALLED);
         assert_eq!(
             portable,

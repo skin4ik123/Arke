@@ -1700,7 +1700,7 @@ mod tests {
     #[test]
     fn patterns_recognise_only_arke_commands() {
         let cmd_pattern = Pattern::Command(r#" "%1""#.into());
-        assert!(cmd_pattern.matches(&RegValue::sz(&cmd(r"C:\x y\Arke.EXE"))));
+        assert!(cmd_pattern.matches(&RegValue::sz(&cmd(r"C:\x y\Prostor.EXE"))));
         assert!(!cmd_pattern.matches(&RegValue::sz(&cmd(r"C:\x\other.exe"))));
         assert!(!cmd_pattern.matches(&RegValue::sz(r#""C:\x\prostor.exe" --home"#)));
         assert!(!cmd_pattern.matches(&RegValue::sz(r"C:\x\prostor.exe %1")));

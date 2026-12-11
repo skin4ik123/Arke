@@ -56,7 +56,7 @@ fn accent_hex_field_applies_complete_codes(cx: &mut TestAppContext) {
     set(cx, Accent::Color(0x2e_8b3a));
     assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#2E8B3A");
     set(cx, Accent::Arke);
-    assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#C2410C");
+    assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#0B7A84");
 }
 
 /// "Show in folder" of other programs only reaches Arke through the folder handler setting, so its
