@@ -1188,6 +1188,11 @@ struct Press {
     /// Single-click mode, point to select: the item the pointer rests on (row, name) and the
     /// timer that selects it when the system hover time has passed (#46).
     hover_pick: Option<(usize, Arc<str>, Task<()>)>,
+    /// Items the pointer just left, whose hover highlight still fades out: (item, the fade's
+    /// serial, when the pointer left). See `Explorer::start_hover_fade`.
+    hover_trail: Vec<(usize, u64, std::time::Instant)>,
+    /// The last hover fade's serial.
+    hover_serial: u64,
 }
 
 /// Path for messages: only the last two components (`…\Projects\Reports`), since a full path crowds

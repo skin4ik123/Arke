@@ -959,6 +959,36 @@ impl Explorer {
         self.press.hover_pick = Some((ix, name, task));
     }
 
+    /// The pointer left item `ix`: its hover highlight fades out over
+    /// [`crate::motion::HOVER_FADE`] instead of going in one frame, as in File Explorer, where a
+    /// quick sweep down the list leaves a short trail. Fades that have run out are dropped here, so
+    /// the trail holds only the few still fading.
+    pub(super) fn start_hover_fade(&mut self, ix: usize) {
+        let now = std::time::Instant::now();
+        let serial = self.press.hover_serial.wrapping_add(1);
+        self.press.hover_serial = serial;
+        self.press.hover_trail.retain(|&(item, _, left)| {
+            item != ix && now.duration_since(left) < crate::motion::HOVER_FADE
+        });
+        self.press.hover_trail.push((ix, serial, now));
+    }
+
+    /// The pointer is back on item `ix`: it lights at once, its fade is over.
+    pub(super) fn end_hover_fade(&mut self, ix: usize) {
+        self.press.hover_trail.retain(|&(item, _, _)| item != ix);
+    }
+
+    /// The serial of item `ix`'s hover fade, while it still runs (the fade's animation id, so a
+    /// new fade of the same item starts over).
+    pub(super) fn hover_fade(&self, ix: usize) -> Option<u64> {
+        self.press
+            .hover_trail
+            .iter()
+            .rev()
+            .find(|&&(item, _, left)| item == ix && left.elapsed() < crate::motion::HOVER_FADE)
+            .map(|&(_, serial, _)| serial)
+    }
+
     /// The pointer left item `ix`: its pending selection is off.
     pub(super) fn on_row_pointer_left(&mut self, ix: usize) {
         if self

@@ -27,8 +27,8 @@ use super::super::{
 use super::accept_drops_into;
 use super::cells::{
     KnownHere, NamePress, cloud_badge, copy_flash, date_cell, entry_visual, folder_with_pictures,
-    hit_location, kind_icon, listed_visual, lists_shares, location_box, name_cell, names_in,
-    rename_box_h, row_wash, size_cell, video_badge,
+    hit_location, hover_layer, kind_icon, listed_visual, lists_shares, location_box, name_cell,
+    names_in, rename_box_h, row_wash, size_cell, video_badge,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -260,6 +260,7 @@ impl Explorer {
             is_cursor,
             focused,
             drop_ok.as_ref().map(Rc::clone),
+            self.hover_fade(ix),
         );
         // The row's wash draws the highlight of a folder or program row; a file inside an expanded
         // folder passes drops to that folder and isn't highlighted itself.
@@ -300,6 +301,7 @@ impl Explorer {
         is_cursor: bool,
         focused: bool,
         (drop_dir, program): (Option<(PathBuf, bool)>, Option<PathBuf>),
+        fade: Option<u64>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         // A folder or program tile is highlighted itself; a file inside an expanded folder isn't.
@@ -319,7 +321,8 @@ impl Explorer {
                 theme::clear()
             })
             .when(is_selected, |d| d.bg(theme::list_selection(focused)))
-            .when(!is_selected, |d| d.hover(|s| s.bg(theme::wash())))
+            // The caller makes the tile `check_group(ix)`, which this layer lights under.
+            .child(hover_layer(&Self::check_group(ix), fade, theme::r_8()))
     }
 
     /// The tab whose list runs the drops on this list's places, and their countdowns.
@@ -400,9 +403,14 @@ impl Explorer {
                 // Single-click mode: resting on the item selects it (#46).
                 this.on_row_pointer_move(ix, event, window, cx);
             }))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
-                if !*hovered {
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.end_hover_fade(ix);
+                } else {
                     this.on_row_pointer_left(ix);
+                    // Its highlight fades out rather than going at once, as in File Explorer.
+                    this.start_hover_fade(ix);
+                    cx.notify();
                 }
             }))
             // Released on the item before the window-wide listener exists (a quick tap).
@@ -826,7 +834,8 @@ impl Explorer {
                         // Where an input method's composition shows (`list_ime.rs`).
                         let ime_anchor =
                             (focused && cursor == Some(ix)).then(|| self.ime_anchor_probe());
-                        Self::item_shell(ix, is_selected, is_cursor, focused, drops, cx)
+                        let fade = self.hover_fade(ix);
+                        Self::item_shell(ix, is_selected, is_cursor, focused, drops, fade, cx)
                             .a11y_item(ix, is_selected, cursor == Some(ix), || {
                                 self.item_a11y_label(entry)
                             })

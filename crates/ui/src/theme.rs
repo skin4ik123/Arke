@@ -1549,15 +1549,26 @@ pub fn wash_strong() -> Rgba {
 pub fn signal() -> Rgba {
     accent(0).unwrap_or_else(|| p().signal)
 }
-/// Selected row.
-pub fn signal_wash() -> Rgba {
+/// How strong the accent's wash of a selected row is (the palette's, or the one worked out for
+/// the user's accent color).
+fn signal_wash_strength() -> f32 {
     let value = ACCENT_WASH[usize::from(is_dark())].load(Ordering::Relaxed);
-    let strength = if value == NO_ACCENT {
+    if value == NO_ACCENT {
         p().a_signal_wash
     } else {
         f32::from_bits(value)
-    };
-    alpha(signal(), strength)
+    }
+}
+/// Selected row.
+pub fn signal_wash() -> Rgba {
+    alpha(signal(), signal_wash_strength())
+}
+/// A list row or tile under the pointer, laid over its own background: the selection's color at
+/// half its strength. File Explorer lights the item under the pointer in a paler shade of its
+/// selection, so a click deepens the highlight instead of changing its color, and a selected item
+/// under the pointer shows a step stronger than the others ("hot selected").
+pub fn row_hover() -> Rgba {
+    alpha(signal(), signal_wash_strength() * 0.5)
 }
 /// The keyboard cursor of the list and the tree, and a focused text box's edge. A control with
 /// the keyboard focus shows [`focus_ring`] instead.

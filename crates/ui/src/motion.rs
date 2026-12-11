@@ -12,6 +12,8 @@
 //! - [`EXIT`] (120 ms): a surface leaving after it was dismissed. Shorter than entering, so closing
 //!   never feels like waiting.
 //! - [`FLASH`] (1600 ms): a one-off highlight fading out (a folder that was just pinned).
+//! - [`HOVER_FADE`] (250 ms): the hover highlight of a list row or tile fading out after the
+//!   pointer left it.
 //!
 //! Entering eases out ([`ease_out`]: fast start, soft landing). A panel sliding by its own width
 //! (the sidebar) eases out more gently ([`drawer`]), so the slide is seen. Leaving moves away
@@ -25,8 +27,10 @@
 //! beside it has its new size) from the first frame.
 //!
 //! Nothing that should be instant is animated: folder switches, tab switches, list navigation,
-//! selection, typing, scrolling, resizing by drag. Hover and press styles are instant too (GPUI has
-//! no style transitions, and Windows list hover is immediate). The one thing that moves with a
+//! selection, typing, scrolling, resizing by drag. Hover and press styles light at once too (GPUI
+//! has no style transitions). File Explorer's list lights the item under the pointer at once but
+//! fades it out when the pointer leaves, so a quick sweep down the list leaves a short trail; list
+//! rows and tiles do the same over [`HOVER_FADE`]. Other controls' hover stays instant. The one thing that moves with a
 //! switch is the sidebar's highlight of the current folder or tab ([`Glide`]): the switch is done
 //! at once, the highlight travels to it over [`BASE`].
 //!
@@ -59,6 +63,9 @@ pub(crate) const BASE: Duration = Duration::from_millis(180);
 pub const EXIT: Duration = Duration::from_millis(120);
 /// A one-off highlight fading out.
 pub const FLASH: Duration = Duration::from_millis(1600);
+/// A list row's or tile's hover highlight fading out after the pointer left it (lighting is
+/// instant), as in File Explorer. Linear, like every fade out, so it starts on the next frame.
+pub const HOVER_FADE: Duration = Duration::from_millis(250);
 
 /// Entrance offset for flyouts dropping from their button.
 pub const NUDGE: f32 = 4.;

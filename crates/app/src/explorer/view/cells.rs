@@ -49,7 +49,7 @@ pub(crate) fn shown_name(entry: &Entry, show_ext: bool) -> SharedString {
 /// highlighted rows keep a gap, as in File Explorer (#448), while the whole row stays the pointer
 /// target. It lies under the row's content and follows the row's hover and the drag over it
 /// through the row's `group`; `drop_ok` is the row's own answer to that drag (`None`: the row
-/// isn't a drop target).
+/// isn't a drop target). `fade`: the row's hover highlight fading out ([`hover_layer`]).
 pub(in crate::explorer) fn row_wash(
     ix: usize,
     group: &SharedString,
@@ -57,6 +57,7 @@ pub(in crate::explorer) fn row_wash(
     is_cursor: bool,
     focused: bool,
     drop_ok: Option<Rc<Cell<bool>>>,
+    fade: Option<u64>,
 ) -> gpui::Div {
     let inset = theme::row_wash_inset();
     div()
@@ -74,12 +75,44 @@ pub(in crate::explorer) fn row_wash(
             theme::clear()
         })
         .when(is_selected, |d| d.bg(theme::list_selection(focused)))
-        .when(!is_selected, |d| {
-            d.group_hover(group.clone(), |s| s.bg(theme::wash()))
-        })
         .when_some(drop_ok, |d, drop_ok| {
             told_highlight(d, group.clone(), drop_ok)
         })
+        .child(hover_layer(group, fade, theme::r_row()))
+}
+
+/// The hover highlight of a row or tile (`group`), laid over its own background, selection
+/// included, so a selected item under the pointer shows a step stronger, as in File Explorer: it
+/// lights at once while the pointer is on the item, and once the pointer left, `fade` (the serial
+/// of that fade, see `Explorer::hover_fade`) dims it out over [`crate::motion::HOVER_FADE`]
+/// instead of dropping it in one frame. It reaches over the item's 1 px edge (the cursor ring's
+/// place), so a selected item doesn't keep a thin ring of its plain selection inside.
+pub(in crate::explorer) fn hover_layer(
+    group: &SharedString,
+    fade: Option<u64>,
+    rounding: Pixels,
+) -> AnyElement {
+    use gpui::AnimationExt as _;
+    let lit = theme::row_hover();
+    let edge = px(-1.);
+    let layer = div()
+        .absolute()
+        .top(edge)
+        .bottom(edge)
+        .left(edge)
+        .right(edge)
+        .rounded(rounding)
+        .group_hover(group.clone(), move |s| s.bg(lit));
+    match fade {
+        Some(serial) => layer
+            .with_animation(
+                ("hover-fade", usize::try_from(serial).unwrap_or(0)),
+                gpui::Animation::new(crate::motion::HOVER_FADE),
+                move |el, t| el.bg(theme::blend(lit, gpui::Rgba { a: 0., ..lit }, t)),
+            )
+            .into_any_element(),
+        None => layer.into_any_element(),
+    }
 }
 
 /// Over a row or a tile just copied (Ctrl+C, Copy): the accent's wash once more, fading out, as a
