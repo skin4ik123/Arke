@@ -16,6 +16,7 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
 };
 use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
@@ -29,8 +30,9 @@ use windows::Win32::UI::Shell::{
     SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, GA_ROOT, GetAncestor, GetForegroundWindow, SW_SHOWNORMAL,
-    SetForegroundWindow,
+    ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor,
+    GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL, SetForegroundWindow,
+    WINEVENT_OUTOFCONTEXT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP,
@@ -223,6 +225,81 @@ pub fn take_keyboard(window: WindowRef) {
     }
     // SAFETY: as above.
     let _ = unsafe { SetFocus(Some(hwnd)) };
+}
+
+thread_local! {
+    /// While a [`KeyboardKeeper`] lives on this thread: the shell's icon list and Arke's desktop.
+    static KEEPING: std::cell::Cell<Option<(isize, isize)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Keeps the keyboard on Arke's desktop while the shell's desktop has it: whenever the shell gives
+/// it to its own icon list under Arke's (a click activates the desktop, Alt+Tab, Win+D, a window
+/// closing), it goes on to Arke's window. Dropping it stops that.
+pub struct KeyboardKeeper(HWINEVENTHOOK);
+
+impl Drop for KeyboardKeeper {
+    fn drop(&mut self) {
+        KEEPING.with(|k| k.set(None));
+        // SAFETY: the hook was set by `keep_keyboard` on this thread and is unhooked once.
+        let _ = unsafe { UnhookWinEvent(self.0) };
+    }
+}
+
+/// Starts a [`KeyboardKeeper`] for Arke's desktop `window` laid over the shell's desktop view
+/// `view`, on the calling thread (the UI thread, which has a message loop). Only the shell's
+/// thread that owns the icon list is watched. `None` when the list isn't there.
+pub fn keep_keyboard(window: WindowRef, view: WindowRef) -> Option<KeyboardKeeper> {
+    let list = child_of_class(to_hwnd(view), w!("SysListView32"))?;
+    let mut process = 0u32;
+    // SAFETY: `list` is a window FindWindowEx returned; `process` outlives the call.
+    let thread = unsafe { GetWindowThreadProcessId(list, Some(&raw mut process)) };
+    if thread == 0 {
+        return None;
+    }
+    KEEPING.with(|k| k.set(Some((list.0 as isize, window.raw()))));
+    // SAFETY: an out-of-context hook: Windows posts the events to this thread, which pumps
+    // messages, and calls `on_focus` from it; nothing is loaded into the shell's process.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_FOCUS,
+            EVENT_OBJECT_FOCUS,
+            None,
+            Some(on_focus),
+            process,
+            thread,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
+    if hook.is_invalid() {
+        KEEPING.with(|k| k.set(None));
+        return None;
+    }
+    Some(KeyboardKeeper(hook))
+}
+
+/// The keyboard went somewhere in the shell's desktop thread: from its icon list, on to Arke's
+/// desktop.
+///
+/// # Safety
+///
+/// Called by Windows for the hook `keep_keyboard` set, on that thread.
+unsafe extern "system" fn on_focus(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    let Some((list, desk)) = KEEPING.with(std::cell::Cell::get) else {
+        return;
+    };
+    if hwnd.0 as isize == list {
+        // SAFETY: plain Win32 call on this process's own window; the desktop's thread shares its
+        // input with the shell's.
+        let _ = unsafe { SetFocus(Some(HWND(desk as *mut core::ffi::c_void))) };
+    }
 }
 
 /// Whether `window` has the keyboard now (another window was clicked, Alt+Tab...).

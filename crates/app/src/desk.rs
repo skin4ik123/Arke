@@ -137,6 +137,10 @@ struct Desk {
     typed: (String, Option<Instant>),
     /// While this window has the keyboard: what notices when it goes to another window.
     keyboard_watch: Option<gpui::Task<()>>,
+    /// Passes the keyboard on from the shell's icon list (under this window) to this window.
+    keeper: Option<shell_desk::KeyboardKeeper>,
+    /// Keys that reached the desktop, for the diagnostics.
+    keys_seen: u32,
     /// `ARKE_DESK_DEBUG`: what the shell reported, drawn in a corner (for the screenshots the
     /// fork's checks take on Windows).
     diagnostics: bool,
@@ -166,6 +170,8 @@ impl Desk {
             hover_serial: 0,
             typed: (String::new(), None),
             keyboard_watch: None,
+            keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
+            keys_seen: 0,
             diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
         };
         this.read_icons(cx);
@@ -390,6 +396,7 @@ impl Desk {
     /// Enter opens, Ctrl+A, Ctrl+Space, Escape, F5 reads the desktop again, and letters go to the
     /// next item whose name starts so.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys_seen = self.keys_seen.wrapping_add(1);
         let keystroke = &event.keystroke;
         let m = keystroke.modifiers;
         let key = keystroke.key.as_str();
@@ -493,20 +500,23 @@ impl Desk {
                     .collect::<Vec<_>>()
             ),
             format!(
-                "wallpaper {:?} screens {:?} selected {}",
+                "wallpaper {:?} screens {:?} selected {} keys {} keyboard {} keeper {}",
                 self.wallpaper.fit,
                 self.wallpaper
                     .screens
                     .iter()
                     .map(|s| (s.rect, s.picture.is_some()))
                     .collect::<Vec<_>>(),
-                self.pick.len()
+                self.pick.len(),
+                self.keys_seen,
+                self.me.is_some_and(shell_desk::has_keyboard),
+                self.keeper.is_some()
             ),
         ];
         div()
             .absolute()
             .right(px(16.))
-            .bottom(px(16.))
+            .bottom(px(64.))
             .p(px(8.))
             .bg(theme::paper())
             .text_color(theme::text())

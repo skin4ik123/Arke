@@ -2,7 +2,7 @@
 //! the system icons of its items.
 
 pub(crate) use arke_platform::windows::desk::{
-    DeskItem, DeskLayout, Wallpaper, WallpaperFit, client_origin, client_size, desk_view, embed,
-    has_keyboard, layout, open, take_keyboard, wallpaper,
+    DeskItem, DeskLayout, KeyboardKeeper, Wallpaper, WallpaperFit, client_origin, client_size,
+    desk_view, embed, has_keyboard, keep_keyboard, layout, open, take_keyboard, wallpaper,
 };
 pub(crate) use arke_platform::windows::icons::file_icon;
