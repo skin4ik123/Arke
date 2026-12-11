@@ -8,6 +8,7 @@
 //! from its view (`IFolderView`) and moves are written back to it, so the icons stand where Windows
 //! has them, and stay there when Arke's desktop is off.
 
+pub mod apps;
 pub mod bar;
 pub mod clock;
 pub mod pins;

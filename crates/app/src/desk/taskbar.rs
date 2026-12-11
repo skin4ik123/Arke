@@ -57,6 +57,9 @@ const TRAY_INLINE: usize = 8;
 const TRAY_W: f32 = 30.;
 const TRAY_ICON: f32 = 16.;
 
+/// How long after it opens a bar asks for its strip once more.
+const SETTLE: Duration = Duration::from_millis(1500);
+
 /// How long the pointer rests on a button before its windows are listed over it.
 const HOVER_OPEN: Duration = Duration::from_millis(450);
 
@@ -129,6 +132,17 @@ pub(super) fn redraw(shared: &Shared, cx: &mut App) {
 /// and Windows' taskbar hidden again.
 fn arrange(shared: &Shared, again: bool, cx: &mut App) {
     let screens = shell_desk::screens();
+    let state = shell_desk::native_taskbar_state();
+    // Windows' taskbar is hidden first: until then it keeps its strip, and Arke's would be laid
+    // above it.
+    {
+        let mut taskbars = shared.borrow_mut();
+        if (again || !taskbars.native_hidden)
+            && let Some(state) = &state
+        {
+            taskbars.native_hidden = shell_desk::hide_native(state);
+        }
+    }
     let (tasks, old) = {
         let mut taskbars = shared.borrow_mut();
         (taskbars.tasks.clone(), std::mem::take(&mut taskbars.bars))
@@ -153,12 +167,13 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
         }
     }
     let mut taskbars = shared.borrow_mut();
-    // Windows' taskbar is hidden only once Arke's is there.
-    if !bars.is_empty()
-        && (again || !taskbars.native_hidden)
-        && let Some(state) = shell_desk::native_taskbar_state()
+    // No bar of Arke's could be made: Windows' taskbar back at once.
+    if bars.is_empty()
+        && taskbars.native_hidden
+        && let Some(state) = &state
     {
-        taskbars.native_hidden = shell_desk::hide_native(&state);
+        shell_desk::restore_native(state);
+        taskbars.native_hidden = false;
     }
     taskbars.bars = bars;
 }
@@ -190,6 +205,13 @@ fn open_bar(screen: Screen, tasks: Entity<Tasks>, cx: &mut App) -> Option<Window
         .inspect_err(|err| log::error!("taskbar: the window didn't open: {err}"))
         .ok()?;
     let _ = handle.update(cx, Bar::reserve);
+    // Windows lays out its own taskbar's hiding after it answers: the strip once more after a
+    // moment, where the bottom has been given back.
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SETTLE).await;
+        let _ = handle.update(cx, Bar::reserve);
+    })
+    .detach();
     Some(handle)
 }
 
@@ -353,18 +375,22 @@ impl Bar {
         };
         let scale = window.scale_factor();
         let thickness = (BAR_H * scale).round() as i32;
-        // The old strip goes first: Windows would count it against the new one.
-        self.strip = None;
-        let place = if let Some((strip, place)) =
+        // A strip already kept moves (no gap for maximized windows to grow into meanwhile).
+        let kept = if let Some(strip) = &self.strip {
+            strip.place(Edge::Bottom, self.screen.whole, thickness)
+        } else if let Some((strip, place)) =
             Strip::keep(me, Edge::Bottom, self.screen.whole, thickness)
         {
             self.strip = Some(strip);
-            place
+            Some(place)
         } else {
+            None
+        };
+        let place = kept.unwrap_or_else(|| {
             log::warn!("taskbar: no strip of the screen kept; drawn over its bottom");
             let (left, _, right, bottom) = self.screen.whole;
             (left, bottom - thickness, right, bottom)
-        };
+        });
         shell_desk::place_bar(me, place);
         // Programs that place their popups by the taskbar find it where Arke's is.
         if self.screen.primary {
@@ -385,6 +411,10 @@ impl Bar {
         // Its work area changes with the strips kept on it, Arke's own too: only the screen counts.
         let moved = screen.whole != self.screen.whole;
         self.screen = screen;
+        // A new Explorer knows no app bars: the strip is asked for anew.
+        if again {
+            self.strip = None;
+        }
         if moved || again {
             self.reserve(window, cx);
         }
@@ -1245,13 +1275,12 @@ impl Bar {
             (None, None) => None,
         };
         let limited = status.reach == Some(Reach::Local) && network != Some(Icon::NetOff);
-        let sound = status.volume.map(|v| {
-            if v.muted || v.level <= 0. {
-                Icon::VolumeMuted
-            } else {
-                Icon::Volume
-            }
-        });
+        // No speakers at all shows as silence, as Windows shows it.
+        let sound = match status.volume {
+            Some(v) if !v.muted && v.level > 0. => Some(Icon::Volume),
+            Some(_) => Some(Icon::VolumeMuted),
+            None => status.reach.is_some().then_some(Icon::VolumeMuted),
+        };
         let glyph = |glyph: Icon| {
             gpui::svg()
                 .path(glyph.path())
