@@ -19,7 +19,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_LWIN, VK_TAB,
+    VIRTUAL_KEY, VK_LWIN, VK_MENU, VK_TAB,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -104,6 +104,11 @@ pub fn describe(window: WindowRef) -> TaskWindow {
         program,
         minimized: is_minimized(window),
     }
+}
+
+/// The process `window` belongs to.
+pub fn process_of_window(window: WindowRef) -> u32 {
+    process_of(to_hwnd(window))
 }
 
 /// `window`'s title now.
@@ -466,19 +471,25 @@ pub enum Panel {
     Notifications,
     /// Windows 11's widgets (Win+W).
     Widgets,
+    /// The date and the calendar (Win+Alt+D).
+    Calendar,
+    /// Every window minimized, and back again (Win+D).
+    ShowDesktop,
 }
 
 impl Panel {
-    /// The key pressed with Win, if any.
-    const fn key(self) -> Option<VIRTUAL_KEY> {
+    /// The keys pressed with Win, in order.
+    const fn keys(self) -> &'static [VIRTUAL_KEY] {
         match self {
-            Self::Start => None,
-            Self::StartButtonMenu => Some(VIRTUAL_KEY(b'X' as u16)),
-            Self::Search => Some(VIRTUAL_KEY(b'S' as u16)),
-            Self::TaskView => Some(VK_TAB),
-            Self::QuickSettings => Some(VIRTUAL_KEY(b'A' as u16)),
-            Self::Notifications => Some(VIRTUAL_KEY(b'N' as u16)),
-            Self::Widgets => Some(VIRTUAL_KEY(b'W' as u16)),
+            Self::Start => &[],
+            Self::StartButtonMenu => &[VIRTUAL_KEY(b'X' as u16)],
+            Self::Search => &[VIRTUAL_KEY(b'S' as u16)],
+            Self::TaskView => &[VK_TAB],
+            Self::QuickSettings => &[VIRTUAL_KEY(b'A' as u16)],
+            Self::Notifications => &[VIRTUAL_KEY(b'N' as u16)],
+            Self::Widgets => &[VIRTUAL_KEY(b'W' as u16)],
+            Self::Calendar => &[VK_MENU, VIRTUAL_KEY(b'D' as u16)],
+            Self::ShowDesktop => &[VIRTUAL_KEY(b'D' as u16)],
         }
     }
 }
@@ -486,11 +497,10 @@ impl Panel {
 /// Opens (or, pressed again, closes) Windows' `panel`, as its keys would. Works while the taskbar's
 /// process has just been clicked, as Windows lets the foreground's process send keys.
 pub fn open_panel(panel: Panel) {
+    let with = panel.keys();
     let mut keys = vec![key(VK_LWIN, false)];
-    if let Some(with) = panel.key() {
-        keys.push(key(with, false));
-        keys.push(key(with, true));
-    }
+    keys.extend(with.iter().map(|&k| key(k, false)));
+    keys.extend(with.iter().rev().map(|&k| key(k, true)));
     keys.push(key(VK_LWIN, true));
     // SAFETY: `keys` is a filled slice of keyboard INPUTs, its element size passed.
     let sent = unsafe { SendInput(&keys, i32::try_from(size_of::<INPUT>()).unwrap_or(0)) };

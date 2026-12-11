@@ -51,6 +51,14 @@ pub fn pins() -> Vec<Pin> {
         .collect()
 }
 
+/// When the pins' folder last changed (a pin added or taken away), to tell when to read them
+/// again; `None` when there is no such folder.
+pub fn pins_stamp() -> Option<std::time::SystemTime> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let [folder, _] = crate::windows::app_id::pin_folders(Path::new(&appdata));
+    std::fs::metadata(folder).ok()?.modified().ok()
+}
+
 /// `links` in the order their names come in the taskbar's record (each pin's entry holds its
 /// shortcut's name); any it doesn't name go last, by name.
 fn in_order(mut links: Vec<PathBuf>, record: &[u8]) -> Vec<PathBuf> {

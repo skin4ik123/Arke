@@ -12,6 +12,7 @@ pub mod bar;
 pub mod clock;
 pub mod pins;
 pub mod screens;
+pub mod status;
 pub mod tasks;
 mod watch;
 

@@ -56,11 +56,16 @@ features = [
     "Win32_Graphics_Gdi",
     # Video in Quick Look: Media Foundation's media engine, and the host's 1 ms timer (timeBeginPeriod)
     "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_Media_MediaFoundation",
     # A server's share list (NetShareEnum's buffer is freed with NetApiBufferFree)
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_NetManagement",
     "Win32_NetworkManagement_WNet",
     # Update checks over WinHTTP (system certificates and proxy)
+    "Win32_Networking_NetworkListManager",
     "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security",

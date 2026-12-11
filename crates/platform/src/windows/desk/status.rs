@@ -1,0 +1,205 @@
+//! What the taskbar's quick settings button shows, as Windows 11's does: whether the computer
+//! reaches the internet, only the local network, or nothing, through a cable, Wi-Fi or a mobile
+//! network, and the speakers' volume and mute.
+
+use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+use windows::Win32::NetworkManagement::IpHelper::{
+    GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+    GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::Networking::NetworkListManager::{
+    INetworkListManager, NLM_CONNECTIVITY_IPV4_INTERNET, NLM_CONNECTIVITY_IPV4_LOCALNETWORK,
+    NLM_CONNECTIVITY_IPV4_SUBNET, NLM_CONNECTIVITY_IPV6_INTERNET,
+    NLM_CONNECTIVITY_IPV6_LOCALNETWORK, NetworkListManager,
+};
+use windows::Win32::Networking::WinSock::AF_UNSPEC;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+
+use crate::windows::fileops::Com;
+
+/// How far the network reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The internet.
+    Internet,
+    /// A network, but not the internet (a ship's network with the satellite link down, say).
+    Local,
+    /// No network.
+    None,
+}
+
+/// What the network goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Medium {
+    /// A cable (or anything that isn't radio).
+    Wired,
+    /// Wi-Fi.
+    Wireless,
+    /// A mobile network.
+    Cellular,
+}
+
+/// The speakers' volume.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volume {
+    /// 0 to 1.
+    pub level: f32,
+    /// Muted.
+    pub muted: bool,
+}
+
+/// What the quick settings button shows now.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Status {
+    /// `None` when the network couldn't be asked.
+    pub reach: Option<Reach>,
+    /// What the connection with a gateway goes through; `None` without one.
+    pub medium: Option<Medium>,
+    /// `None` without speakers (no output device).
+    pub volume: Option<Volume>,
+}
+
+/// The status now. Background thread: asks Windows' network list and the default output device.
+pub fn status() -> Status {
+    let Ok(_com) = Com::init() else {
+        return Status::default();
+    };
+    Status {
+        reach: reach(),
+        medium: medium(),
+        volume: volume(),
+    }
+}
+
+fn reach() -> Option<Reach> {
+    // SAFETY: COM is initialized on this thread; NetworkListManager is Windows' own.
+    let list: INetworkListManager =
+        unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }.ok()?;
+    // SAFETY: a COM call on the list got above.
+    let flags = unsafe { list.GetConnectivity() }.ok()?.0;
+    Some(reach_of(flags))
+}
+
+/// The reach `NLM_CONNECTIVITY` flags tell.
+const fn reach_of(flags: i32) -> Reach {
+    let internet = NLM_CONNECTIVITY_IPV4_INTERNET.0 | NLM_CONNECTIVITY_IPV6_INTERNET.0;
+    let local = NLM_CONNECTIVITY_IPV4_LOCALNETWORK.0
+        | NLM_CONNECTIVITY_IPV6_LOCALNETWORK.0
+        | NLM_CONNECTIVITY_IPV4_SUBNET.0;
+    if flags & internet != 0 {
+        Reach::Internet
+    } else if flags & local != 0 {
+        Reach::Local
+    } else {
+        Reach::None
+    }
+}
+
+/// The interface types (`IF_TYPE_*`) of Wi-Fi and of mobile networks.
+const WIRELESS: u32 = 71;
+const CELLULAR: [u32; 2] = [243, 244];
+
+/// What the adapters that are up and have a gateway go through.
+fn medium() -> Option<Medium> {
+    let flags = GAA_FLAG_INCLUDE_GATEWAYS
+        | GAA_FLAG_SKIP_ANYCAST
+        | GAA_FLAG_SKIP_MULTICAST
+        | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size = 16 * 1024u32;
+    // u64s: the adapters' records are aligned for their pointers.
+    let mut buffer: Vec<u64> = vec![0; size as usize / 8];
+    let mut read = false;
+    for _ in 0..3 {
+        // SAFETY: `buffer` is writable for `size` bytes; on overflow `size` says how many are
+        // needed.
+        let code = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_UNSPEC.0),
+                flags,
+                None,
+                Some(buffer.as_mut_ptr().cast()),
+                &raw mut size,
+            )
+        };
+        if code == ERROR_BUFFER_OVERFLOW.0 {
+            buffer = vec![0; (size as usize).div_ceil(8)];
+            continue;
+        }
+        read = code == 0;
+        break;
+    }
+    if !read {
+        return None;
+    }
+    let mut types = Vec::new();
+    let mut at = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+    while !at.is_null() {
+        // SAFETY: a record of the list GetAdaptersAddresses wrote into `buffer`, which outlives
+        // the walk; `Next` is null after the last.
+        let adapter = unsafe { &*at };
+        if adapter.OperStatus == IfOperStatusUp && !adapter.FirstGatewayAddress.is_null() {
+            types.push(adapter.IfType);
+        }
+        at = adapter.Next;
+    }
+    medium_of(&types)
+}
+
+/// What Windows shows for adapters of `types` with a gateway: a cable over Wi-Fi over a mobile
+/// network, as the route through a cable is preferred.
+fn medium_of(types: &[u32]) -> Option<Medium> {
+    let kinds = types.iter().map(|&t| {
+        if t == WIRELESS {
+            Medium::Wireless
+        } else if CELLULAR.contains(&t) {
+            Medium::Cellular
+        } else {
+            Medium::Wired
+        }
+    });
+    kinds.min_by_key(|kind| match kind {
+        Medium::Wired => 0,
+        Medium::Wireless => 1,
+        Medium::Cellular => 2,
+    })
+}
+
+fn volume() -> Option<Volume> {
+    // SAFETY: COM is initialized on this thread; MMDeviceEnumerator is Windows' own.
+    let devices: IMMDeviceEnumerator =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+    // SAFETY: a COM call on the enumerator; no device fails it.
+    let speakers = unsafe { devices.GetDefaultAudioEndpoint(eRender, eConsole) }.ok()?;
+    // SAFETY: a COM call on the device got above.
+    let endpoint: IAudioEndpointVolume = unsafe { speakers.Activate(CLSCTX_ALL, None) }.ok()?;
+    // SAFETY: COM calls on the endpoint got above.
+    let level = unsafe { endpoint.GetMasterVolumeLevelScalar() }.ok()?;
+    // SAFETY: as above.
+    let muted = unsafe { endpoint.GetMute() }.ok()?.as_bool();
+    Some(Volume { level, muted })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internet_wins_over_a_local_network() {
+        assert_eq!(reach_of(0x20 | 0x40), Reach::Internet);
+        assert_eq!(reach_of(0x400), Reach::Internet);
+        assert_eq!(reach_of(0x20), Reach::Local);
+        assert_eq!(reach_of(0x10), Reach::Local);
+        assert_eq!(reach_of(0x1), Reach::None);
+    }
+
+    #[test]
+    fn a_cable_shows_over_wifi_and_wifi_over_a_mobile_network() {
+        assert_eq!(medium_of(&[71, 6]), Some(Medium::Wired));
+        assert_eq!(medium_of(&[243, 71]), Some(Medium::Wireless));
+        assert_eq!(medium_of(&[244]), Some(Medium::Cellular));
+        assert_eq!(medium_of(&[]), None);
+    }
+}
