@@ -20,7 +20,7 @@ pub(crate) use arke_platform::windows::desk::status::{Medium, Reach, Status, sta
 pub(crate) use arke_platform::windows::desk::tasks::{
     AppId, Panel, TaskEvent, TaskWindow, app_icon, bring_forward, close, covers_its_screen,
     describe, foreground, is_minimized, is_model_id, let_others_forward, listed, minimize,
-    open_panel, process_of_window, title, watch_windows,
+    open_panel, process_of_window, take_foreground, title, watch_windows,
 };
 pub(crate) use arke_platform::windows::desk::tray::{
     TrayClick, TrayIcon, TrayIconId, announce as announce_tray, click as tray_click, host_tray,

@@ -442,6 +442,23 @@ pub fn bring_forward(window: WindowRef) {
     let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 
+/// Brings this process's `window` to the front with the keyboard (the launcher, opened by the
+/// Windows key the taskbar's process heard): when Windows refuses, as it does a process the
+/// user's last input didn't go to, an Alt press and release from this process gives it the right,
+/// as launchers do.
+pub fn take_foreground(window: WindowRef) {
+    let hwnd = to_hwnd(window);
+    // SAFETY: plain Win32 calls on this process's own window.
+    if unsafe { SetForegroundWindow(hwnd) }.as_bool() && unsafe { GetForegroundWindow() } == hwnd {
+        return;
+    }
+    let alt = [key(VK_MENU, false), key(VK_MENU, true)];
+    // SAFETY: keyboard INPUTs, their size passed.
+    let _ = unsafe { SendInput(&alt, i32::try_from(size_of::<INPUT>()).unwrap_or(0)) };
+    // SAFETY: as above.
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+}
+
 /// A taskbar button's click on the window already in front: minimized, as Windows' button does.
 pub fn minimize(window: WindowRef) {
     // SAFETY: posts a message to another window; nothing is waited for.

@@ -125,7 +125,12 @@ pub(crate) fn toggle(services: &Services, cx: &mut App) {
     match opened {
         Ok(handle) => {
             cx.set_global(Open(Some(handle)));
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            let _ = handle.update(cx, |_, window, _| {
+                window.activate_window();
+                if let Some(me) = crate::shell::window_ref(window) {
+                    shell_desk::take_foreground(me);
+                }
+            });
         }
         Err(err) => log::error!("launcher: the window didn't open: {err}"),
     }
