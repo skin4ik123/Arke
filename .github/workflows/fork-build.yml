@@ -34,6 +34,31 @@ jobs:
           path: target/release/arke.exe
           retention-days: 14
 
+  # Arke's own desktop on Windows Server 2022 (Windows 10's shell) and 2025 (Windows 11's), as
+  # screenshots and the desktop's window tree.
+  desk-shots:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arke-exe
+      - name: shots
+        shell: powershell
+        run: ./tools/desk-shots.ps1 -Exe ./arke.exe -Out shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: desk-shots-${{ matrix.os }}
+          path: shots
+
   lint:
     runs-on: windows-latest
     env:

@@ -1,0 +1,417 @@
+//! What Arke's own desktop (`arke.exe --desk`) needs from the shell: the desktop view's window,
+//! the icons where the shell's view has them, and the wallpaper.
+//!
+//! Arke's desktop is a child window of the desktop view (`SHELLDLL_DefView`), laid over the
+//! shell's icon list, so Show desktop, the wallpaper's layer and the order of windows stay the
+//! shell's own. If Arke's desktop goes away, its window goes with it and the shell's icons show
+//! again: nothing of the shell is hidden or changed. The shell keeps the layout: positions are read
+//! from its view (`IFolderView`) and moves are written back to it, so the icons stand where Windows
+//! has them, and stay there when Arke's desktop is off.
+
+use std::path::PathBuf;
+
+use windows::Win32::Foundation::{HWND, POINT, RECT, S_OK};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
+use windows::Win32::UI::Shell::{
+    DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FILL, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH,
+    DWPOS_TILE, DesktopWallpaper, FOLDERVIEWMODE, IDesktopWallpaper, IEnumIDList, IFolderView,
+    IFolderView2, IShellBrowser, IShellFolder, IShellView, IShellWindows, SHGDN_FORPARSING,
+    SHGDN_NORMAL, SHGDNF, SID_STopLevelBrowser, SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH,
+    ShellWindows, StrRetToStrW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowLongPtrW, SetWindowPos,
+    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+};
+use windows::core::{Interface, PCWSTR, PWSTR, w};
+
+use crate::types::WindowRef;
+use crate::windows::fileops::Com;
+
+/// One icon on the desktop, as the shell's view has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeskItem {
+    /// The name shown under the icon.
+    pub name: String,
+    /// The shell's parsing name: a file system path, or `::{CLSID}` for the Recycle Bin, This PC
+    /// and the other shell items.
+    pub parsing: String,
+    /// The item's top left corner in the view, in physical pixels.
+    pub at: (i32, i32),
+}
+
+/// The desktop's icons and how the shell's view lays them out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeskLayout {
+    /// The icons, in the view's order.
+    pub items: Vec<DeskItem>,
+    /// One icon's cell (the step between neighbouring icons), in physical pixels.
+    pub spacing: (i32, i32),
+    /// The size the view draws icons at, as the view reports it (0: unknown).
+    pub icon_size: i32,
+}
+
+/// How the wallpaper picture is placed on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WallpaperFit {
+    /// At its own size, in the middle.
+    Center,
+    /// At its own size, repeated.
+    Tile,
+    /// Stretched to the screen, its shape lost.
+    Stretch,
+    /// As large as fits whole, bars around it.
+    Fit,
+    /// Covering the screen, the overflow cut off.
+    #[default]
+    Fill,
+    /// One picture across all screens.
+    Span,
+}
+
+/// One screen's part of the wallpaper.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScreenWallpaper {
+    /// The screen, in physical pixels of the virtual screen: left, top, width, height.
+    pub rect: (i32, i32, i32, i32),
+    /// Its picture (each screen can have its own); `None`: the plain color.
+    pub picture: Option<PathBuf>,
+}
+
+/// The desktop's wallpaper.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wallpaper {
+    /// Every screen with its picture.
+    pub screens: Vec<ScreenWallpaper>,
+    /// How the pictures are placed (one setting for all screens, as in Windows).
+    pub fit: WallpaperFit,
+    /// The color around (or instead of) the pictures, as red, green, blue.
+    pub background: (u8, u8, u8),
+}
+
+/// The desktop view's window (`SHELLDLL_DefView`): under Progman, or under one of the WorkerW
+/// windows, where the shell moves it once a wallpaper slideshow or an animated wallpaper ran.
+/// `None` while Explorer isn't running.
+pub fn desk_view() -> Option<WindowRef> {
+    // SAFETY: FindWindowW reads only the static class name.
+    let progman = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.ok()?;
+    if let Some(view) = child_of_class(progman, w!("SHELLDLL_DefView")) {
+        return Some(to_ref(view));
+    }
+    let mut after: Option<HWND> = None;
+    loop {
+        // SAFETY: reads only the static class name; `after` is a window this loop got from
+        // FindWindowExW.
+        let worker = unsafe { FindWindowExW(None, after, w!("WorkerW"), PCWSTR::null()) }.ok()?;
+        if worker.is_invalid() {
+            return None;
+        }
+        if let Some(view) = child_of_class(worker, w!("SHELLDLL_DefView")) {
+            return Some(to_ref(view));
+        }
+        after = Some(worker);
+    }
+}
+
+/// Makes `window` (Arke's desktop, a top-level window of this process) a child of the desktop view
+/// `view`, laid over the shell's icon list and as large as the view. Called again when the view
+/// changes size; harmless when it is in place already. Whether it went in.
+pub fn embed(window: WindowRef, view: WindowRef) -> bool {
+    let child = to_hwnd(window);
+    let parent = to_hwnd(view);
+    let drop_style = isize::try_from(
+        WS_POPUP.0
+            | WS_CAPTION.0
+            | WS_THICKFRAME.0
+            | WS_SYSMENU.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0,
+    )
+    .unwrap_or(0);
+    let add_style =
+        isize::try_from(WS_CHILD.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0).unwrap_or(0);
+    // SAFETY: reads the style of a window this process created.
+    let style = unsafe { GetWindowLongPtrW(child, GWL_STYLE) };
+    // SAFETY: sets the style of this process's own window.
+    unsafe { SetWindowLongPtrW(child, GWL_STYLE, (style & !drop_style) | add_style) };
+    let drop_ex = isize::try_from(WS_EX_TOPMOST.0 | WS_EX_APPWINDOW.0).unwrap_or(0);
+    // SAFETY: as above.
+    let ex = unsafe { GetWindowLongPtrW(child, GWL_EXSTYLE) };
+    // SAFETY: as above.
+    unsafe { SetWindowLongPtrW(child, GWL_EXSTYLE, ex & !drop_ex) };
+    // SAFETY: both windows exist; the child is this process's own window.
+    if unsafe { SetParent(child, Some(parent)) }.is_err() {
+        return false;
+    }
+    let Some((width, height)) = client_size(view) else {
+        return false;
+    };
+    // SAFETY: positions this process's own window inside its new parent's client area.
+    unsafe {
+        SetWindowPos(
+            child,
+            Some(HWND_TOP),
+            0,
+            0,
+            width,
+            height,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        )
+    }
+    .is_ok()
+}
+
+/// The size of `window`'s client area, in physical pixels.
+pub fn client_size(window: WindowRef) -> Option<(i32, i32)> {
+    let mut rect = RECT::default();
+    // SAFETY: `rect` outlives the call; a window that is gone fails the call.
+    unsafe { GetClientRect(to_hwnd(window), &raw mut rect) }.ok()?;
+    Some((rect.right - rect.left, rect.bottom - rect.top))
+}
+
+/// The desktop's icons where the shell's view has them, with its spacing and icon size. `None`
+/// when the desktop view isn't there (Explorer not running) or doesn't answer.
+pub fn layout() -> Option<DeskLayout> {
+    let _com = Com::init().ok()?;
+    let view = folder_view().ok()?;
+    // SAFETY: a COM call on the view got above, on this thread.
+    let folder: IShellFolder = unsafe { view.GetFolder() }.ok()?;
+    // SAFETY: as above.
+    let list: IEnumIDList = unsafe { view.Items(SVGIO_ALLVIEW) }.ok()?;
+    let mut items = Vec::new();
+    loop {
+        let mut one = [std::ptr::null_mut::<ITEMIDLIST>()];
+        let mut fetched = 0u32;
+        // SAFETY: `one` and `fetched` outlive the call; the item id written is ours to free.
+        let hr = unsafe { list.Next(&mut one, Some(&raw mut fetched)) };
+        if hr != S_OK || fetched == 0 || one[0].is_null() {
+            break;
+        }
+        let id = ChildId(one[0]);
+        // SAFETY: `id` is a live item id of this view's folder.
+        let at = unsafe { view.GetItemPosition(id.0) }.unwrap_or_default();
+        let name = display_name(&folder, id.0, SHGDN_NORMAL);
+        let parsing = display_name(&folder, id.0, SHGDN_FORPARSING);
+        if let (Some(name), Some(parsing)) = (name, parsing) {
+            items.push(DeskItem {
+                name,
+                parsing,
+                at: (at.x, at.y),
+            });
+        }
+    }
+    let mut spacing = POINT::default();
+    // SAFETY: `spacing` outlives the call.
+    if unsafe { view.GetSpacing(&raw mut spacing) }.is_err() {
+        spacing = POINT::default();
+    }
+    let mut icon_size = 0i32;
+    if let Ok(view2) = view.cast::<IFolderView2>() {
+        let mut mode = FOLDERVIEWMODE::default();
+        // SAFETY: `mode` and `icon_size` outlive the call.
+        if unsafe { view2.GetViewModeAndIconSize(&raw mut mode, &raw mut icon_size) }.is_err() {
+            icon_size = 0;
+        }
+    }
+    Some(DeskLayout {
+        items,
+        spacing: (spacing.x, spacing.y),
+        icon_size,
+    })
+}
+
+/// The wallpaper: every screen with its picture, how the pictures are placed, and the background
+/// color. When Windows composes a screen's picture itself (Windows spotlight, a slideshow), the
+/// composed file it shows (`TranscodedWallpaper`) stands in for it.
+pub fn wallpaper() -> Option<Wallpaper> {
+    let _com = Com::init().ok()?;
+    // SAFETY: COM is initialized on this thread.
+    let desktop: IDesktopWallpaper =
+        unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }.ok()?;
+    // SAFETY: a COM call on the object got above.
+    let count = unsafe { desktop.GetMonitorDevicePathCount() }.unwrap_or(0);
+    let mut screens = Vec::new();
+    for index in 0..count {
+        // SAFETY: as above; the index is below the count the object gave.
+        let Some(id) = unsafe { desktop.GetMonitorDevicePathAt(index) }
+            .ok()
+            .and_then(take_string)
+        else {
+            continue;
+        };
+        let wide_id = arke_core::wide(&id);
+        let id_ptr = PCWSTR(wide_id.as_ptr());
+        // SAFETY: `wide_id` is NUL-terminated and outlives the call. A screen that is attached
+        // but off has no rectangle and is left out.
+        let Ok(rect) = (unsafe { desktop.GetMonitorRECT(id_ptr) }) else {
+            continue;
+        };
+        if rect.right <= rect.left || rect.bottom <= rect.top {
+            continue;
+        }
+        // SAFETY: as above.
+        let picture = unsafe { desktop.GetWallpaper(id_ptr) }
+            .ok()
+            .and_then(take_string)
+            .and_then(existing_picture)
+            .or_else(transcoded_wallpaper);
+        screens.push(ScreenWallpaper {
+            rect: (
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            ),
+            picture,
+        });
+    }
+    // SAFETY: a COM call on the object got above.
+    let fit = unsafe { desktop.GetPosition() }.map_or(WallpaperFit::Fill, fit_of);
+    // SAFETY: as above.
+    let background = unsafe { desktop.GetBackgroundColor() }.map_or((0, 0, 0), |c| {
+        let [r, g, b, _] = c.0.to_le_bytes();
+        (r, g, b)
+    });
+    Some(Wallpaper {
+        screens,
+        fit,
+        background,
+    })
+}
+
+/// Where `window`'s client area starts on the virtual screen, in physical pixels.
+pub fn client_origin(window: WindowRef) -> Option<(i32, i32)> {
+    let mut at = POINT::default();
+    // SAFETY: `at` outlives the call; a window that is gone fails it.
+    unsafe { ClientToScreen(to_hwnd(window), &raw mut at) }
+        .as_bool()
+        .then_some((at.x, at.y))
+}
+
+/// A picture path the shell gave, if it is a file that is there.
+fn existing_picture(path: String) -> Option<PathBuf> {
+    let path = PathBuf::from(path);
+    (!path.as_os_str().is_empty() && path.is_file()).then_some(path)
+}
+
+/// The picture Windows composed for the desktop, which it shows whatever the source is.
+fn transcoded_wallpaper() -> Option<PathBuf> {
+    let roaming = std::env::var_os("APPDATA")?;
+    let path = PathBuf::from(roaming).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
+    path.is_file().then_some(path)
+}
+
+fn fit_of(position: DESKTOP_WALLPAPER_POSITION) -> WallpaperFit {
+    match position {
+        DWPOS_CENTER => WallpaperFit::Center,
+        DWPOS_TILE => WallpaperFit::Tile,
+        DWPOS_STRETCH => WallpaperFit::Stretch,
+        DWPOS_FIT => WallpaperFit::Fit,
+        DWPOS_SPAN => WallpaperFit::Span,
+        // DWPOS_FILL, and whatever a later Windows adds
+        _ => WallpaperFit::Fill,
+    }
+}
+
+/// The desktop's shell view: the desktop among the shell's windows, its browser, its view.
+fn folder_view() -> windows_core::Result<IFolderView> {
+    // SAFETY: COM is initialized on this thread by the caller.
+    let shell_windows: IShellWindows =
+        unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_ALL) }?;
+    // The desktop (CSIDL_DESKTOP, 0) among the shell's windows.
+    let location = VARIANT::from(0i32);
+    let root = VARIANT::default();
+    let mut hwnd = 0i32;
+    // SAFETY: the variants and `hwnd` outlive the call.
+    let desktop: IDispatch = unsafe {
+        shell_windows.FindWindowSW(
+            &raw const location,
+            &raw const root,
+            SWC_DESKTOP,
+            &raw mut hwnd,
+            SWFO_NEEDDISPATCH,
+        )
+    }?;
+    let provider: IServiceProvider = desktop.cast()?;
+    // SAFETY: a COM call on the interface got above.
+    let browser: IShellBrowser = unsafe { provider.QueryService(&SID_STopLevelBrowser) }?;
+    // SAFETY: as above.
+    let view: IShellView = unsafe { browser.QueryActiveShellView() }?;
+    view.cast()
+}
+
+/// An item's name as the folder gives it (`flags`: shown or parsing name).
+fn display_name(folder: &IShellFolder, id: *const ITEMIDLIST, flags: SHGDNF) -> Option<String> {
+    let mut ret = STRRET::default();
+    // SAFETY: `ret` outlives the call; `id` is a live item id of this folder.
+    unsafe { folder.GetDisplayNameOf(id, flags, &raw mut ret) }.ok()?;
+    let mut text = PWSTR::null();
+    // SAFETY: `ret` was filled by the folder above; the call frees what it holds and hands over a
+    // new string.
+    unsafe { StrRetToStrW(&raw mut ret, Some(id), &raw mut text) }.ok()?;
+    take_string(text)
+}
+
+/// A string the shell allocated with `CoTaskMemAlloc`, read and freed.
+fn take_string(text: PWSTR) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: `text` is a NUL-terminated string the shell allocated.
+    let out = unsafe { text.to_string() }.ok();
+    // SAFETY: frees that string, which nothing uses after this.
+    unsafe { CoTaskMemFree(Some(text.0.cast_const().cast())) };
+    out
+}
+
+/// An item id the shell's list handed over, freed on drop.
+struct ChildId(*mut ITEMIDLIST);
+
+impl Drop for ChildId {
+    fn drop(&mut self) {
+        // SAFETY: the id was allocated by the shell with CoTaskMemAlloc and is ours alone.
+        unsafe { CoTaskMemFree(Some(self.0.cast_const().cast())) };
+    }
+}
+
+fn child_of_class(parent: HWND, class: PCWSTR) -> Option<HWND> {
+    // SAFETY: reads only the static class name; `parent` is a window FindWindow returned.
+    unsafe { FindWindowExW(Some(parent), None, class, PCWSTR::null()) }
+        .ok()
+        .filter(|h| !h.is_invalid())
+}
+
+fn to_ref(hwnd: HWND) -> WindowRef {
+    WindowRef::from_raw(hwnd.0 as isize)
+}
+
+fn to_hwnd(window: WindowRef) -> HWND {
+    HWND(window.raw() as *mut core::ffi::c_void)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wallpaper_positions_map_to_fits() {
+        assert_eq!(fit_of(DWPOS_CENTER), WallpaperFit::Center);
+        assert_eq!(fit_of(DWPOS_TILE), WallpaperFit::Tile);
+        assert_eq!(fit_of(DWPOS_STRETCH), WallpaperFit::Stretch);
+        assert_eq!(fit_of(DWPOS_FIT), WallpaperFit::Fit);
+        assert_eq!(fit_of(DWPOS_FILL), WallpaperFit::Fill);
+        assert_eq!(fit_of(DWPOS_SPAN), WallpaperFit::Span);
+    }
+
+    #[test]
+    fn take_string_of_null_is_none() {
+        assert_eq!(take_string(PWSTR::null()), None);
+    }
+}

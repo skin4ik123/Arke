@@ -70,6 +70,8 @@ mod cli;
 mod cloud_places;
 mod commands;
 mod crashlog;
+#[cfg(windows)]
+mod desk;
 mod explorer;
 mod external;
 mod finish_first;
@@ -188,6 +190,11 @@ pub fn run() -> std::process::ExitCode {
     #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(INDEXD_ARG) {
         return arke_indexd::cli::run(args[2..].to_vec(), Some(INDEXD_ARG));
+    }
+    // `arke.exe --desk`: Arke's own desktop, a process of its own (`desk.rs`).
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some(desk::ARG) {
+        return desk::run();
     }
     // Before app_main: no log file (it would hold %LOCALAPPDATA%\Arke open), residency or window.
     #[cfg(windows)]
