@@ -109,6 +109,13 @@ function Interact([string]$prefix) {
     Shot "$prefix-dragging"
     [Input]::Up(); Start-Sleep -Milliseconds 1500
     Shot "$prefix-dropped"
+    # And back where it was, so the next desktop starts from the same layout.
+    [Input]::SetCursorPos(399, 372) | Out-Null; Start-Sleep -Milliseconds 200
+    [Input]::Down()
+    foreach ($step in 1..12) { [Input]::SetCursorPos(399 - 30 * $step, 372 - 20 * $step) | Out-Null; Start-Sleep -Milliseconds 40 }
+    Start-Sleep -Milliseconds 300
+    [Input]::Up(); Start-Sleep -Milliseconds 1500
+    Shot "$prefix-back"
 }
 function Run-Desk([string]$name) {
     $p = Start-Process $Exe -ArgumentList "--desk" -PassThru
