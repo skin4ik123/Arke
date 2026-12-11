@@ -28,16 +28,16 @@ update.desc_short:
   fr: "Canal de publication, vérifications automatiques et installation des nouvelles versions"
   ko: "릴리스 채널, 자동 확인, 새 버전 설치"
 update.desc:
-  en: "Current version: Arke %{version}"
-  zh-TW: "目前版本：Arke %{version}"
-  zh-CN: "当前版本：Arke %{version}"
-  de: "Aktuelle Version: Arke %{version}"
-  es: "Versión actual: Arke %{version}"
-  pt-BR: "Versão atual: Arke %{version}"
-  ja: "現在のバージョン: Arke %{version}"
-  ru: "Текущая версия: Arke %{version}"
-  fr: "Version actuelle : Arke %{version}"
-  ko: "현재 버전: Arke %{version}"
+  en: "Current version: Prostor %{version}"
+  zh-TW: "目前版本：Prostor %{version}"
+  zh-CN: "当前版本：Prostor %{version}"
+  de: "Aktuelle Version: Prostor %{version}"
+  es: "Versión actual: Prostor %{version}"
+  pt-BR: "Versão atual: Prostor %{version}"
+  ja: "現在のバージョン: Prostor %{version}"
+  ru: "Текущая версия: Простор %{version}"
+  fr: "Version actuelle : Prostor %{version}"
+  ko: "현재 버전: Prostor %{version}"
 update.channel:
   en: Channel
   zh-TW: "更新通道"
@@ -72,16 +72,16 @@ update.auto:
   fr: "Mettre à jour automatiquement"
   ko: "자동으로 업데이트"
 update.auto_desc:
-  en: "Checks about once an hour and downloads in the background; installs the next time Arke restarts"
-  zh-TW: "大約每小時檢查一次並在背景下載，下次 Arke 重新啟動時安裝"
-  zh-CN: "大约每小时检查一次并在后台下载，下次 Arke 重启时安装"
-  de: Sucht etwa einmal pro Stunde und lädt im Hintergrund herunter; installiert beim nächsten Neustart von Arke
-  es: Comprueba aproximadamente una vez por hora y descarga en segundo plano; se instala al reiniciar Arke
-  pt-BR: Verifica cerca de uma vez por hora e baixa em segundo plano; instala na próxima vez que o Arke reiniciar
-  ja: 約 1 時間ごとに確認してバックグラウンドでダウンロードし、次回 Arke の再起動時にインストールします
-  ru: "Проверяет примерно раз в час и скачивает в фоне; устанавливает при следующем перезапуске Arke"
-  fr: "Vérifie environ une fois par heure et télécharge en arrière-plan ; installe au prochain redémarrage d'Arke"
-  ko: "약 1시간마다 확인하고 백그라운드에서 다운로드하며, 다음에 Arke를 다시 시작할 때 설치합니다"
+  en: "Checks about once an hour and downloads in the background; installs the next time Prostor restarts"
+  zh-TW: "大約每小時檢查一次並在背景下載，下次 Prostor 重新啟動時安裝"
+  zh-CN: "大约每小时检查一次并在后台下载，下次 Prostor 重启时安装"
+  de: Sucht etwa einmal pro Stunde und lädt im Hintergrund herunter; installiert beim nächsten Neustart von Prostor
+  es: Comprueba aproximadamente una vez por hora y descarga en segundo plano; se instala al reiniciar Prostor
+  pt-BR: Verifica cerca de uma vez por hora e baixa em segundo plano; instala na próxima vez que o Prostor reiniciar
+  ja: 約 1 時間ごとに確認してバックグラウンドでダウンロードし、次回 Prostor の再起動時にインストールします
+  ru: "Проверяет примерно раз в час и скачивает в фоне; устанавливает при следующем перезапуске Простора"
+  fr: "Vérifie environ une fois par heure et télécharge en arrière-plan ; installe au prochain redémarrage d'Prostor"
+  ko: "약 1시간마다 확인하고 백그라운드에서 다운로드하며, 다음에 Prostor를 다시 시작할 때 설치합니다"
 update.check:
   en: Check now
   zh-TW: "立即檢查"
@@ -127,16 +127,16 @@ update.up_to_date:
   fr: "Vous êtes à jour"
   ko: "최신 상태입니다"
 update.available:
-  en: "Arke %{version} is available"
-  zh-TW: 有新版：Arke %{version}
-  zh-CN: 有新版本：Arke %{version}
-  de: Arke %{version} ist verfügbar
-  es: Arke %{version} está disponible
-  pt-BR: O Arke %{version} está disponível
-  ja: Arke %{version} が利用できます
-  ru: "Доступна версия Arke %{version}"
-  fr: "Arke %{version} est disponible"
-  ko: "Arke %{version}을(를) 사용할 수 있습니다"
+  en: "Prostor %{version} is available"
+  zh-TW: 有新版：Prostor %{version}
+  zh-CN: 有新版本：Prostor %{version}
+  de: Prostor %{version} ist verfügbar
+  es: Prostor %{version} está disponible
+  pt-BR: O Prostor %{version} está disponível
+  ja: Prostor %{version} が利用できます
+  ru: "Доступна версия Простора %{version}"
+  fr: "Prostor %{version} est disponible"
+  ko: "Prostor %{version}을(를) 사용할 수 있습니다"
 update.notes:
   en: What's new
   zh-TW: "查看更新內容"
@@ -182,16 +182,16 @@ update.downloading_short:
   fr: "Téléchargement…"
   ko: "다운로드 중…"
 update.ready:
-  en: "%{version} downloaded; restart Arke to update"
-  zh-TW: "%{version} 已下載，重新啟動 Arke 後套用"
-  zh-CN: "%{version} 已下载，重启 Arke 后生效"
-  de: "%{version} heruntergeladen; Arke neu starten, um zu aktualisieren"
-  es: "%{version} descargada; reinicie Arke para actualizar"
-  pt-BR: "%{version} baixada; reinicie o Arke para atualizar"
-  ja: "%{version} をダウンロードしました。更新するには Arke を再起動してください"
-  ru: "Версия %{version} скачана; перезапустите Arke, чтобы обновить"
-  fr: "%{version} téléchargée ; redémarrez Arke pour mettre à jour"
-  ko: "%{version}을(를) 다운로드했습니다. 업데이트하려면 Arke를 다시 시작하세요"
+  en: "%{version} downloaded; restart Prostor to update"
+  zh-TW: "%{version} 已下載，重新啟動 Prostor 後套用"
+  zh-CN: "%{version} 已下载，重启 Prostor 后生效"
+  de: "%{version} heruntergeladen; Prostor neu starten, um zu aktualisieren"
+  es: "%{version} descargada; reinicie Prostor para actualizar"
+  pt-BR: "%{version} baixada; reinicie o Prostor para atualizar"
+  ja: "%{version} をダウンロードしました。更新するには Prostor を再起動してください"
+  ru: "Версия %{version} скачана; перезапустите Простор, чтобы обновить"
+  fr: "%{version} téléchargée ; redémarrez Prostor pour mettre à jour"
+  ko: "%{version}을(를) 다운로드했습니다. 업데이트하려면 Prostor를 다시 시작하세요"
 update.ready_short:
   en: Restart to update
   zh-TW: "重新啟動以更新"
@@ -259,16 +259,16 @@ update.last_checked:
   fr: "Dernière vérification : %{when}"
   ko: "마지막 확인: %{when}"
 update.ahead_of_stable:
-  en: "This test version is newer than the stable release; Arke switches to the stable channel when %{version} is released"
-  zh-TW: 這個測試版比正式版新；%{version} 正式版推出時，Arke 會自動換到正式版通道
-  zh-CN: 此测试版比正式版新；%{version} 正式版发布时，Arke 会自动切换到正式版通道
-  de: "Diese Testversion ist neuer als die stabile Version; Arke wechselt zum stabilen Kanal, sobald %{version} erscheint"
-  es: "Esta versión de prueba es más reciente que la estable; Arke cambia al canal estable cuando se publique %{version}"
-  pt-BR: "Esta versão de teste é mais nova que a estável; o Arke muda para o canal estável quando a %{version} for lançada"
-  ja: "このテスト版は安定版より新しいです。%{version} が公開されると、Arke は安定版チャンネルに切り替わります"
-  ru: "Эта тестовая версия новее стабильного выпуска; Arke перейдет на стабильный канал, когда выйдет %{version}"
-  fr: "Cette version de test est plus récente que la version stable ; Arke passera au canal stable à la sortie de %{version}"
-  ko: "이 테스트 버전은 안정 버전보다 최신입니다. %{version}이(가) 릴리스되면 Arke가 Stable 채널로 전환됩니다"
+  en: "This test version is newer than the stable release; Prostor switches to the stable channel when %{version} is released"
+  zh-TW: 這個測試版比正式版新；%{version} 正式版推出時，Prostor 會自動換到正式版通道
+  zh-CN: 此测试版比正式版新；%{version} 正式版发布时，Prostor 会自动切换到正式版通道
+  de: "Diese Testversion ist neuer als die stabile Version; Prostor wechselt zum stabilen Kanal, sobald %{version} erscheint"
+  es: "Esta versión de prueba es más reciente que la estable; Prostor cambia al canal estable cuando se publique %{version}"
+  pt-BR: "Esta versão de teste é mais nova que a estável; o Prostor muda para o canal estável quando a %{version} for lançada"
+  ja: "このテスト版は安定版より新しいです。%{version} が公開されると、Prostor は安定版チャンネルに切り替わります"
+  ru: "Эта тестовая версия новее стабильного выпуска; Простор перейдёт на стабильный канал, когда выйдет %{version}"
+  fr: "Cette version de test est plus récente que la version stable ; Prostor passera au canal stable à la sortie de %{version}"
+  ko: "이 테스트 버전은 안정 버전보다 최신입니다. %{version}이(가) 릴리스되면 Prostor가 Stable 채널로 전환됩니다"
 update.failed:
   en: "Couldn't update: %{error}"
   zh-TW: 無法更新：%{error}
@@ -281,27 +281,27 @@ update.failed:
   fr: "Échec de la mise à jour : %{error}"
   ko: "업데이트할 수 없습니다: %{error}"
 update.rolled_back:
-  en: "the new version couldn't start (antivirus software may have blocked it), so Arke stays on this version. Allow arke.exe in your antivirus and update again. (%{error})"
-  zh-TW: 新版本無法啟動（可能被防毒軟體擋下），Arke 維持在目前版本。請在防毒軟體中允許 arke.exe 後再更新一次。（%{error}）
-  zh-CN: 新版本无法启动（可能被杀毒软件拦截），Arke 保持在当前版本。请在杀毒软件中允许 arke.exe 后再更新一次。（%{error}）
-  de: Die neue Version konnte nicht gestartet werden (möglicherweise von Antivirensoftware blockiert); Arke bleibt auf dieser Version. Erlauben Sie arke.exe in Ihrer Antivirensoftware und aktualisieren Sie erneut. (%{error})
-  es: la nueva versión no pudo iniciarse (puede que el antivirus la haya bloqueado), por lo que Arke se queda en esta versión. Permita arke.exe en su antivirus y actualice de nuevo. (%{error})
-  pt-BR: a nova versão não pôde iniciar (um antivírus pode tê-la bloqueado), então o Arke permanece nesta versão. Permita o arke.exe no seu antivírus e atualize novamente. (%{error})
-  ja: 新しいバージョンを起動できませんでした（ウイルス対策ソフトがブロックした可能性があります）。Arke はこのバージョンのままです。ウイルス対策ソフトで arke.exe を許可してから、もう一度更新してください。(%{error})
-  ru: "новая версия не смогла запуститься (возможно, ее заблокировал антивирус), поэтому Arke остается на этой версии. Разрешите arke.exe в антивирусе и обновитесь снова. (%{error})"
-  fr: "la nouvelle version n'a pas pu démarrer (un antivirus l'a peut-être bloquée), Arke reste donc sur cette version. Autorisez arke.exe dans votre antivirus et relancez la mise à jour. (%{error})"
-  ko: "새 버전을 시작할 수 없어(바이러스 백신 소프트웨어가 차단했을 수 있습니다) Arke는 현재 버전을 유지합니다. 바이러스 백신에서 arke.exe를 허용한 다음 다시 업데이트하세요. (%{error})"
+  en: "the new version couldn't start (antivirus software may have blocked it), so Prostor stays on this version. Allow prostor.exe in your antivirus and update again. (%{error})"
+  zh-TW: 新版本無法啟動（可能被防毒軟體擋下），Prostor 維持在目前版本。請在防毒軟體中允許 prostor.exe 後再更新一次。（%{error}）
+  zh-CN: 新版本无法启动（可能被杀毒软件拦截），Prostor 保持在当前版本。请在杀毒软件中允许 prostor.exe 后再更新一次。（%{error}）
+  de: Die neue Version konnte nicht gestartet werden (möglicherweise von Antivirensoftware blockiert); Prostor bleibt auf dieser Version. Erlauben Sie prostor.exe in Ihrer Antivirensoftware und aktualisieren Sie erneut. (%{error})
+  es: la nueva versión no pudo iniciarse (puede que el antivirus la haya bloqueado), por lo que Prostor se queda en esta versión. Permita prostor.exe en su antivirus y actualice de nuevo. (%{error})
+  pt-BR: a nova versão não pôde iniciar (um antivírus pode tê-la bloqueado), então o Prostor permanece nesta versão. Permita o prostor.exe no seu antivírus e atualize novamente. (%{error})
+  ja: 新しいバージョンを起動できませんでした（ウイルス対策ソフトがブロックした可能性があります）。Prostor はこのバージョンのままです。ウイルス対策ソフトで prostor.exe を許可してから、もう一度更新してください。(%{error})
+  ru: "новая версия не смогла запуститься (возможно, ее заблокировал антивирус), поэтому Простор остаётся на этой версии. Разрешите prostor.exe в антивирусе и обновитесь снова. (%{error})"
+  fr: "la nouvelle version n'a pas pu démarrer (un antivirus l'a peut-être bloquée), Prostor reste donc sur cette version. Autorisez prostor.exe dans votre antivirus et relancez la mise à jour. (%{error})"
+  ko: "새 버전을 시작할 수 없어(바이러스 백신 소프트웨어가 차단했을 수 있습니다) Prostor는 현재 버전을 유지합니다. 바이러스 백신에서 prostor.exe를 허용한 다음 다시 업데이트하세요. (%{error})"
 update.setup_canceled:
-  en: "the installer stopped before installing (for example, the Windows approval prompt was declined), so Arke stays on this version. Update again to retry."
-  zh-TW: 安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」），Arke 維持在目前版本。再更新一次即可重試。
-  zh-CN: 安装程序在安装前就退出了（例如在 Windows 的权限确认窗口点了“否”），Arke 保持在当前版本。再更新一次即可重试。
-  de: Das Installationsprogramm wurde vor der Installation beendet (z. B. weil die Windows-Bestätigung abgelehnt wurde); Arke bleibt auf dieser Version. Aktualisieren Sie erneut, um es noch einmal zu versuchen.
-  es: el instalador se detuvo antes de instalar (por ejemplo, se rechazó el aviso de aprobación de Windows), por lo que Arke se queda en esta versión. Actualice de nuevo para reintentar.
-  pt-BR: o instalador parou antes de instalar (por exemplo, a solicitação de aprovação do Windows foi recusada), então o Arke permanece nesta versão. Atualize novamente para tentar de novo.
-  ja: インストールの前にインストーラーが停止しました（Windows の承認画面が拒否された場合など）。Arke はこのバージョンのままです。もう一度更新してください。
-  ru: "установщик остановился до установки (например, был отклонен запрос Windows на разрешение), поэтому Arke остается на этой версии. Обновитесь снова, чтобы повторить."
-  fr: "le programme d'installation s'est arrêté avant d'installer (par exemple, la demande d'autorisation de Windows a été refusée), Arke reste donc sur cette version. Relancez la mise à jour pour réessayer."
-  ko: "설치하기 전에 설치 프로그램이 중지되어(예: Windows 승인 창을 거부함) Arke는 현재 버전을 유지합니다. 다시 시도하려면 한 번 더 업데이트하세요."
+  en: "the installer stopped before installing (for example, the Windows approval prompt was declined), so Prostor stays on this version. Update again to retry."
+  zh-TW: 安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」），Prostor 維持在目前版本。再更新一次即可重試。
+  zh-CN: 安装程序在安装前就退出了（例如在 Windows 的权限确认窗口点了“否”），Prostor 保持在当前版本。再更新一次即可重试。
+  de: Das Installationsprogramm wurde vor der Installation beendet (z. B. weil die Windows-Bestätigung abgelehnt wurde); Prostor bleibt auf dieser Version. Aktualisieren Sie erneut, um es noch einmal zu versuchen.
+  es: el instalador se detuvo antes de instalar (por ejemplo, se rechazó el aviso de aprobación de Windows), por lo que Prostor se queda en esta versión. Actualice de nuevo para reintentar.
+  pt-BR: o instalador parou antes de instalar (por exemplo, a solicitação de aprovação do Windows foi recusada), então o Prostor permanece nesta versão. Atualize novamente para tentar de novo.
+  ja: インストールの前にインストーラーが停止しました（Windows の承認画面が拒否された場合など）。Prostor はこのバージョンのままです。もう一度更新してください。
+  ru: "установщик остановился до установки (например, был отклонен запрос Windows на разрешение), поэтому Простор остаётся на этой версии. Обновитесь снова, чтобы повторить."
+  fr: "le programme d'installation s'est arrêté avant d'installer (par exemple, la demande d'autorisation de Windows a été refusée), Prostor reste donc sur cette version. Relancez la mise à jour pour réessayer."
+  ko: "설치하기 전에 설치 프로그램이 중지되어(예: Windows 승인 창을 거부함) Prostor는 현재 버전을 유지합니다. 다시 시도하려면 한 번 더 업데이트하세요."
 update.canceled_short:
   en: Not updated
   zh-TW: 未更新
@@ -314,16 +314,16 @@ update.canceled_short:
   fr: "Non mise à jour"
   ko: "업데이트되지 않음"
 update.canceled:
-  en: "%{version} wasn't installed: the installer stopped before installing (for example, the Windows approval prompt was declined). Arke stays on this version."
-  zh-TW: 沒有安裝 %{version}：安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」）。Arke 維持在目前版本。
-  zh-CN: 没有安装 %{version}：安装程序在安装前就退出了（例如在 Windows 的权限确认窗口点了“否”）。Arke 保持在当前版本。
-  de: "%{version} wurde nicht installiert: Das Installationsprogramm wurde vor der Installation beendet (z. B. weil die Windows-Bestätigung abgelehnt wurde). Arke bleibt auf dieser Version."
-  es: "%{version} no se instaló: el instalador se detuvo antes de instalar (por ejemplo, se rechazó el aviso de aprobación de Windows). Arke se queda en esta versión."
-  pt-BR: "%{version} não foi instalada: o instalador parou antes de instalar (por exemplo, a solicitação de aprovação do Windows foi recusada). O Arke permanece nesta versão."
-  ja: "%{version} はインストールされませんでした。インストールの前にインストーラーが停止しました（Windows の承認画面が拒否された場合など）。Arke はこのバージョンのままです。"
-  ru: "Версия %{version} не установлена: установщик остановился до установки (например, был отклонен запрос Windows на разрешение). Arke остается на этой версии."
-  fr: "%{version} n'a pas été installée : le programme d'installation s'est arrêté avant d'installer (par exemple, la demande d'autorisation de Windows a été refusée). Arke reste sur cette version."
-  ko: "%{version}이(가) 설치되지 않았습니다. 설치하기 전에 설치 프로그램이 중지되었습니다(예: Windows 승인 창을 거부함). Arke는 현재 버전을 유지합니다."
+  en: "%{version} wasn't installed: the installer stopped before installing (for example, the Windows approval prompt was declined). Prostor stays on this version."
+  zh-TW: 沒有安裝 %{version}：安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」）。Prostor 維持在目前版本。
+  zh-CN: 没有安装 %{version}：安装程序在安装前就退出了（例如在 Windows 的权限确认窗口点了“否”）。Prostor 保持在当前版本。
+  de: "%{version} wurde nicht installiert: Das Installationsprogramm wurde vor der Installation beendet (z. B. weil die Windows-Bestätigung abgelehnt wurde). Prostor bleibt auf dieser Version."
+  es: "%{version} no se instaló: el instalador se detuvo antes de instalar (por ejemplo, se rechazó el aviso de aprobación de Windows). Prostor se queda en esta versión."
+  pt-BR: "%{version} não foi instalada: o instalador parou antes de instalar (por exemplo, a solicitação de aprovação do Windows foi recusada). O Prostor permanece nesta versão."
+  ja: "%{version} はインストールされませんでした。インストールの前にインストーラーが停止しました（Windows の承認画面が拒否された場合など）。Prostor はこのバージョンのままです。"
+  ru: "Версия %{version} не установлена: установщик остановился до установки (например, был отклонен запрос Windows на разрешение). Простор остаётся на этой версии."
+  fr: "%{version} n'a pas été installée : le programme d'installation s'est arrêté avant d'installer (par exemple, la demande d'autorisation de Windows a été refusée). Prostor reste sur cette version."
+  ko: "%{version}이(가) 설치되지 않았습니다. 설치하기 전에 설치 프로그램이 중지되었습니다(예: Windows 승인 창을 거부함). Prostor는 현재 버전을 유지합니다."
 update.retry:
   en: Try again
   zh-TW: 再試一次
@@ -380,16 +380,16 @@ update.bad_hash:
   fr: "le téléchargement ne correspond pas à sa somme de contrôle"
   ko: "다운로드한 파일이 체크섬과 일치하지 않습니다"
 update.bad_signature:
-  en: the download isn't signed by Arke, so it wasn't installed
-  zh-TW: "下載的檔案沒有 Arke 的簽章，所以沒有安裝"
-  zh-CN: 下载的文件没有 Arke 的签名，所以没有安装
-  de: Der Download ist nicht von Arke signiert und wurde daher nicht installiert
-  es: la descarga no está firmada por Arke, así que no se instaló
-  pt-BR: o download não está assinado pelo Arke, por isso não foi instalado
-  ja: ダウンロードしたファイルに Arke の署名がないため、インストールしませんでした
-  ru: "скачанный файл не подписан Arke, поэтому он не был установлен"
-  fr: "le téléchargement n'est pas signé par Arke, il n'a donc pas été installé"
-  ko: "다운로드한 파일에 Arke의 서명이 없어 설치하지 않았습니다"
+  en: the download isn't signed by Prostor, so it wasn't installed
+  zh-TW: "下載的檔案沒有 Prostor 的簽章，所以沒有安裝"
+  zh-CN: 下载的文件没有 Prostor 的签名，所以没有安装
+  de: Der Download ist nicht von Prostor signiert und wurde daher nicht installiert
+  es: la descarga no está firmada por Prostor, así que no se instaló
+  pt-BR: o download não está assinado pelo Prostor, por isso não foi instalado
+  ja: ダウンロードしたファイルに Prostor の署名がないため、インストールしませんでした
+  ru: "скачанный файл не подписан Простором, поэтому он не был установлен"
+  fr: "le téléchargement n'est pas signé par Prostor, il n'a donc pas été installé"
+  ko: "다운로드한 파일에 Prostor의 서명이 없어 설치하지 않았습니다"
 update.route:
   en: Download route
   zh-TW: "下載線路"
@@ -479,16 +479,16 @@ update.route_fell_back:
   fr: "%{host} n'a pas fonctionné (%{error}), GitHub a donc été utilisé directement"
   ko: "%{host}이(가) 작동하지 않아(%{error}) GitHub에 직접 연결했습니다"
 update.cannot_replace:
-  en: "couldn't replace arke.exe (%{error}); download it from the release page instead"
-  zh-TW: "無法取代 arke.exe（%{error}）；請從發行頁面手動下載"
-  zh-CN: 无法替换 arke.exe（%{error}）；请从发布页面手动下载
-  de: arke.exe konnte nicht ersetzt werden (%{error}); laden Sie sie stattdessen von der Release-Seite herunter
-  es: no se pudo reemplazar arke.exe (%{error}); descárguelo desde la página de versiones
-  pt-BR: não foi possível substituir o arke.exe (%{error}); baixe-o na página de versões
-  ja: arke.exe を置き換えられませんでした (%{error})。代わりにリリース ページからダウンロードしてください
-  ru: "не удалось заменить arke.exe (%{error}); скачайте его со страницы выпуска"
-  fr: "impossible de remplacer arke.exe (%{error}) ; téléchargez-le plutôt depuis la page de la version"
-  ko: "arke.exe를 바꿀 수 없습니다(%{error}). 대신 릴리스 페이지에서 다운로드하세요"
+  en: "couldn't replace prostor.exe (%{error}); download it from the release page instead"
+  zh-TW: "無法取代 prostor.exe（%{error}）；請從發行頁面手動下載"
+  zh-CN: 无法替换 prostor.exe（%{error}）；请从发布页面手动下载
+  de: prostor.exe konnte nicht ersetzt werden (%{error}); laden Sie sie stattdessen von der Release-Seite herunter
+  es: no se pudo reemplazar prostor.exe (%{error}); descárguelo desde la página de versiones
+  pt-BR: não foi possível substituir o prostor.exe (%{error}); baixe-o na página de versões
+  ja: prostor.exe を置き換えられませんでした (%{error})。代わりにリリース ページからダウンロードしてください
+  ru: "не удалось заменить prostor.exe (%{error}); скачайте его со страницы выпуска"
+  fr: "impossible de remplacer prostor.exe (%{error}) ; téléchargez-le plutôt depuis la page de la version"
+  ko: "prostor.exe를 바꿀 수 없습니다(%{error}). 대신 릴리스 페이지에서 다운로드하세요"
 update.badge:
   en: Update
   zh-TW: 有更新
@@ -501,16 +501,16 @@ update.badge:
   fr: "Mise à jour"
   ko: "업데이트"
 update.notice_body:
-  en: "Nothing changes until you choose to update; the new version starts when Arke restarts"
-  zh-TW: "按下更新之前不會有任何變動；Arke 重新啟動後才會換成新版本"
-  zh-CN: "点击更新之前不会有任何变化；Arke 重启后才会换成新版本"
-  de: Es ändert sich nichts, bis Sie aktualisieren; die neue Version startet beim Neustart von Arke
-  es: No cambia nada hasta que decida actualizar; la nueva versión se inicia al reiniciar Arke
-  pt-BR: Nada muda até você escolher atualizar; a nova versão inicia quando o Arke reiniciar
-  ja: 更新を選ぶまで何も変わりません。新しいバージョンは Arke の再起動時に開始されます
-  ru: "Ничего не изменится, пока вы не решите обновиться; новая версия запустится при перезапуске Arke"
-  fr: "Rien ne change tant que vous ne choisissez pas de mettre à jour ; la nouvelle version démarre au redémarrage d'Arke"
-  ko: "업데이트를 선택하기 전까지는 아무것도 바뀌지 않습니다. 새 버전은 Arke를 다시 시작할 때 시작됩니다"
+  en: "Nothing changes until you choose to update; the new version starts when Prostor restarts"
+  zh-TW: "按下更新之前不會有任何變動；Prostor 重新啟動後才會換成新版本"
+  zh-CN: "点击更新之前不会有任何变化；Prostor 重启后才会换成新版本"
+  de: Es ändert sich nichts, bis Sie aktualisieren; die neue Version startet beim Neustart von Prostor
+  es: No cambia nada hasta que decida actualizar; la nueva versión se inicia al reiniciar Prostor
+  pt-BR: Nada muda até você escolher atualizar; a nova versão inicia quando o Prostor reiniciar
+  ja: 更新を選ぶまで何も変わりません。新しいバージョンは Prostor の再起動時に開始されます
+  ru: "Ничего не изменится, пока вы не решите обновиться; новая версия запустится при перезапуске Простора"
+  fr: "Rien ne change tant que vous ne choisissez pas de mettre à jour ; la nouvelle version démarre au redémarrage d'Prostor"
+  ko: "업데이트를 선택하기 전까지는 아무것도 바뀌지 않습니다. 새 버전은 Prostor를 다시 시작할 때 시작됩니다"
 whats_new.title:
   en: "What's new"
   zh-TW: "新功能"
@@ -556,16 +556,16 @@ whats_new.auto_desc:
   fr: "Après une mise à jour, ouvre un onglet une fois si la nouvelle version a des points forts ; les autres mises à jour n'affichent qu'une notification"
   ko: "업데이트 후 새 버전에 주요 변경 사항이 있으면 탭을 한 번 엽니다. 그 밖의 업데이트는 알림만 표시합니다"
 whats_new.updated:
-  en: "Arke is now %{version}"
-  zh-TW: "Arke 已更新到 %{version}"
-  zh-CN: "Arke 已更新到 %{version}"
-  de: Arke ist jetzt %{version}
-  es: Arke ahora es %{version}
-  pt-BR: O Arke agora é %{version}
-  ja: Arke は %{version} になりました
-  ru: "Теперь Arke версии %{version}"
-  fr: "Arke est maintenant en version %{version}"
-  ko: "Arke가 %{version}이(가) 되었습니다"
+  en: "Prostor is now %{version}"
+  zh-TW: "Prostor 已更新到 %{version}"
+  zh-CN: "Prostor 已更新到 %{version}"
+  de: Prostor ist jetzt %{version}
+  es: Prostor ahora es %{version}
+  pt-BR: O Prostor agora é %{version}
+  ja: Prostor は %{version} になりました
+  ru: "Теперь Простор версии %{version}"
+  fr: "Prostor est maintenant en version %{version}"
+  ko: "Prostor가 %{version}이(가) 되었습니다"
 whats_new.since:
   en: "What changed since %{version}"
   zh-TW: "自 %{version} 以來的改動"
@@ -644,16 +644,16 @@ whats_new.changelog:
   fr: "Historique complet des modifications"
   ko: "전체 변경 내역"
 whats_new.star:
-  en: "If Arke is useful to you, a ⭐ on GitHub helps other people find it."
-  zh-TW: "覺得 Arke 好用的話，到 GitHub 點個 ⭐，能讓更多人找到它。"
-  zh-CN: "觉得 Arke 好用的话，到 GitHub 点个 ⭐，能让更多人找到它。"
-  de: "Wenn Arke Ihnen nützlich ist, hilft ein ⭐ auf GitHub anderen, es zu finden."
-  es: "Si Arke le resulta útil, una ⭐ en GitHub ayuda a que otras personas lo encuentren."
-  pt-BR: "Se o Arke for útil para você, uma ⭐ no GitHub ajuda outras pessoas a encontrá-lo."
-  ja: "Arke が役に立ったら、GitHub で ⭐ を付けると、ほかの人が見つけやすくなります。"
-  ru: "Если Arke вам полезен, звезда ⭐ на GitHub поможет другим найти его."
-  fr: "Si Arke vous est utile, une ⭐ sur GitHub aide d'autres personnes à le trouver."
-  ko: "Arke가 도움이 되었다면 GitHub에서 ⭐를 눌러 다른 사람들이 찾을 수 있게 도와주세요."
+  en: "Prostor is built on Arke. If it is useful to you, a ⭐ for Arke on GitHub helps other people find it."
+  zh-TW: "Prostor 以 Arke 為基礎。覺得好用的話，到 GitHub 為 Arke 點個 ⭐，能讓更多人找到它。"
+  zh-CN: "Prostor 基于 Arke。觉得好用的话，到 GitHub 为 Arke 点个 ⭐，能让更多人找到它。"
+  de: "Prostor baut auf Arke auf. Wenn es Ihnen nützlich ist, hilft ein ⭐ für Arke auf GitHub anderen, es zu finden."
+  es: "Prostor está hecho sobre Arke. Si le resulta útil, una ⭐ para Arke en GitHub ayuda a que otras personas lo encuentren."
+  pt-BR: "O Prostor é feito sobre o Arke. Se for útil para você, uma ⭐ para o Arke no GitHub ajuda outras pessoas a encontrá-lo."
+  ja: "Prostor は Arke を基にしています。役に立ったら、GitHub で Arke に ⭐ を付けると、ほかの人が見つけやすくなります。"
+  ru: "Простор основан на Arke. Если он вам полезен, звезда ⭐ для Arke на GitHub поможет другим его найти."
+  fr: "Prostor est bâti sur Arke. S'il vous est utile, une ⭐ pour Arke sur GitHub aide d'autres personnes à le trouver."
+  ko: "Prostor는 Arke를 바탕으로 만들었습니다. 도움이 되었다면 GitHub에서 Arke에 ⭐를 눌러 다른 사람들이 찾을 수 있게 도와주세요."
 whats_new.others:
   en: "Other new features and fixes"
   zh-TW: "其他新功能與修正"
@@ -711,16 +711,16 @@ welcome.later_hint:
   ko: "나중에 설정 › 일반 및 설정 › 통합에서 변경할 수 있습니다"
 # ─── Welcome page sections (first run, Settings > About, command palette)
 onboarding.welcome:
-  en: "Welcome to Arke"
-  zh-TW: "歡迎使用 Arke"
-  zh-CN: "欢迎使用 Arke"
-  de: "Willkommen bei Arke"
-  es: "Le damos la bienvenida a Arke"
-  pt-BR: "Boas-vindas ao Arke"
-  ja: "Arke へようこそ"
-  ru: "Добро пожаловать в Arke"
-  fr: "Bienvenue dans Arke"
-  ko: "Arke에 오신 것을 환영합니다"
+  en: "Welcome to Prostor"
+  zh-TW: "歡迎使用 Prostor"
+  zh-CN: "欢迎使用 Prostor"
+  de: "Willkommen bei Prostor"
+  es: "Le damos la bienvenida a Prostor"
+  pt-BR: "Boas-vindas ao Prostor"
+  ja: "Prostor へようこそ"
+  ru: "Добро пожаловать в Простор"
+  fr: "Bienvenue dans Prostor"
+  ko: "Prostor에 오신 것을 환영합니다"
 onboarding.source_title:
   en: "Where are you coming from?"
   zh-TW: "你之前用哪個檔案管理工具？"
@@ -733,16 +733,16 @@ onboarding.source_title:
   fr: "D'où venez-vous ?"
   ko: "이전에 어떤 파일 관리자를 사용하셨나요?"
 onboarding.source_desc:
-  en: "Arke can work the way you're used to. Everything can be changed later in Settings."
-  zh-TW: "Arke 可以照你習慣的方式運作。之後都能在設定裡更改。"
-  zh-CN: "Arke 可以按你习惯的方式工作。之后都能在设置中更改。"
-  de: "Arke kann so arbeiten, wie Sie es gewohnt sind. Alles lässt sich später in den Einstellungen ändern."
-  es: "Arke puede funcionar como está acostumbrado. Puede cambiarlo todo más tarde en Configuración."
-  pt-BR: "O Arke pode funcionar do jeito que você está acostumado. Tudo pode ser mudado depois em Configurações."
+  en: "Prostor can work the way you're used to. Everything can be changed later in Settings."
+  zh-TW: "Prostor 可以照你習慣的方式運作。之後都能在設定裡更改。"
+  zh-CN: "Prostor 可以按你习惯的方式工作。之后都能在设置中更改。"
+  de: "Prostor kann so arbeiten, wie Sie es gewohnt sind. Alles lässt sich später in den Einstellungen ändern."
+  es: "Prostor puede funcionar como está acostumbrado. Puede cambiarlo todo más tarde en Configuración."
+  pt-BR: "O Prostor pode funcionar do jeito que você está acostumado. Tudo pode ser mudado depois em Configurações."
   ja: "使い慣れた動作に合わせられます。あとから [設定] ですべて変更できます。"
-  ru: "Arke может работать так, как вы привыкли. Все можно изменить позже в параметрах."
-  fr: "Arke peut fonctionner comme vous en avez l'habitude. Tout peut être modifié plus tard dans les paramètres."
-  ko: "Arke는 익숙한 방식대로 동작할 수 있습니다. 모든 항목은 나중에 설정에서 변경할 수 있습니다."
+  ru: "Простор может работать так, как вы привыкли. Все можно изменить позже в параметрах."
+  fr: "Prostor peut fonctionner comme vous en avez l'habitude. Tout peut être modifié plus tard dans les paramètres."
+  ko: "Prostor는 익숙한 방식대로 동작할 수 있습니다. 모든 항목은 나중에 설정에서 변경할 수 있습니다."
 onboarding.from_explorer:
   en: "Windows File Explorer"
   zh-TW: "Windows 檔案總管"
@@ -766,16 +766,16 @@ onboarding.changes:
   fr: "Ce que « Commencer » modifie :"
   ko: "시작하기로 바뀌는 설정:"
 onboarding.no_changes:
-  en: "Arke already works this way."
-  zh-TW: "Arke 已經是這樣設定了。"
-  zh-CN: "Arke 已经是这样设置的。"
-  de: "Arke ist bereits so eingestellt."
-  es: "Arke ya funciona así."
-  pt-BR: "O Arke já funciona assim."
-  ja: "Arke はすでにこの設定です。"
-  ru: "Arke уже работает так."
-  fr: "Arke fonctionne déjà ainsi."
-  ko: "Arke는 이미 이렇게 동작합니다."
+  en: "Prostor already works this way."
+  zh-TW: "Prostor 已經是這樣設定了。"
+  zh-CN: "Prostor 已经是这样设置的。"
+  de: "Prostor ist bereits so eingestellt."
+  es: "Prostor ya funciona así."
+  pt-BR: "O Prostor já funciona assim."
+  ja: "Prostor はすでにこの設定です。"
+  ru: "Простор уже работает так."
+  fr: "Prostor fonctionne déjà ainsi."
+  ko: "Prostor는 이미 이렇게 동작합니다."
 onboarding.column:
   en: "%{name} column"
   zh-TW: "「%{name}」欄"
@@ -832,27 +832,27 @@ onboarding.look_desc:
   fr: "Les changements s'appliquent tout de suite."
   ko: "변경 사항이 바로 표시됩니다."
 onboarding.connect_title:
-  en: "Open folders in Arke?"
-  zh-TW: "要用 Arke 開啟資料夾嗎？"
-  zh-CN: "要用 Arke 打开文件夹吗？"
-  de: "Ordner in Arke öffnen?"
-  es: "¿Abrir carpetas en Arke?"
-  pt-BR: "Abrir pastas no Arke?"
-  ja: "フォルダーを Arke で開きますか?"
-  ru: "Открывать папки в Arke?"
-  fr: "Ouvrir les dossiers dans Arke ?"
-  ko: "Arke에서 폴더를 여시겠습니까?"
+  en: "Open folders in Prostor?"
+  zh-TW: "要用 Prostor 開啟資料夾嗎？"
+  zh-CN: "要用 Prostor 打开文件夹吗？"
+  de: "Ordner in Prostor öffnen?"
+  es: "¿Abrir carpetas en Prostor?"
+  pt-BR: "Abrir pastas no Prostor?"
+  ja: "フォルダーを Prostor で開きますか?"
+  ru: "Открывать папки в Просторе?"
+  fr: "Ouvrir les dossiers dans Prostor ?"
+  ko: "Prostor에서 폴더를 여시겠습니까?"
 onboarding.connect_desc:
-  en: "Choose how much of File Explorer's work Arke takes on."
-  zh-TW: "選擇要讓 Arke 接手多少檔案總管的工作。"
-  zh-CN: "选择让 Arke 接手多少文件资源管理器的工作。"
-  de: "Wählen Sie, wie viel Arke vom Datei-Explorer übernimmt."
-  es: "Elija cuánto del trabajo del Explorador de archivos asume Arke."
-  pt-BR: "Escolha quanto do trabalho do Explorador de Arquivos o Arke assume."
-  ja: "エクスプローラーの役割をどこまで Arke に任せるかを選びます。"
-  ru: "Выберите, какую часть работы Проводника возьмет на себя Arke."
-  fr: "Choisissez la part du travail de l'Explorateur de fichiers qu'Arke reprend."
-  ko: "파일 탐색기의 역할을 Arke가 어디까지 맡을지 선택하세요."
+  en: "Choose how much of File Explorer's work Prostor takes on."
+  zh-TW: "選擇要讓 Prostor 接手多少檔案總管的工作。"
+  zh-CN: "选择让 Prostor 接手多少文件资源管理器的工作。"
+  de: "Wählen Sie, wie viel Prostor vom Datei-Explorer übernimmt."
+  es: "Elija cuánto del trabajo del Explorador de archivos asume Prostor."
+  pt-BR: "Escolha quanto do trabalho do Explorador de Arquivos o Prostor assume."
+  ja: "エクスプローラーの役割をどこまで Prostor に任せるかを選びます。"
+  ru: "Выберите, какую часть работы Проводника возьмёт на себя Простор."
+  fr: "Choisissez la part du travail de l'Explorateur de fichiers qu'Prostor reprend."
+  ko: "파일 탐색기의 역할을 Prostor가 어디까지 맡을지 선택하세요."
 onboarding.takeover_off:
   en: "Keep File Explorer"
   zh-TW: "繼續用檔案總管"
@@ -865,27 +865,27 @@ onboarding.takeover_off:
   fr: "Garder l'Explorateur de fichiers"
   ko: "파일 탐색기 유지"
 onboarding.takeover_off_desc:
-  en: "Arke opens only when you start it"
-  zh-TW: "只有你自己啟動時才開 Arke"
-  zh-CN: "只有你自己启动时才打开 Arke"
-  de: "Arke öffnet sich nur, wenn Sie es starten"
-  es: "Arke solo se abre cuando usted lo inicia"
-  pt-BR: "O Arke só abre quando você o inicia"
-  ja: "Arke は自分で起動したときだけ開きます"
-  ru: "Arke открывается только когда вы его запускаете"
-  fr: "Arke ne s'ouvre que lorsque vous le lancez"
-  ko: "Arke는 직접 실행할 때만 열립니다"
+  en: "Prostor opens only when you start it"
+  zh-TW: "只有你自己啟動時才開 Prostor"
+  zh-CN: "只有你自己启动时才打开 Prostor"
+  de: "Prostor öffnet sich nur, wenn Sie es starten"
+  es: "Prostor solo se abre cuando usted lo inicia"
+  pt-BR: "O Prostor só abre quando você o inicia"
+  ja: "Prostor は自分で起動したときだけ開きます"
+  ru: "Простор открывается только когда вы его запускаете"
+  fr: "Prostor ne s'ouvre que lorsque vous le lancez"
+  ko: "Prostor는 직접 실행할 때만 열립니다"
 onboarding.takeover_folders_desc:
-  en: "Folders from other apps open in Arke"
-  zh-TW: "其他程式開的資料夾改用 Arke 開啟"
-  zh-CN: "其他程序打开的文件夹改用 Arke 打开"
-  de: "Ordner aus anderen Apps öffnen sich in Arke"
-  es: "Las carpetas de otras aplicaciones se abren en Arke"
-  pt-BR: "Pastas de outros apps abrem no Arke"
-  ja: "ほかのアプリのフォルダーを Arke で開きます"
-  ru: "Папки из других приложений открываются в Arke"
-  fr: "Les dossiers d'autres applications s'ouvrent dans Arke"
-  ko: "다른 앱의 폴더를 Arke에서 엽니다"
+  en: "Folders from other apps open in Prostor"
+  zh-TW: "其他程式開的資料夾改用 Prostor 開啟"
+  zh-CN: "其他程序打开的文件夹改用 Prostor 打开"
+  de: "Ordner aus anderen Apps öffnen sich in Prostor"
+  es: "Las carpetas de otras aplicaciones se abren en Prostor"
+  pt-BR: "Pastas de outros apps abrem no Prostor"
+  ja: "ほかのアプリのフォルダーを Prostor で開きます"
+  ru: "Папки из других приложений открываются в Просторе"
+  fr: "Les dossiers d'autres applications s'ouvrent dans Prostor"
+  ko: "다른 앱의 폴더를 Prostor에서 엽니다"
 onboarding.takeover_all:
   en: "Also Win+E"
   zh-TW: "連 Win+E 也是"
@@ -898,27 +898,27 @@ onboarding.takeover_all:
   fr: "Win+E aussi"
   ko: "Win+E도"
 onboarding.takeover_all_desc:
-  en: "Win+E and the File Explorer icon open Arke too"
-  zh-TW: "Win+E 和檔案總管圖示也開 Arke"
-  zh-CN: "Win+E 和文件资源管理器图标也打开 Arke"
-  de: "Win+E und das Datei-Explorer-Symbol öffnen ebenfalls Arke"
-  es: "Win+E y el icono del Explorador también abren Arke"
-  pt-BR: "Win+E e o ícone do Explorador também abrem o Arke"
-  ja: "Win+E とエクスプローラーのアイコンでも Arke を開きます"
-  ru: "Win+E и значок Проводника тоже открывают Arke"
-  fr: "Win+E et l'icône de l'Explorateur de fichiers ouvrent aussi Arke"
-  ko: "Win+E와 파일 탐색기 아이콘으로도 Arke를 엽니다"
+  en: "Win+E and the File Explorer icon open Prostor too"
+  zh-TW: "Win+E 和檔案總管圖示也開 Prostor"
+  zh-CN: "Win+E 和文件资源管理器图标也打开 Prostor"
+  de: "Win+E und das Datei-Explorer-Symbol öffnen ebenfalls Prostor"
+  es: "Win+E y el icono del Explorador también abren Prostor"
+  pt-BR: "Win+E e o ícone do Explorador também abrem o Prostor"
+  ja: "Win+E とエクスプローラーのアイコンでも Prostor を開きます"
+  ru: "Win+E и значок Проводника тоже открывают Простор"
+  fr: "Win+E et l'icône de l'Explorateur de fichiers ouvrent aussi Prostor"
+  ko: "Win+E와 파일 탐색기 아이콘으로도 Prostor를 엽니다"
 onboarding.registry_note:
-  en: "Arke registers itself for your account only, under HKEY_CURRENT_USER\\Software\\Classes. Turning it off puts back exactly what was there."
-  zh-TW: "Arke 只為你的帳戶登錄，位置在 HKEY_CURRENT_USER\\Software\\Classes。關閉時會原樣還原。"
-  zh-CN: "Arke 只为你的账户注册，位置在 HKEY_CURRENT_USER\\Software\\Classes。关闭时会原样还原。"
-  de: "Arke registriert sich nur für Ihr Konto unter HKEY_CURRENT_USER\\Software\\Classes. Beim Ausschalten wird genau der vorherige Zustand wiederhergestellt."
-  es: "Arke se registra solo para su cuenta, en HKEY_CURRENT_USER\\Software\\Classes. Al desactivarlo se restaura exactamente lo que había."
-  pt-BR: "O Arke se registra só para a sua conta, em HKEY_CURRENT_USER\\Software\\Classes. Ao desativar, tudo volta exatamente como estava."
-  ja: "Arke は HKEY_CURRENT_USER\\Software\\Classes に、このアカウントだけを対象に登録します。オフにすると元の状態にそのまま戻ります。"
-  ru: "Arke регистрируется только для вашей учетной записи, в HKEY_CURRENT_USER\\Software\\Classes. Если отключить, все возвращается точно как было."
-  fr: "Arke s'enregistre uniquement pour votre compte, sous HKEY_CURRENT_USER\\Software\\Classes. Le désactiver remet exactement ce qui était là."
-  ko: "Arke는 HKEY_CURRENT_USER\\Software\\Classes 아래에 현재 계정에 대해서만 등록됩니다. 끄면 원래 상태 그대로 되돌립니다."
+  en: "Prostor registers itself for your account only, under HKEY_CURRENT_USER\\Software\\Classes. Turning it off puts back exactly what was there."
+  zh-TW: "Prostor 只為你的帳戶登錄，位置在 HKEY_CURRENT_USER\\Software\\Classes。關閉時會原樣還原。"
+  zh-CN: "Prostor 只为你的账户注册，位置在 HKEY_CURRENT_USER\\Software\\Classes。关闭时会原样还原。"
+  de: "Prostor registriert sich nur für Ihr Konto unter HKEY_CURRENT_USER\\Software\\Classes. Beim Ausschalten wird genau der vorherige Zustand wiederhergestellt."
+  es: "Prostor se registra solo para su cuenta, en HKEY_CURRENT_USER\\Software\\Classes. Al desactivarlo se restaura exactamente lo que había."
+  pt-BR: "O Prostor se registra só para a sua conta, em HKEY_CURRENT_USER\\Software\\Classes. Ao desativar, tudo volta exatamente como estava."
+  ja: "Prostor は HKEY_CURRENT_USER\\Software\\Classes に、このアカウントだけを対象に登録します。オフにすると元の状態にそのまま戻ります。"
+  ru: "Простор регистрируется только для вашей учетной записи, в HKEY_CURRENT_USER\\Software\\Classes. Если отключить, все возвращается точно как было."
+  fr: "Prostor s'enregistre uniquement pour votre compte, sous HKEY_CURRENT_USER\\Software\\Classes. Le désactiver remet exactement ce qui était là."
+  ko: "Prostor는 HKEY_CURRENT_USER\\Software\\Classes 아래에 현재 계정에 대해서만 등록됩니다. 끄면 원래 상태 그대로 되돌립니다."
 onboarding.registry_none:
   en: "Nothing changes in Windows."
   zh-TW: "不會變更 Windows 的任何設定。"
@@ -931,16 +931,16 @@ onboarding.registry_none:
   fr: "Rien ne change dans Windows."
   ko: "Windows에서는 아무것도 바뀌지 않습니다."
 onboarding.background_needed:
-  en: "Needed to open folders in Arke"
-  zh-TW: "用 Arke 開啟資料夾時必須開著"
-  zh-CN: "用 Arke 打开文件夹时必须开启"
-  de: "Nötig, um Ordner in Arke zu öffnen"
-  es: "Necesario para abrir carpetas en Arke"
-  pt-BR: "Necessário para abrir pastas no Arke"
-  ja: "フォルダーを Arke で開くには必要です"
-  ru: "Нужно, чтобы открывать папки в Arke"
-  fr: "Nécessaire pour ouvrir les dossiers dans Arke"
-  ko: "Arke에서 폴더를 열려면 필요합니다"
+  en: "Needed to open folders in Prostor"
+  zh-TW: "用 Prostor 開啟資料夾時必須開著"
+  zh-CN: "用 Prostor 打开文件夹时必须开启"
+  de: "Nötig, um Ordner in Prostor zu öffnen"
+  es: "Necesario para abrir carpetas en Prostor"
+  pt-BR: "Necessário para abrir pastas no Prostor"
+  ja: "フォルダーを Prostor で開くには必要です"
+  ru: "Нужно, чтобы открывать папки в Просторе"
+  fr: "Nécessaire pour ouvrir les dossiers dans Prostor"
+  ko: "Prostor에서 폴더를 열려면 필요합니다"
 onboarding.pins_title:
   en: "Bring your Quick access folders"
   zh-TW: "帶入快速存取的資料夾"
@@ -1008,16 +1008,16 @@ onboarding.whats_new_title:
   fr: "Nouveau : la page de bienvenue"
   ko: "새로운 기능: 시작 페이지"
 onboarding.whats_new_body:
-  en: "Tell Arke which file manager you used before, pick a look and where the tabs go, and choose whether Arke opens your folders."
-  zh-TW: "告訴 Arke 你之前用的檔案管理工具、選擇外觀與分頁位置，並決定是否用 Arke 開啟資料夾。"
-  zh-CN: "告诉 Arke 你之前用的文件管理器、选择外观与标签页位置，并决定是否用 Arke 打开文件夹。"
-  de: "Sagen Sie Arke, welchen Dateimanager Sie bisher benutzt haben, wählen Sie das Aussehen und die Position der Registerkarten und ob Arke Ihre Ordner öffnet."
-  es: "Indique a Arke qué administrador de archivos usaba, elija una apariencia y dónde van las pestañas, y decida si Arke abre sus carpetas."
-  pt-BR: "Diga ao Arke qual gerenciador de arquivos você usava, escolha a aparência e onde ficam as guias, e decida se o Arke abre suas pastas."
-  ja: "これまでのファイル マネージャーを選び、外観とタブの位置を決めて、フォルダーを Arke で開くかどうかを選べます。"
-  ru: "Укажите Arke, каким файловым менеджером вы пользовались раньше, выберите оформление и расположение вкладок и решите, будет ли Arke открывать ваши папки."
-  fr: "Indiquez à Arke quel gestionnaire de fichiers vous utilisiez, choisissez une apparence et l'emplacement des onglets, puis décidez si Arke ouvre vos dossiers."
-  ko: "이전에 사용하던 파일 관리자를 알려 주고, 모양과 탭 위치를 고르고, Arke에서 폴더를 열지 선택하세요."
+  en: "Tell Prostor which file manager you used before, pick a look and where the tabs go, and choose whether Prostor opens your folders."
+  zh-TW: "告訴 Prostor 你之前用的檔案管理工具、選擇外觀與分頁位置，並決定是否用 Prostor 開啟資料夾。"
+  zh-CN: "告诉 Prostor 你之前用的文件管理器、选择外观与标签页位置，并决定是否用 Prostor 打开文件夹。"
+  de: "Sagen Sie Prostor, welchen Dateimanager Sie bisher benutzt haben, wählen Sie das Aussehen und die Position der Registerkarten und ob Prostor Ihre Ordner öffnet."
+  es: "Indique a Prostor qué administrador de archivos usaba, elija una apariencia y dónde van las pestañas, y decida si Prostor abre sus carpetas."
+  pt-BR: "Diga ao Prostor qual gerenciador de arquivos você usava, escolha a aparência e onde ficam as guias, e decida se o Prostor abre suas pastas."
+  ja: "これまでのファイル マネージャーを選び、外観とタブの位置を決めて、フォルダーを Prostor で開くかどうかを選べます。"
+  ru: "Укажите Простору, каким файловым менеджером вы пользовались раньше, выберите оформление и расположение вкладок и решите, будет ли Простор открывать ваши папки."
+  fr: "Indiquez à Prostor quel gestionnaire de fichiers vous utilisiez, choisissez une apparence et l'emplacement des onglets, puis décidez si Prostor ouvre vos dossiers."
+  ko: "이전에 사용하던 파일 관리자를 알려 주고, 모양과 탭 위치를 고르고, Prostor에서 폴더를 열지 선택하세요."
 onboarding.whats_new_open:
   en: "Open the welcome page"
   zh-TW: "開啟歡迎頁"
@@ -1041,16 +1041,16 @@ onboarding.settings_title:
   fr: "Page de bienvenue"
   ko: "시작 페이지"
 onboarding.settings_desc:
-  en: "Where you're coming from, the look, and how Arke opens folders"
-  zh-TW: "之前用的工具、外觀，以及 Arke 如何開啟資料夾"
-  zh-CN: "之前用的工具、外观，以及 Arke 如何打开文件夹"
-  de: "Bisheriger Dateimanager, Aussehen und wie Arke Ordner öffnet"
-  es: "De dónde viene, la apariencia y cómo abre Arke las carpetas"
-  pt-BR: "De onde você vem, a aparência e como o Arke abre pastas"
-  ja: "以前のツール、外観、Arke でフォルダーを開く方法"
-  ru: "Чем вы пользовались раньше, оформление и способ открытия папок в Arke"
-  fr: "D'où vous venez, l'apparence et la façon dont Arke ouvre les dossiers"
-  ko: "이전에 사용하던 도구, 모양, Arke에서 폴더를 여는 방법"
+  en: "Where you're coming from, the look, and how Prostor opens folders"
+  zh-TW: "之前用的工具、外觀，以及 Prostor 如何開啟資料夾"
+  zh-CN: "之前用的工具、外观，以及 Prostor 如何打开文件夹"
+  de: "Bisheriger Dateimanager, Aussehen und wie Prostor Ordner öffnet"
+  es: "De dónde viene, la apariencia y cómo abre Prostor las carpetas"
+  pt-BR: "De onde você vem, a aparência e como o Prostor abre pastas"
+  ja: "以前のツール、外観、Prostor でフォルダーを開く方法"
+  ru: "Чем вы пользовались раньше, оформление и способ открытия папок в Просторе"
+  fr: "D'où vous venez, l'apparence et la façon dont Prostor ouvre les dossiers"
+  ko: "이전에 사용하던 도구, 모양, Prostor에서 폴더를 여는 방법"
 onboarding.settings_open:
   en: "Reopen"
   zh-TW: "重新開啟"
@@ -1141,27 +1141,27 @@ welcome.sum_pins:
   fr: "Accès rapide"
   ko: "빠른 실행"
 welcome.source_arke:
-  en: "Arke as it is"
-  zh-TW: "維持 Arke 的設定"
-  zh-CN: "保持 Arke 的设置"
-  de: "Arke, wie es ist"
-  es: "Arke tal como está"
-  pt-BR: "O Arke como está"
-  ja: "Arke のまま"
-  ru: "Arke как есть"
-  fr: "Arke tel quel"
-  ko: "Arke 그대로"
+  en: "Prostor as it is"
+  zh-TW: "維持 Prostor 的設定"
+  zh-CN: "保持 Prostor 的设置"
+  de: "Prostor, wie es ist"
+  es: "Prostor tal como está"
+  pt-BR: "O Prostor como está"
+  ja: "Prostor のまま"
+  ru: "Простор как есть"
+  fr: "Prostor tel quel"
+  ko: "Prostor 그대로"
 welcome.source_keep:
-  en: "Arke's settings stay as they are."
-  zh-TW: "Arke 的設定維持不變。"
-  zh-CN: "Arke 的设置保持不变。"
-  de: "Die Einstellungen von Arke bleiben, wie sie sind."
-  es: "La configuración de Arke se queda como está."
-  pt-BR: "As configurações do Arke ficam como estão."
-  ja: "Arke の設定はそのままです。"
-  ru: "Параметры Arke остаются как есть."
-  fr: "Les paramètres d'Arke restent inchangés."
-  ko: "Arke의 설정은 그대로 유지됩니다."
+  en: "Prostor's settings stay as they are."
+  zh-TW: "Prostor 的設定維持不變。"
+  zh-CN: "Prostor 的设置保持不变。"
+  de: "Die Einstellungen von Prostor bleiben, wie sie sind."
+  es: "La configuración de Prostor se queda como está."
+  pt-BR: "As configurações do Prostor ficam como estão."
+  ja: "Prostor の設定はそのままです。"
+  ru: "Параметры Простора остаются как есть."
+  fr: "Les paramètres d'Prostor restent inchangés."
+  ko: "Prostor의 설정은 그대로 유지됩니다."
 welcome.source_sub_one:
   en: "1 setting is set the way it works there"
   zh-TW: "%{count} 項設定改成那邊的習慣"

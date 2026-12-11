@@ -223,11 +223,11 @@ mod tests {
     use super::super::MemoryRegistry;
     use super::*;
 
-    const EXE: &str = r"C:\Users\me\Tools\Arke\arke.exe";
+    const EXE: &str = r"C:\Users\me\Tools\Arke\prostor.exe";
     const SERVER: &str =
-        r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}\LocalServer32";
-    const CLASS: &str = r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
-    const APP_ID: &str = r"Software\Classes\AppID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
+        r"Software\Classes\CLSID\{681A8A85-5893-4FFC-8138-9DF50482B318}\LocalServer32";
+    const CLASS: &str = r"Software\Classes\CLSID\{681A8A85-5893-4FFC-8138-9DF50482B318}";
+    const APP_ID: &str = r"Software\Classes\AppID\{681A8A85-5893-4FFC-8138-9DF50482B318}";
 
     fn exe() -> &'static Path {
         Path::new(EXE)
@@ -293,7 +293,7 @@ mod tests {
         let reg = machine();
         installer(&reg, EXE);
         assert_eq!(read(&reg, exe(), THERE), Machine::This { ours: false });
-        let installed = r"C:\Program Files\Arke\arke.exe";
+        let installed = r"C:\Program Files\Arke\prostor.exe";
         installer(&reg, installed);
         let before = reg.snapshot();
         let state = read(&reg, exe(), THERE);
@@ -346,7 +346,7 @@ mod tests {
     fn refuses_what_com_could_not_start_safely() {
         let reg = machine();
         for bad in [
-            r"arke.exe",
+            r"prostor.exe",
             r"C:\Tools\arke.bat",
             r#"C:\Tools\ar"ke.exe"#,
             r"\\?\",

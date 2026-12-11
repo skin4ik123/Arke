@@ -130,6 +130,7 @@ pub mod path;
 pub mod pdf_text;
 pub mod photo_meta;
 mod pinyin;
+pub mod product;
 pub mod rank;
 pub mod remote;
 pub mod scrub;

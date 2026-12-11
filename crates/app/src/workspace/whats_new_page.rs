@@ -921,7 +921,7 @@ impl Render for WhatsNewPage {
         let sections = self.sections_shown(cx);
         let changelog = format!(
             "{}/blob/main/{}",
-            build_info::SOURCE_URL,
+            build_info::UPSTREAM_URL,
             whats_new::changelog_file(whats_new::notes_lang())
         );
         // Tab brings the control it moves to into view in this page's scroll.
@@ -1054,7 +1054,7 @@ fn star_line() -> AnyElement {
         .text_size(theme::fs_12())
         .text_color(theme::text_muted())
         .child(StyledText::new(text).with_highlights(github))
-        .on_click(|_, _, cx| super::update_page::open_url(build_info::SOURCE_URL, cx))
+        .on_click(|_, _, cx| super::update_page::open_url(build_info::UPSTREAM_URL, cx))
         .into_any_element()
 }
 

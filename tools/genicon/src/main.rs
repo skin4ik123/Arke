@@ -1,13 +1,13 @@
-//! Generates Arke's icons:
+//! Generates Prostor's icons:
 //!
 //!   cargo run -p genicon
 //!
-//! Reads `crates/app/assets/brand/arke.svg` (large sizes, detailed) and `arke-small.svg` (40 px
+//! Reads `crates/app/assets/brand/prostor.svg` (large sizes, detailed) and `prostor-small.svg` (40 px
 //! and below: solid, no gradients or shadows, aligned to a 32 px grid so the taskbar and
 //! notification area stay crisp), and writes
-//! - `crates/app/assets/brand/arke.ico`: the exe icon (taskbar, title bar, Explorer), multi-size
-//! - `crates/app/assets/brand/arke-32.png`: the sidebar mark (16 px at 2x, small design)
-//! - `crates/app/assets/brand/arke-96.png`: the About page mark (48 px at 2x)
+//! - `crates/app/assets/brand/prostor.ico`: the exe icon (taskbar, title bar, Explorer), multi-size
+//! - `crates/app/assets/brand/prostor-32.png`: the sidebar mark (16 px at 2x, small design)
+//! - `crates/app/assets/brand/prostor-96.png`: the About page mark (48 px at 2x)
 //! - `installer/wizard-*.bmp`: the installer's images (`installer/arke.iss`) at 100%-200% scaling,
 //!   32-bit with transparency so the wizard's light and dark backgrounds show through
 //!
@@ -72,8 +72,8 @@ fn main() {
         let svg = std::fs::read(root.join(name)).expect("read SVG");
         usvg::Tree::from_data(&svg, &usvg::Options::default()).expect("parse SVG")
     };
-    let tree = load("arke.svg");
-    let small = load("arke-small.svg");
+    let tree = load("prostor.svg");
+    let small = load("prostor-small.svg");
 
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in ICO_SIZES {
@@ -81,12 +81,15 @@ fn main() {
         let image = ico::IconImage::from_rgba_data(size, size, straight_rgba(&pixmap));
         dir.add_entry(ico::IconDirEntry::encode(&image).expect("encode icon"));
     }
-    let file = std::fs::File::create(root.join("arke.ico")).expect("write arke.ico");
-    dir.write(file).expect("write arke.ico");
+    let file = std::fs::File::create(root.join("prostor.ico")).expect("write prostor.ico");
+    dir.write(file).expect("write prostor.ico");
 
     // In-app marks at 2x: the sidebar's 16 px mark uses the small design, the About page's 48 px
     // mark the detailed one.
-    for (name, source, size) in [("arke-32.png", &small, 32), ("arke-96.png", &tree, 96)] {
+    for (name, source, size) in [
+        ("prostor-32.png", &small, 32),
+        ("prostor-96.png", &tree, 96),
+    ] {
         let png = render(source, size);
         let image = ico::IconImage::from_rgba_data(size, size, straight_rgba(&png));
         let file = std::fs::File::create(root.join(name)).expect("write PNG");

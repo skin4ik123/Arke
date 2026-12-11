@@ -286,7 +286,7 @@ pub(crate) fn plan(m: &Machine, keep_settings: bool) -> Vec<Step> {
     if let Some(other) = m.others.first() {
         return plan_with_other_copy(m, other);
     }
-    let arke = |base: &PathBuf| base.join("Arke");
+    let arke = |base: &PathBuf| base.join(arke_core::product::DATA_DIR);
     let mut steps = vec![Step::QuitArke];
     if m.service {
         steps.push(Step::RemoveService);
@@ -343,7 +343,7 @@ fn plan_with_other_copy(m: &Machine, other: &Path) -> Vec<Step> {
             settings: m
                 .appdata
                 .as_ref()
-                .map(|a| a.join("Arke").join("settings.json")),
+                .map(|a| a.join(arke_core::product::DATA_DIR).join("settings.json")),
         });
     }
     if let Some(appdata) = &m.appdata {
@@ -384,7 +384,7 @@ pub(crate) fn check_folder(folder: &Path) -> Result<(), Refused> {
     let named_arke = folder
         .file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("Arke"));
+        .is_some_and(|n| n.eq_ignore_ascii_case(arke_core::product::DATA_DIR));
     let base = folder.parent().ok_or_else(refuse)?;
     let base_is_root = base.parent().is_none();
     let base_holds_profiles = base
@@ -695,7 +695,7 @@ fn message_box(text: &str, ask: bool, warning: bool) -> bool {
     };
     use windows::core::PCWSTR;
     let text = arke_core::wide(text);
-    let title = arke_core::wide("Arke");
+    let title = arke_core::wide(arke_core::product::NAME);
     let mut style = MB_SETFOREGROUND;
     style |= if ask { MB_YESNO | MB_DEFBUTTON2 } else { MB_OK };
     style |= if ask || warning {
@@ -986,7 +986,7 @@ mod tests {
                 .any(|s| matches!(s, Step::DeleteShortcut(Shortcut::StartMenu, _))),
             "the installer's shortcut goes with its uninstaller"
         );
-        assert!(steps.contains(&Step::DeleteSettings(root.join("Roaming").join("Arke"))));
+        assert!(steps.contains(&Step::DeleteSettings(root.join("Roaming").join("Prostor"))));
         assert!(
             steps
                 .iter()
@@ -1064,7 +1064,7 @@ mod tests {
             r"C:\",
             r"C:\Users\me\AppData\Roaming",
             r"C:\Users\Arke",
-            r"Arke",
+            r"Prostor",
             r"AppData\Arke",
             r"C:\Users\me\AppData\Roaming\Arke\..",
             r"C:\Users\me\AppData\Roaming\Arkey",
@@ -1078,7 +1078,7 @@ mod tests {
         let tmp_dir = tempfile::tempdir().unwrap();
         let root = tmp_dir.path().to_path_buf();
         let roaming = root.join("Roaming");
-        let arke = roaming.join("Arke");
+        let arke = roaming.join("Prostor");
         std::fs::create_dir_all(arke.join("sub")).unwrap();
         std::fs::write(arke.join("settings.json"), b"{}").unwrap();
         std::fs::write(arke.join("sub").join("x.json"), b"{}").unwrap();

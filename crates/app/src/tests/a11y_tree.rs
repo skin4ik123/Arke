@@ -1342,7 +1342,7 @@ fn whats_new_links_work_from_the_keyboard(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert_eq!(
         cx.update(|_, cx| crate::workspace::update_page::opened_urls_for_test(cx)),
-        [crate::build_info::SOURCE_URL]
+        [crate::build_info::UPSTREAM_URL]
     );
 }
 

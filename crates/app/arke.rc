@@ -14,12 +14,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Arke contributors"
-      VALUE "FileDescription", "Arke"
+      VALUE "CompanyName", "Artur and Claude, on Arke by its contributors"
+      VALUE "FileDescription", "Prostor"
       VALUE "FileVersion", "@VERSION@"
-      VALUE "InternalName", "arke"
-      VALUE "OriginalFilename", "arke.exe"
-      VALUE "ProductName", "Arke"
+      VALUE "InternalName", "prostor"
+      VALUE "OriginalFilename", "prostor.exe"
+      VALUE "ProductName", "Prostor"
       VALUE "ProductVersion", "@VERSION@"
     END
   END

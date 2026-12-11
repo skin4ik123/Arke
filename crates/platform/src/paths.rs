@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The folder name under each root.
-pub const APP_DIR: &str = "Arke";
+pub const APP_DIR: &str = arke_core::product::DATA_DIR;
 
 /// `%APPDATA%` itself (the roaming profile), for what lives outside Arke's folder, like the
 /// Start menu shortcuts.

@@ -1576,16 +1576,16 @@ cmd.focus_computer_search:
   fr: "Rechercher dans ce PC"
   ko: "내 PC 검색"
 cmd.global_search:
-  en: Bring Arke forward and search this PC
-  zh-TW: 叫出 Arke 並搜尋這台電腦
-  zh-CN: 调出 Arke 并搜索这台电脑
-  de: Arke nach vorn holen und diesen PC durchsuchen
-  es: Traer Arke al frente y buscar en este equipo
-  pt-BR: Trazer o Arke para a frente e pesquisar neste computador
-  ja: Arke を前面に出して PC を検索
-  ru: "Вывести Arke на передний план и искать на этом компьютере"
-  fr: "Mettre Arke au premier plan et rechercher dans ce PC"
-  ko: "Arke를 앞으로 가져와 내 PC 검색"
+  en: Bring Prostor forward and search this PC
+  zh-TW: 叫出 Prostor 並搜尋這台電腦
+  zh-CN: 调出 Prostor 并搜索这台电脑
+  de: Prostor nach vorn holen und diesen PC durchsuchen
+  es: Traer Prostor al frente y buscar en este equipo
+  pt-BR: Trazer o Prostor para a frente e pesquisar neste computador
+  ja: Prostor を前面に出して PC を検索
+  ru: "Вывести Простор на передний план и искать на этом компьютере"
+  fr: "Mettre Prostor au premier plan et rechercher dans ce PC"
+  ko: "Prostor를 앞으로 가져와 내 PC 검색"
 cmd.refresh:
   en: Refresh
   zh-TW: 重新整理

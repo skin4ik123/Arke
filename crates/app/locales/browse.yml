@@ -1984,16 +1984,16 @@ list.blank_disc:
   fr: "Ce disque est vierge"
   ko: "이 디스크는 비어 있습니다"
 list.blank_disc_hint:
-  en: Arke can't burn discs yet.
-  zh-TW: Arke 還不能燒錄光碟。
-  zh-CN: Arke 暂时还不能刻录光盘。
-  de: Arke kann noch keine Discs brennen.
-  es: Arke todavía no puede grabar discos.
-  pt-BR: O Arke ainda não consegue gravar discos.
-  ja: Arke はまだディスクに書き込めません。
-  ru: "Arke пока не умеет записывать диски."
-  fr: "Arke ne peut pas encore graver de disques."
-  ko: "Arke는 아직 디스크에 쓸 수 없습니다."
+  en: Prostor can't burn discs yet.
+  zh-TW: Prostor 還不能燒錄光碟。
+  zh-CN: Prostor 暂时还不能刻录光盘。
+  de: Prostor kann noch keine Discs brennen.
+  es: Prostor todavía no puede grabar discos.
+  pt-BR: O Prostor ainda não consegue gravar discos.
+  ja: Prostor はまだディスクに書き込めません。
+  ru: "Простор пока не умеет записывать диски."
+  fr: "Prostor ne peut pas encore graver de disques."
+  ko: "Prostor는 아직 디스크에 쓸 수 없습니다."
 list.burn_in_explorer:
   en: Burn with File Explorer
   zh-TW: 用檔案總管燒錄
@@ -3273,16 +3273,16 @@ search.index_live:
   fr: "Ce PC : %{count} éléments · en direct"
   ko: "내 PC: 항목 %{count}개 · 실시간"
 search.service_install:
-  en: "Live updates: install a background service so changes made while Arke is closed are picked up too (needs administrator approval)"
-  zh-TW: "即時更新：安裝背景服務，Arke 關閉期間的變更也能補上（需要系統管理員同意）"
-  zh-CN: "实时更新：安装后台服务，Arke 关闭期间的更改也能补上（需要管理员批准）"
-  de: "Live-Updates: Installieren Sie einen Hintergrunddienst, damit auch Änderungen bei geschlossenem Arke erfasst werden (erfordert Administratorgenehmigung)"
-  es: "Actualizaciones en vivo: instale un servicio en segundo plano para detectar también los cambios hechos con Arke cerrado (requiere aprobación de administrador)"
-  pt-BR: "Atualizações em tempo real: instale um serviço em segundo plano para captar também as alterações feitas com o Arke fechado (requer aprovação de administrador)"
-  ja: "ライブ更新: バックグラウンド サービスをインストールすると、Arke を閉じている間の変更も反映されます（管理者の承認が必要）"
-  ru: "Обновления в реальном времени: установите фоновую службу, чтобы учитывались и изменения, сделанные при закрытом Arke (требуется разрешение администратора)"
-  fr: "Mises à jour en direct : installez un service en arrière-plan pour que les modifications faites pendant qu'Arke est fermé soient aussi prises en compte (nécessite l'approbation d'un administrateur)"
-  ko: "실시간 업데이트: 백그라운드 서비스를 설치하면 Arke가 닫혀 있는 동안의 변경 사항도 반영됩니다(관리자 승인 필요)"
+  en: "Live updates: install a background service so changes made while Prostor is closed are picked up too (needs administrator approval)"
+  zh-TW: "即時更新：安裝背景服務，Prostor 關閉期間的變更也能補上（需要系統管理員同意）"
+  zh-CN: "实时更新：安装后台服务，Prostor 关闭期间的更改也能补上（需要管理员批准）"
+  de: "Live-Updates: Installieren Sie einen Hintergrunddienst, damit auch Änderungen bei geschlossenem Prostor erfasst werden (erfordert Administratorgenehmigung)"
+  es: "Actualizaciones en vivo: instale un servicio en segundo plano para detectar también los cambios hechos con Prostor cerrado (requiere aprobación de administrador)"
+  pt-BR: "Atualizações em tempo real: instale um serviço em segundo plano para captar também as alterações feitas com o Prostor fechado (requer aprovação de administrador)"
+  ja: "ライブ更新: バックグラウンド サービスをインストールすると、Prostor を閉じている間の変更も反映されます（管理者の承認が必要）"
+  ru: "Обновления в реальном времени: установите фоновую службу, чтобы учитывались и изменения, сделанные при закрытом Просторе (требуется разрешение администратора)"
+  fr: "Mises à jour en direct : installez un service en arrière-plan pour que les modifications faites pendant qu'Prostor est fermé soient aussi prises en compte (nécessite l'approbation d'un administrateur)"
+  ko: "실시간 업데이트: 백그라운드 서비스를 설치하면 Prostor가 닫혀 있는 동안의 변경 사항도 반영됩니다(관리자 승인 필요)"
 search.service_live:
   en: "Updating live. Click to remove the background service."
   zh-TW: "即時更新中。按一下移除背景服務。"

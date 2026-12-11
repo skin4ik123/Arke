@@ -1,4 +1,4 @@
-# Arke Shell (fork): builds arke.exe and runs the checks for every push to a claude/ branch.
+# Prostor (fork of Arke): builds prostor.exe and runs the checks for every push to a claude/ branch.
 # The upstream workflows stay disabled in this fork (they publish releases and need its secrets).
 # The exe is built without ARKE_RELEASES_REPO, so it never updates itself to upstream Arke.
 name: fork-build
@@ -27,11 +27,11 @@ jobs:
           shared-key: fork-release
       - name: build
         shell: bash
-        run: cargo build --locked --release -p arke-app --bin arke
+        run: cargo build --locked --release -p arke-app --bin prostor
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arke-exe
-          path: target/release/arke.exe
+          path: target/release/prostor.exe
           retention-days: 14
 
   # Arke's own desktop on Windows Server 2022 (Windows 10's shell) and 2025 (Windows 11's), as
@@ -52,7 +52,7 @@ jobs:
           name: arke-exe
       - name: shots
         shell: powershell
-        run: ./tools/desk-shots.ps1 -Exe ./arke.exe -Out shots
+        run: ./tools/desk-shots.ps1 -Exe ./prostor.exe -Out shots
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

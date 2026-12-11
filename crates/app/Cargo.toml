@@ -15,7 +15,7 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-name = "arke"
+name = "prostor"
 path = "src/main.rs"
 
 [dependencies]

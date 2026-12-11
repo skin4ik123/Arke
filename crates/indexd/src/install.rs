@@ -33,7 +33,7 @@ use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitFo
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath};
 use windows::core::{Owned, PCWSTR, PWSTR};
 
-const DISPLAY_NAME: &str = "Arke Index";
+const DISPLAY_NAME: &str = "Prostor Index";
 const DESCRIPTION: &str = "Lets Arke see file changes on NTFS drives instantly, including \
     changes made while Arke was closed (reads the change journal; never reads file contents). \
     Installed only when you choose it in Arke; remove it there.";
@@ -180,7 +180,7 @@ pub(crate) enum InstallError {
     },
 }
 
-/// `%ProgramFiles%\Arke\arke-indexd.exe`. The location comes from the system, not environment
+/// `%ProgramFiles%\Prostor\prostor-indexd.exe` (apart from an Arke's). The location comes from the system, not environment
 /// variables: users can change those and point a SYSTEM service at their own folder.
 pub(crate) fn install_path() -> Option<PathBuf> {
     // SAFETY: the string is allocated by the system and freed with CoTaskMemFree below.
@@ -190,7 +190,11 @@ pub(crate) fn install_path() -> Option<PathBuf> {
     let dir = unsafe { raw.to_string() }.ok();
     // SAFETY: raw was allocated by SHGetKnownFolderPath.
     unsafe { CoTaskMemFree(Some(raw.0.cast())) };
-    Some(PathBuf::from(dir?).join("Arke").join("arke-indexd.exe"))
+    Some(
+        PathBuf::from(dir?)
+            .join("Prostor")
+            .join("prostor-indexd.exe"),
+    )
 }
 
 fn manager(access: u32) -> Result<Handle, InstallError> {
@@ -573,11 +577,13 @@ mod tests {
 
     #[test]
     fn command_line_round_trips_the_allowed_users() {
-        let exe = Path::new(r"C:\Program Files\Arke\arke-indexd.exe");
+        let exe = Path::new(r"C:\Program Files\Prostor\prostor-indexd.exe");
         let cmd = command_line(exe, &[ME.into(), YOU.into()]);
         assert_eq!(
             cmd,
-            format!(r#""C:\Program Files\Arke\arke-indexd.exe" run --allow {ME} --allow {YOU}"#)
+            format!(
+                r#""C:\Program Files\Prostor\prostor-indexd.exe" run --allow {ME} --allow {YOU}"#
+            )
         );
         assert_eq!(parse_allowed(&cmd), [ME, YOU]);
         assert_eq!(
@@ -599,7 +605,7 @@ mod tests {
     #[test]
     fn installs_under_program_files() {
         let p = install_path().unwrap();
-        assert!(p.ends_with(r"Arke\arke-indexd.exe"));
+        assert!(p.ends_with(r"Prostor\prostor-indexd.exe"));
         assert!(p.starts_with(std::env::var("ProgramFiles").unwrap()));
     }
 }

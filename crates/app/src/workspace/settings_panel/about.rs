@@ -161,12 +161,18 @@ fn about_header() -> AnyElement {
                     div()
                         .text_size(theme::fs_20())
                         .font_weight(theme::FW_STRONG)
-                        .child("Arke"),
+                        .child(t!("settings.product_name").into_owned()),
                 )
                 .child(
                     div()
                         .text_size(theme::fs_13())
                         .child(t!("settings.about_tagline").into_owned()),
+                )
+                .child(
+                    div()
+                        .text_size(theme::fs_13())
+                        .text_color(theme::text_muted())
+                        .child(t!("settings.about_credits").into_owned()),
                 )
                 .child(
                     div()
@@ -186,7 +192,7 @@ fn about_header() -> AnyElement {
         .into_any_element()
 }
 
-/// "Star Arke on GitHub": only opens the repository in the browser. Nothing is recorded and
+/// "Star Arke on GitHub" (what Prostor is built on): only opens Arke's repository in the browser. Nothing is recorded and
 /// nothing depends on it.
 fn about_star() -> AnyElement {
     // A row of its own so the button keeps its width instead of filling the column.
@@ -196,7 +202,7 @@ fn about_star() -> AnyElement {
         .child(text_button(
             "about-star",
             t!("settings.star_on_github"),
-            |_, _, cx| super::super::update_page::open_url(crate::build_info::SOURCE_URL, cx),
+            |_, _, cx| super::super::update_page::open_url(crate::build_info::UPSTREAM_URL, cx),
         ))
         .into_any_element()
 }

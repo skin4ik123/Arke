@@ -2,7 +2,7 @@
 # the shell's desktop first, then Arke's laid over it (with each way of presenting), then the
 # shell's again once Arke's is closed. Also writes the desktop's window tree.
 param(
-    [string]$Exe = "arke.exe",
+    [string]$Exe = "prostor.exe",
     [string]$Out = "shots"
 )
 $ErrorActionPreference = "Stop"

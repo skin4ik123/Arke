@@ -39,9 +39,9 @@ pub(crate) fn in_temp_folder<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -
     paths.into_iter().any(|p| is_within(p, &temp))
 }
 
-/// `%TEMP%\Arke drops`.
+/// `%TEMP%\Prostor drops`.
 fn drops_root(temp: &Path) -> PathBuf {
-    temp.join("Arke drops")
+    temp.join(format!("{} drops", arke_core::product::NAME))
 }
 
 /// A new, empty folder of Arke's own in the temp folder to hold a drop in. Clears the ones
@@ -195,7 +195,7 @@ mod tests {
     fn temp_files_are_held_and_others_left() {
         let (base, _guard) = scratch("held");
         let temp = base.join("temp");
-        let root = temp.join("Arke drops");
+        let root = temp.join("Prostor drops");
         let extracted = temp.join("7zE1234");
         std::fs::create_dir_all(extracted.join("folder").join("deep")).unwrap();
         std::fs::write(extracted.join("a.txt"), b"alpha").unwrap();
@@ -239,7 +239,7 @@ mod tests {
     fn drops_from_elsewhere_are_untouched() {
         let (base, _guard) = scratch("elsewhere");
         let temp = base.join("temp");
-        let root = temp.join("Arke drops");
+        let root = temp.join("Prostor drops");
         let file = base.join("e.txt");
         std::fs::write(&file, b"x").unwrap();
         let (paths, any) = hold_in(vec![file.clone()], &temp, &root);

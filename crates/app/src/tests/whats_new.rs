@@ -697,7 +697,7 @@ fn the_about_star_button_only_opens_github(cx: &mut TestAppContext) {
     assert_eq!(opened_urls(cx), Vec::<String>::new());
 
     click(cx, "about-star");
-    assert_eq!(opened_urls(cx), [crate::build_info::SOURCE_URL]);
+    assert_eq!(opened_urls(cx), [crate::build_info::UPSTREAM_URL]);
     assert_eq!(settings(cx), before, "no setting changes");
 }
 
@@ -719,7 +719,7 @@ fn the_whats_new_star_line_only_opens_github(cx: &mut TestAppContext) {
     // The notes can be longer than the window: the line is pressed as a screen reader does,
     // wherever it is.
     press_as(cx, "Link", &t!("whats_new.star"));
-    assert_eq!(opened_urls(cx), [crate::build_info::SOURCE_URL]);
+    assert_eq!(opened_urls(cx), [crate::build_info::UPSTREAM_URL]);
     assert_eq!(settings(cx), before, "no setting changes");
 }
 

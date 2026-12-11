@@ -70,8 +70,9 @@ const KNOWN: &[&str] = &[
     "scoop",
     "shims",
     "updates",
-    // Arke's own files
+    // Arke's own files (Prostor's too)
     "arke.exe",
+    "prostor.exe",
     "arke.log",
     "arke.old.log",
     "folder_views.json",

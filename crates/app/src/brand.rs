@@ -1,4 +1,5 @@
-//! Arke's mark in the UI: 16 px at the top of the sidebar and a larger one on the About page.
+//! Prostor's mark in the UI: 16 px at the top of the sidebar, a larger one on the About page, and
+//! the taskbar's Start button.
 //!
 //! The mark is multi-color, so it is a PNG (`cargo run -p genicon` renders it from the SVGs at 2x)
 //! rather than an SVG drawn as a one-color mask like the UI icons.
@@ -10,16 +11,16 @@ use gpui::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, Pixels, S
 use crate::theme;
 
 static SMALL: LazyLock<Arc<Image>> =
-    LazyLock::new(|| png(include_bytes!("../assets/brand/arke-32.png")));
+    LazyLock::new(|| png(include_bytes!("../assets/brand/prostor-32.png")));
 static LARGE: LazyLock<Arc<Image>> =
-    LazyLock::new(|| png(include_bytes!("../assets/brand/arke-96.png")));
+    LazyLock::new(|| png(include_bytes!("../assets/brand/prostor-96.png")));
 
-/// Prostor's mark (docs/fork/ROADMAP.md), for the taskbar's Start button: a vector, sharp at any
-/// scale.
+/// Prostor's mark for small sizes (`prostor-small.svg`, on a 32 px grid), for the taskbar's Start
+/// button: a vector, sharp at any scale.
 static PROSTOR: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
         ImageFormat::Svg,
-        include_bytes!("../assets/brand/prostor-mark.svg").to_vec(),
+        include_bytes!("../assets/brand/prostor-small.svg").to_vec(),
     ))
 });
 

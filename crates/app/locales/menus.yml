@@ -173,27 +173,27 @@ ctx.split_off:
   fr: "Revenir à un seul volet"
   ko: "창 1개로 되돌리기"
 menu.set_background:
-  en: Set as Arke background
-  zh-TW: "設為 Arke 背景"
-  zh-CN: 设为 Arke 背景
-  de: Als Arke-Hintergrund festlegen
-  es: Establecer como fondo de Arke
-  pt-BR: Definir como plano de fundo do Arke
-  ja: Arke の背景に設定
-  ru: "Сделать фоном Arke"
-  fr: "Définir comme arrière-plan d'Arke"
-  ko: "Arke 배경으로 설정"
+  en: Set as Prostor background
+  zh-TW: "設為 Prostor 背景"
+  zh-CN: 设为 Prostor 背景
+  de: Als Prostor-Hintergrund festlegen
+  es: Establecer como fondo de Prostor
+  pt-BR: Definir como plano de fundo do Prostor
+  ja: Prostor の背景に設定
+  ru: "Сделать фоном Простора"
+  fr: "Définir comme arrière-plan d'Prostor"
+  ko: "Prostor 배경으로 설정"
 menu.import_settings:
-  en: Import as Arke settings
-  zh-TW: 匯入 Arke 設定
-  zh-CN: 导入 Arke 设置
-  de: Als Arke-Einstellungen importieren
-  es: Importar como configuración de Arke
-  pt-BR: Importar como configurações do Arke
-  ja: Arke の設定としてインポート
-  ru: "Импортировать как параметры Arke"
-  fr: "Importer comme paramètres d'Arke"
-  ko: "Arke 설정으로 가져오기"
+  en: Import as Prostor settings
+  zh-TW: 匯入 Prostor 設定
+  zh-CN: 导入 Prostor 设置
+  de: Als Prostor-Einstellungen importieren
+  es: Importar como configuración de Prostor
+  pt-BR: Importar como configurações do Prostor
+  ja: Prostor の設定としてインポート
+  ru: "Импортировать как параметры Простора"
+  fr: "Importer comme paramètres d'Prostor"
+  ko: "Prostor 설정으로 가져오기"
 openwith.title:
   en: Open with
   zh-TW: 「以…開啟」的程式
@@ -869,38 +869,38 @@ tray.open:
   fr: "Nouvelle fenêtre"
   ko: "새 창"
 tray.takeover:
-  en: Open folders in Arke
-  zh-TW: 用 Arke 開啟資料夾
-  zh-CN: 用 Arke 打开文件夹
-  de: Ordner in Arke öffnen
-  es: Abrir carpetas en Arke
-  pt-BR: Abrir pastas no Arke
-  ja: フォルダーを Arke で開く
-  ru: "Открывать папки в Arke"
-  fr: "Ouvrir les dossiers dans Arke"
-  ko: "Arke에서 폴더 열기"
+  en: Open folders in Prostor
+  zh-TW: 用 Prostor 開啟資料夾
+  zh-CN: 用 Prostor 打开文件夹
+  de: Ordner in Prostor öffnen
+  es: Abrir carpetas en Prostor
+  pt-BR: Abrir pastas no Prostor
+  ja: フォルダーを Prostor で開く
+  ru: "Открывать папки в Просторе"
+  fr: "Ouvrir les dossiers dans Prostor"
+  ko: "Prostor에서 폴더 열기"
 tray.quit:
-  en: Quit Arke
-  zh-TW: 結束 Arke
-  zh-CN: 退出 Arke
-  de: Arke beenden
-  es: Salir de Arke
-  pt-BR: Sair do Arke
-  ja: Arke を終了
-  ru: "Выйти из Arke"
-  fr: "Quitter Arke"
-  ko: "Arke 종료"
+  en: Quit Prostor
+  zh-TW: 結束 Prostor
+  zh-CN: 退出 Prostor
+  de: Prostor beenden
+  es: Salir de Prostor
+  pt-BR: Sair do Prostor
+  ja: Prostor を終了
+  ru: "Выйти из Простора"
+  fr: "Quitter Prostor"
+  ko: "Prostor 종료"
 tray.update:
-  en: "Update to Arke %{version}"
-  zh-TW: "更新到 Arke %{version}"
-  zh-CN: "更新到 Arke %{version}"
-  de: Auf Arke %{version} aktualisieren
-  es: Actualizar a Arke %{version}
-  pt-BR: Atualizar para o Arke %{version}
-  ja: Arke %{version} に更新
-  ru: "Обновить до Arke %{version}"
-  fr: "Mettre à jour vers Arke %{version}"
-  ko: "Arke %{version}(으)로 업데이트"
+  en: "Update to Prostor %{version}"
+  zh-TW: "更新到 Prostor %{version}"
+  zh-CN: "更新到 Prostor %{version}"
+  de: Auf Prostor %{version} aktualisieren
+  es: Actualizar a Prostor %{version}
+  pt-BR: Atualizar para o Prostor %{version}
+  ja: Prostor %{version} に更新
+  ru: "Обновить до Простора %{version}"
+  fr: "Mettre à jour vers Prostor %{version}"
+  ko: "Prostor %{version}(으)로 업데이트"
 menu.host_blocked:
   en: "The Windows menu was blocked (usually by antivirus)"
   zh-TW: "Windows 選單遭到封鎖（通常是防毒軟體）"
@@ -2841,16 +2841,16 @@ launcher.index_off:
   fr: "Rechercher aussi les fichiers de cet ordinateur"
   ko: "이 컴퓨터의 파일도 검색"
 launcher.index_off_detail:
-  en: "Arke lists the names of the files once, in the background, and keeps the list up to date"
-  zh-TW: "Arke 會在背景中整理一次檔名清單並保持更新"
-  zh-CN: "Arke 会在后台整理一次文件名列表并保持更新"
-  de: "Arke erfasst die Dateinamen einmal im Hintergrund und hält die Liste aktuell"
-  es: "Arke reúne los nombres de los archivos una vez, en segundo plano, y mantiene la lista al día"
-  pt-BR: "O Arke reúne os nomes dos arquivos uma vez, em segundo plano, e mantém a lista atualizada"
-  ja: "Arke がバックグラウンドで一度ファイル名を一覧にし、常に最新に保ちます"
-  ru: "Arke один раз соберёт имена файлов в фоне и будет держать список свежим"
-  fr: "Arke relève une fois le nom des fichiers, en arrière-plan, et tient la liste à jour"
-  ko: "Arke가 백그라운드에서 파일 이름을 한 번 모으고 목록을 최신으로 유지합니다"
+  en: "Prostor lists the names of the files once, in the background, and keeps the list up to date"
+  zh-TW: "Prostor 會在背景中整理一次檔名清單並保持更新"
+  zh-CN: "Prostor 会在后台整理一次文件名列表并保持更新"
+  de: "Prostor erfasst die Dateinamen einmal im Hintergrund und hält die Liste aktuell"
+  es: "Prostor reúne los nombres de los archivos una vez, en segundo plano, y mantiene la lista al día"
+  pt-BR: "O Prostor reúne os nomes dos arquivos uma vez, em segundo plano, e mantém a lista atualizada"
+  ja: "Prostor がバックグラウンドで一度ファイル名を一覧にし、常に最新に保ちます"
+  ru: "Простор один раз соберёт имена файлов в фоне и будет держать список свежим"
+  fr: "Prostor relève une fois le nom des fichiers, en arrière-plan, et tient la liste à jour"
+  ko: "Prostor가 백그라운드에서 파일 이름을 한 번 모으고 목록을 최신으로 유지합니다"
 launcher.index_building:
   en: "The list of files is being made: files show here in a moment"
   zh-TW: "正在建立檔案清單，稍後即會顯示"
