@@ -223,3 +223,18 @@ function Run-Taskbar([string]$name) {
     $apps | ForEach-Object { if (-not $_.HasExited) { Stop-Process $_ -Force } }
 }
 Run-Taskbar "4-taskbar"
+
+# A file window: the folder with the desktop's things, a file's context menu (Shift+F10), with
+# Windows' and other programs' items in it.
+function Run-Explorer([string]$name) {
+    $p = Start-Process $Exe -ArgumentList "`"$desk`"" -PassThru
+    Start-Sleep -Seconds 10
+    Shot $name
+    [System.Windows.Forms.SendKeys]::SendWait("{HOME}"); Start-Sleep -Milliseconds 600
+    [System.Windows.Forms.SendKeys]::SendWait("+{F10}"); Start-Sleep -Seconds 3
+    Shot "$name-menu"
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Milliseconds 400
+    if ($p -and -not $p.HasExited) { Stop-Process $p -Force }
+    Get-Process prostor -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+Run-Explorer "5-explorer"

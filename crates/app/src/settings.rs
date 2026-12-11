@@ -1895,10 +1895,23 @@ fn read_at_start(path: &Path) -> (Settings, bool) {
         return (settings, false);
     }
     if !path.exists() {
-        return (Settings::default(), true);
+        return (Settings::fresh(), true);
     }
     keep_unreadable(path);
     (Settings::default(), false)
+}
+
+impl Settings {
+    /// A first start's settings: the defaults, with what Prostor does differently from Arke
+    /// (docs/fork/ROADMAP.md, "Контекстное меню"): the context menu shows Windows' and other
+    /// programs' items in it, not under "Show more options". Settings read from a file keep what
+    /// the user chose.
+    pub(crate) fn fresh() -> Self {
+        Self {
+            expand_more_options: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Copies a settings file this version can't read (broken JSON, not an object, a field of a type
@@ -3687,7 +3700,11 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let (settings, first_run) = read_at_start(&path);
         assert!(first_run, "no file: a first run");
-        assert_eq!(settings, Settings::default());
+        assert_eq!(settings, Settings::fresh());
+        assert!(
+            settings.expand_more_options,
+            "everything in the menu from the start"
+        );
         std::fs::write(&path, br#"{"show_hidden": true, "material": "glass"}"#).unwrap();
         let (settings, first_run) = read_at_start(&path);
         assert!(settings.show_hidden && !first_run);
