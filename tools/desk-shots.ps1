@@ -60,8 +60,10 @@ function Run-Desk([string]$name) {
     Start-Sleep -Seconds 3
 }
 
-# Things on the desktop: a folder, files with long and short names, a shortcut.
-$desk = [Environment]::GetFolderPath("Desktop")
+# Things on the desktop: a folder, files with long and short names, a shortcut. In the public
+# desktop, which every account's desktop shows (the runner's own Desktop folder may not be the one
+# its shell shows).
+$desk = [Environment]::GetFolderPath("CommonDesktopDirectory")
 New-Item -ItemType Directory -Force (Join-Path $desk "Projects") | Out-Null
 Set-Content (Join-Path $desk "Report.txt") "report"
 Set-Content (Join-Path $desk "A rather long file name that wraps onto two lines.docx") ""
@@ -71,9 +73,9 @@ $link.Save()
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Seconds 4
 
+# The shell takes a moment to show new desktop items.
+Start-Sleep -Seconds 4
 Shot "1-shell"
 $env:ARKE_DESK_DEBUG = "1"
-Run-Desk "2-arke-swapchain"
+Run-Desk "2-arke"
 Shot "3-shell-after"
-$env:ARKE_DESK_DCOMP = "1"
-Run-Desk "4-arke-dcomp"

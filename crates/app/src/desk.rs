@@ -2,26 +2,25 @@
 //! desktop view, over its icon list, that draws the wallpaper and the desktop's icons where
 //! Windows has them.
 //!
-//! It runs in a process of its own: a desktop that stops can't take a file window with it, and
-//! the file windows keep DirectComposition while this one, a child of Explorer's desktop view,
-//! presents through a swap chain of its own window (`GPUI_DISABLE_DIRECT_COMPOSITION`).
+//! It runs in a process of its own, so a desktop that stops can't take a file window with it.
+//! Its window presents through DirectComposition like Arke's others: checked on Windows 10's and
+//! 11's shells, a child of Explorer's desktop view shows it as a top-level window does.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use arke_platform::types::WindowRef;
-use arke_platform::windows::desk::{
-    self as shell_desk, DeskItem, DeskLayout, Wallpaper, WallpaperFit,
-};
 use gpui::{
     AnyElement, App, Bounds, Context, ObjectFit, Pixels, QuitMode, Render, RenderImage, Rgba,
     Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img, point,
-    prelude::*, px, rgb, rgba, size,
+    prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 
 use crate::assets::Assets;
+use crate::platform::desk::{self as shell_desk, DeskItem, DeskLayout, Wallpaper, WallpaperFit};
+use crate::platform::types::WindowRef;
+use crate::theme;
 
 /// The argument that starts the desktop.
 pub(crate) const ARG: &str = "--desk";
@@ -32,21 +31,20 @@ const MEDIUM_ICONS: i32 = 48;
 /// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
 const DEFAULT_CELL: (f32, f32) = (76., 76.);
 
-/// The labels' font: the one Windows draws desktop labels in, at its size (9 pt).
+/// The labels' font: the one Windows draws desktop labels in.
 const LABEL_FONT: &str = "Segoe UI";
-const LABEL_SIZE: f32 = 12.;
 
-/// Space between an icon's cell top and the icon, and between the icon and its label, as on the
-/// shell's desktop.
-const ICON_TOP: f32 = 2.;
-const LABEL_GAP: f32 = 3.;
+/// Where the shell draws an icon and its label relative to the item's position in its view, at
+/// 100 %, measured against the shell's own desktop on Windows 10 and 11: the position is the
+/// icon's left edge, the icon starts this far below it, and the label's line box starts this far
+/// below the icon (its first line's ascent then lands where the shell's text does).
+const ICON_TOP: f32 = 8.;
+const LABEL_GAP: f32 = -1.;
+/// The label's line height, as the shell's (12 px Segoe UI on a 16 px line).
+const LABEL_LINE: f32 = 16.;
 
 /// Starts Arke's desktop and runs it until it is closed.
 pub(crate) fn run() -> std::process::ExitCode {
-    if std::env::var_os("ARKE_DESK_DCOMP").is_none() {
-        // SAFETY: the first thing this process does with `--desk`, before it starts any thread.
-        unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
-    }
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     let Some(view) = shell_desk::desk_view() else {
@@ -167,7 +165,7 @@ impl Desk {
             wanted
                 .into_iter()
                 .map(|(ix, parsing)| {
-                    let icon = arke_platform::windows::icons::file_icon(Path::new(&parsing), side)
+                    let icon = shell_desk::file_icon(Path::new(&parsing), side)
                         .and_then(crate::media::to_render_image);
                     (ix, icon)
                 })
@@ -322,10 +320,16 @@ impl Desk {
                 self.view, self.origin
             ),
             format!(
-                "items {} spacing {:?} icon {}",
+                "items {} spacing {:?} icon {} first {:?}",
                 self.layout.items.len(),
                 self.layout.spacing,
-                self.layout.icon_size
+                self.layout.icon_size,
+                self.layout
+                    .items
+                    .iter()
+                    .take(3)
+                    .map(|i| i.at)
+                    .collect::<Vec<_>>()
             ),
             format!(
                 "wallpaper {:?} screens {:?}",
@@ -342,9 +346,9 @@ impl Desk {
             .right(px(16.))
             .bottom(px(16.))
             .p(px(8.))
-            .bg(rgba(0x000000c0))
-            .text_color(rgb(0x00ff_ffff))
-            .text_size(px(12.))
+            .bg(theme::paper())
+            .text_color(theme::text())
+            .text_size(theme::fs_12())
             .children(lines.into_iter().map(|line| div().child(line)))
             .into_any_element()
     }
@@ -405,16 +409,18 @@ fn item_view(
     let label = |color: Rgba| {
         div()
             .w_full()
-            .text_size(px(LABEL_SIZE))
-            .line_height(px(LABEL_SIZE + 4.))
+            .text_size(theme::fs_12())
+            .line_height(px(LABEL_LINE))
             .text_center()
             .line_clamp(2)
             .text_color(color)
             .child(item.name.clone())
     };
+    // The position is the icon's left edge; the cell (the label's width) is centered on the icon.
+    let left = px(item.at.0 as f32 / scale) - (cell.0 - icon) / 2.;
     div()
         .absolute()
-        .left(px(item.at.0 as f32 / scale))
+        .left(left)
         .top(px(item.at.1 as f32 / scale))
         .w(cell.0)
         .flex()
@@ -438,9 +444,9 @@ fn item_view(
                         .left(px(1.))
                         .w_full()
                         .px(px(2.))
-                        .child(label(rgba(0x0000_00b0))),
+                        .child(label(theme::desk_label_shadow())),
                 )
-                .child(label(rgb(0x00ff_ffff))),
+                .child(label(theme::desk_label())),
         )
         .into_any_element()
 }

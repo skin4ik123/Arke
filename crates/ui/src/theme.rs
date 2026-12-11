@@ -1549,6 +1549,24 @@ pub fn wash_strong() -> Rgba {
 pub fn signal() -> Rgba {
     accent(0).unwrap_or_else(|| p().signal)
 }
+/// A label on the desktop, over the wallpaper: white, as the shell draws it, whatever the theme.
+pub fn desk_label() -> Rgba {
+    Rgba {
+        r: 1.,
+        g: 1.,
+        b: 1.,
+        a: 1.,
+    }
+}
+/// The soft shadow under a desktop label, which keeps it readable on a light wallpaper.
+pub fn desk_label_shadow() -> Rgba {
+    Rgba {
+        r: 0.,
+        g: 0.,
+        b: 0.,
+        a: 0.7,
+    }
+}
 /// How strong the accent's wash of a selected row is (the palette's, or the one worked out for
 /// the user's accent color).
 fn signal_wash_strength() -> f32 {
