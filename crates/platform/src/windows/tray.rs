@@ -203,7 +203,11 @@ fn add_icon(hwnd: HWND) -> bool {
             })
             .unwrap_or_default(),
     };
-    for (slot, unit) in data.szTip.iter_mut().zip("Arke".encode_utf16()) {
+    for (slot, unit) in data
+        .szTip
+        .iter_mut()
+        .zip(arke_core::product::NAME.encode_utf16())
+    {
         *slot = unit;
     }
     // SAFETY: data's fields are valid for the call.
