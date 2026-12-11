@@ -5,9 +5,9 @@
 //! there (`Desktop\NameSpace` with `System.IsPinnedToNameSpaceTree`). So:
 //! - a sync root that is a pinned folder, or inside one, is shown through that pinned folder
 //!   (once, under the sync root's own name when they're the same folder);
-//! - a provider that pinned any of its roots has its other roots left out, as in Explorer;
-//! - a provider that pinned nothing keeps all its roots (Explorer would show none, but they're
-//!   still worth a click).
+//! - a root shown through no pinned folder is left out, as in Explorer: a provider's other roots,
+//!   and the roots of one that pinned nothing, as WPS leaves its sync root behind when "show it in
+//!   This PC" is turned off and only takes its pin away (#1238).
 
 use std::path::PathBuf;
 
@@ -51,29 +51,20 @@ pub(crate) fn pick(roots: &[SyncRoot], pinned: &[Pinned]) -> Vec<(String, PathBu
             pinned_keys.iter().position(|p| key_within(&k, p))
         })
         .collect();
-    let pinning: Vec<&str> = roots
-        .iter()
-        .zip(&through)
-        .filter(|(_, t)| t.is_some())
-        .map(|(r, _)| r.provider.as_str())
-        .collect();
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     let mut shown_pins: Vec<usize> = Vec::new();
     for (root, through) in roots.iter().zip(&through) {
-        match *through {
-            Some(pin) if shown_pins.contains(&pin) => {}
-            Some(pin) => {
-                shown_pins.push(pin);
-                let entry = if key(&root.path) == pinned_keys[pin] {
-                    (root.label.clone(), root.path.clone())
-                } else {
-                    (pinned[pin].label.clone(), pinned[pin].path.clone())
-                };
-                out.push(entry);
-            }
-            None if pinning.contains(&root.provider.as_str()) => {}
-            None => out.push((root.label.clone(), root.path.clone())),
+        let Some(pin) = *through else { continue };
+        if shown_pins.contains(&pin) {
+            continue;
         }
+        shown_pins.push(pin);
+        let entry = if key(&root.path) == pinned_keys[pin] {
+            (root.label.clone(), root.path.clone())
+        } else {
+            (pinned[pin].label.clone(), pinned[pin].path.clone())
+        };
+        out.push(entry);
     }
     out
 }
@@ -128,7 +119,7 @@ mod tests {
         let roots = [root("OneDrive", "OneDrive", r"C:\Users\me\OneDrive")];
         let pinned = [pin("OneDrive", r"c:\users\me\onedrive\")];
         assert_eq!(labels(&pick(&roots, &pinned)), ["OneDrive"]);
-        assert_eq!(labels(&pick(&roots, &[])), ["OneDrive"], "nothing pinned");
+        assert!(pick(&roots, &[]).is_empty(), "nothing pinned");
     }
 
     #[test]
@@ -158,15 +149,24 @@ mod tests {
         assert_eq!(picked[0].1, PathBuf::from(r"C:\Users\me\Nutstore"));
     }
 
+    /// #1238: WPS's sync root stays when "show it in This PC" is off; only its pin goes.
     #[test]
-    fn a_provider_that_pinned_nothing_keeps_its_roots() {
+    fn a_provider_that_pinned_nothing_is_left_out() {
         let roots = [
-            root("Other", "A", r"C:\a"),
-            root("Other", "B", r"C:\b"),
+            root(
+                "WPSCloudProvider",
+                "WPS云盘",
+                r"C:\Users\me\WPSDrive\1226474438\WPS云盘",
+            ),
             root("OneDrive", "OneDrive", r"C:\Users\me\OneDrive"),
         ];
         let pinned = [pin("OneDrive", r"C:\Users\me\OneDrive")];
-        assert_eq!(labels(&pick(&roots, &pinned)), ["A", "B", "OneDrive"]);
+        assert_eq!(labels(&pick(&roots, &pinned)), ["OneDrive"]);
+        let wps_on = [
+            pin("OneDrive", r"C:\Users\me\OneDrive"),
+            pin("WPS云盘", r"C:\Users\me\WPSDrive\1226474438\WPS云盘"),
+        ];
+        assert_eq!(labels(&pick(&roots, &wps_on)), ["WPS云盘", "OneDrive"]);
     }
 
     #[test]
