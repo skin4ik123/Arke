@@ -166,6 +166,16 @@ fn open(view: WindowRef, current: &Current, cx: &mut App) {
     }
 }
 
+/// How things are shown: as Windows draws them, and what the fork's checks ask for.
+#[derive(Clone, Copy, Debug, Default)]
+struct Shown {
+    /// Windows draws the marquee translucent (else a dotted outline), as read at the start.
+    translucent_marquee: bool,
+    /// `ARKE_DESK_DEBUG`: what the shell reported, drawn in a corner (for the screenshots the
+    /// fork's checks take on Windows).
+    diagnostics: bool,
+}
+
 /// A marquee being drawn from the desktop's empty space.
 struct Marquee {
     from: Point<Pixels>,
@@ -221,8 +231,8 @@ struct Desk {
     /// A press on an item that was selected: its release selects it alone, unless it dragged.
     release_selects: Option<String>,
     marquee: Option<Marquee>,
-    /// Windows draws the marquee translucent (else a dotted outline), as read at the start.
-    translucent_marquee: bool,
+    /// How Windows wants things shown, and the diagnostics.
+    shown: Shown,
     /// Items the pointer just left, whose highlight still fades: (parsing name, serial, when).
     hover_trail: Vec<(String, u64, Instant)>,
     hover_serial: u64,
@@ -234,9 +244,6 @@ struct Desk {
     keeper: Option<shell_desk::KeyboardKeeper>,
     /// Keys that reached the desktop, for the diagnostics.
     keys_seen: u32,
-    /// `ARKE_DESK_DEBUG`: what the shell reported, drawn in a corner (for the screenshots the
-    /// fork's checks take on Windows).
-    diagnostics: bool,
 }
 
 impl Desk {
@@ -260,7 +267,10 @@ impl Desk {
             keys_used: false,
             release_selects: None,
             marquee: None,
-            translucent_marquee: shell_desk::translucent_marquee(),
+            shown: Shown {
+                translucent_marquee: shell_desk::translucent_marquee(),
+                diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
+            },
             hover_trail: Vec::new(),
             hover_serial: 0,
             typed: (String::new(), None),
@@ -273,7 +283,6 @@ impl Desk {
             handed_out: false,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
             keys_seen: 0,
-            diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
         };
         this.read_icons(cx);
         this.read_picture_sizes(cx);
@@ -807,11 +816,11 @@ impl Render for Desk {
                 .w(area.size.width)
                 .h(area.size.height)
                 .border_1()
-                .when(self.translucent_marquee, |d| {
+                .when(self.shown.translucent_marquee, |d| {
                     d.bg(theme::desk_marquee())
                         .border_color(theme::desk_marquee_edge())
                 })
-                .when(!self.translucent_marquee, |d| {
+                .when(!self.shown.translucent_marquee, |d| {
                     d.border_dashed()
                         .border_color(theme::desk_marquee_outline())
                 })
@@ -846,18 +855,12 @@ impl Render for Desk {
             .on_drop(cx.listener(|this, dragged: &dnd::DraggedDesk, window, cx| {
                 this.drop_on_empty(dragged, window.mouse_position(), cx);
             }))
-            .on_drag_move::<gpui::ExternalPaths>(cx.listener(|this, event, window, cx| {
-                this.drag_over_external(event, window, cx);
-            }))
-            .on_drop(
-                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
-                    this.drop_external(paths, None, window.mouse_position(), window, cx);
-                }),
-            )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::left_released))
             .children(wallpaper)
             .children(items)
             .children(marquee)
-            .when(self.diagnostics, |d| d.child(self.diagnostics_view(scale)))
+            .when(self.shown.diagnostics, |d| {
+                d.child(self.diagnostics_view(scale))
+            })
     }
 }

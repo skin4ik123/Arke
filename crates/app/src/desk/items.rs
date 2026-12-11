@@ -132,7 +132,7 @@ impl Desk {
         let name = item.parsing.clone();
         let kind = item.kind;
         let takes_drops = kind != ItemKind::Other;
-        let (drop_name, drop_paths_name) = (name.clone(), name.clone());
+        let drop_name = name.clone();
         let (down_name, up_name, right_name, hover_name) =
             (name.clone(), name.clone(), name.clone(), name);
         div()
@@ -176,7 +176,7 @@ impl Desk {
             )
             .when_some(look.drag.clone(), |d, drag| {
                 d.on_drag(drag, |dragged, _, _, cx| {
-                    let preview = Desk::drag_preview(dragged);
+                    let preview = Self::drag_preview(dragged);
                     cx.new(|_| preview)
                 })
             })
@@ -185,15 +185,10 @@ impl Desk {
                 d.drag_over::<super::dnd::DraggedDesk>(|s, _, _, _| {
                     s.bg(theme::desk_selected(true))
                 })
-                .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::desk_selected(true)))
             })
             .on_drop(cx.listener(move |this, dragged: &super::dnd::DraggedDesk, window, cx| {
-                this.drop_on_item(dragged, &drop_name, kind, window.mouse_position(), cx);
-                cx.stop_propagation();
-            }))
-            .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
-                let at = window.mouse_position();
-                this.drop_external(paths, Some((&drop_paths_name, kind)), at, window, cx);
+                let (at, copy) = (window.mouse_position(), window.modifiers().control);
+                this.drop_on_item(dragged, &drop_name, kind, at, copy, cx);
                 cx.stop_propagation();
             }))
             .on_mouse_up(

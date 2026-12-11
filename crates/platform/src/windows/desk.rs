@@ -18,9 +18,9 @@ use windows::Win32::Storage::EnhancedStorage::{
     PKEY_DateModified, PKEY_ItemNameDisplay, PKEY_ItemTypeText, PKEY_Size,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IDispatch, IPersistFile,
-    IServiceProvider,
+    CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
 };
+use windows::Win32::System::Ole::RevokeDragDrop;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
 use windows::Win32::System::SystemServices::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::System::Variant::VARIANT;
@@ -40,7 +40,6 @@ use windows::Win32::UI::Shell::{
     SHELLEXECUTEINFOW, SHGDN_FOREDITING, SHGDN_INFOLDER, SHGetKnownFolderPath, SHParseDisplayName,
     SVSI_POSITIONITEM, ShellExecuteExW,
 };
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EVENT_OBJECT_FOCUS, GA_ROOT, GetAncestor,
     GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL, SetForegroundWindow,
@@ -219,6 +218,11 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
     if unsafe { SetParent(child, Some(parent)) }.is_err() {
         return false;
     }
+    // Files dragged in from other programs go to the shell's desktop view right under this
+    // window, which takes them as it always does: OLE looks for a drop target up the parents of a
+    // window that has none. Fails harmlessly when it was revoked already.
+    // SAFETY: this process's own window, on the thread that registered it.
+    let _ = unsafe { RevokeDragDrop(child) };
     let Some((width, height)) = client_size(view) else {
         return false;
     };
@@ -314,50 +318,6 @@ pub fn open_with_files(program: &Path, files: &[PathBuf]) -> bool {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     // SAFETY: both strings are NUL-terminated and outlive the call.
     unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
-}
-
-/// Makes shortcuts to `targets` in `folder` (`<name>.lnk`, numbered when the name is taken), as
-/// files dropped with Alt are. Whether all were made.
-pub fn make_shortcuts(targets: &[PathBuf], folder: &Path) -> bool {
-    let Ok(_com) = Com::init() else {
-        return false;
-    };
-    let mut all = true;
-    for target in targets {
-        let Some(stem) = target.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-            all = false;
-            continue;
-        };
-        let place = (1..100)
-            .map(|n| {
-                if n == 1 {
-                    folder.join(format!("{stem}.lnk"))
-                } else {
-                    folder.join(format!("{stem} ({n}).lnk"))
-                }
-            })
-            .find(|p| !p.exists());
-        let made = place.is_some_and(|place| make_shortcut(target, &place).is_ok());
-        all &= made;
-    }
-    all
-}
-
-fn make_shortcut(target: &Path, place: &Path) -> windows_core::Result<()> {
-    // SAFETY: COM is initialized on this thread by the caller.
-    let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
-    let path = arke_core::wide(target.as_os_str());
-    // SAFETY: `path` is NUL-terminated and outlives the call.
-    unsafe { link.SetPath(PCWSTR(path.as_ptr())) }?;
-    if let Some(dir) = target.parent() {
-        let dir = arke_core::wide(dir.as_os_str());
-        // SAFETY: as above.
-        unsafe { link.SetWorkingDirectory(PCWSTR(dir.as_ptr())) }?;
-    }
-    let file: IPersistFile = link.cast()?;
-    let place = arke_core::wide(place.as_os_str());
-    // SAFETY: as above.
-    unsafe { file.Save(PCWSTR(place.as_ptr()), true) }
 }
 
 /// The user's desktop folder (where new files and pasted ones go).

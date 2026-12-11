@@ -852,7 +852,7 @@ impl Desk {
         let strip = (level == 0).then(|| menu.strip.clone()).flatten();
         let geometry = Rc::clone(&menu.geometry);
         let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + 1);
-        if let Some(strip) = strip {
+        if let Some(strip) = strip.filter(|s| s.buttons().iter().any(|(_, _, act)| act.is_some())) {
             children.push(Self::strip_view(&strip, owner, cx));
         }
         let shape = RowShape {
@@ -1007,6 +1007,8 @@ impl Desk {
                 strip
                     .buttons()
                     .into_iter()
+                    // Only what works for these items shows, as in Windows' menu.
+                    .filter(|(_, _, act)| act.is_some())
                     .enumerate()
                     .map(|(ix, (glyph, label, act))| {
                         let enabled = act.is_some();
