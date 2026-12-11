@@ -291,7 +291,9 @@ impl Launcher {
 
     /// Asks Arke's index for files and folders named like `query`.
     fn search_files(&mut self, query: String, cx: &mut Context<Self>) {
-        let Some(search) = crate::global_search::GlobalSearch::global(cx) else {
+        let search = crate::global_search::GlobalSearch::global(cx)
+            .filter(|_| crate::global_search::GlobalSearch::local_service(cx).is_some());
+        let Some(search) = search else {
             self.files_state = FilesState::Off;
             self.found_files.clear();
             return;
