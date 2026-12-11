@@ -2,7 +2,7 @@
 //! fitted, stretched, centered at its own size or tiled, or one picture spanning all screens, on
 //! the background color.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use gpui::{AnyElement, ObjectFit, div, img, prelude::*, px};
 
@@ -106,7 +106,7 @@ impl Placed<'_> {
 /// The copies of a tiled picture (`natural` in physical pixels) that cover a screen of `screen`
 /// physical pixels, from its top left corner, as Windows tiles.
 fn tiles(
-    picture: &PathBuf,
+    picture: &Path,
     natural: (u32, u32),
     screen: (i32, i32),
     scale: f32,
@@ -115,7 +115,7 @@ fn tiles(
     let across = u32::try_from(screen.0).unwrap_or(0).div_ceil(w);
     let down = u32::try_from(screen.1).unwrap_or(0).div_ceil(h);
     let (tile_w, tile_h) = (px(w as f32 / scale), px(h as f32 / scale));
-    let picture = picture.clone();
+    let picture = picture.to_path_buf();
     (0..down).flat_map(move |row| {
         let picture = picture.clone();
         (0..across).map(move |col| {

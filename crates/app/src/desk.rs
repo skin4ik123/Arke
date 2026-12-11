@@ -27,7 +27,7 @@ use crate::assets::Assets;
 use crate::platform::desk::{self as shell_desk, DeskLayout, Wallpaper, WallpaperFit};
 use crate::platform::types::WindowRef;
 use crate::theme;
-use items::{Geometry, Look};
+use items::{Chosen, Geometry, Look};
 use pick::{Pick, Way};
 
 /// The argument that starts the desktop.
@@ -511,14 +511,17 @@ impl Render for Desk {
                 let selected = self.pick.is_selected(&item.parsing);
                 let on_cursor = cursor.as_deref() == Some(item.parsing.as_str());
                 let look = Look {
-                    selected,
-                    focused,
+                    chosen: match (selected, focused) {
+                        (false, _) => Chosen::No,
+                        (true, true) => Chosen::Focused,
+                        (true, false) => Chosen::Unfocused,
+                    },
                     ring: on_cursor && focused && self.keys_used,
                     whole_name: selected && on_cursor && focused,
                     fading: self.hover_fade(&item.parsing),
                 };
                 let image = self.icons.get(&item.parsing).cloned();
-                self.item_view(ix, item, image, geometry, look, cx)
+                Self::item_view(ix, item, image, geometry, look, cx)
             })
             .collect();
         let marquee = self.marquee.as_ref().map(|m| {

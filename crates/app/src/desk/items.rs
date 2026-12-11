@@ -85,12 +85,21 @@ impl Geometry {
     }
 }
 
+/// Whether an item is selected, and how a selection shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Chosen {
+    #[default]
+    No,
+    /// Selected while the desktop has the keyboard: the shell's blue.
+    Focused,
+    /// Selected while another window has the keyboard: a light wash.
+    Unfocused,
+}
+
 /// How an item looks now.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Look {
-    pub(super) selected: bool,
-    /// The desktop has the keyboard.
-    pub(super) focused: bool,
+    pub(super) chosen: Chosen,
     /// The keyboard is on it, and keys were used: the ring shows.
     pub(super) ring: bool,
     /// The selected item the keyboard is on, with the desktop focused: its whole name shows.
@@ -102,7 +111,6 @@ pub(super) struct Look {
 impl Desk {
     /// One item, at its place, with its mouse handling.
     pub(super) fn item_view(
-        &self,
         ix: usize,
         item: &DeskItem,
         image: Option<Arc<RenderImage>>,
@@ -139,16 +147,14 @@ impl Desk {
             .pb(px(BOX_BOTTOM))
             .rounded(theme::r_4())
             .border_1()
-            .border_color(if look.selected {
-                theme::desk_selected_edge(look.focused)
-            } else if look.ring {
-                theme::desk_keyboard_ring()
-            } else {
-                theme::clear()
+            .border_color(match look.chosen {
+                _ if look.ring => theme::desk_keyboard_ring(),
+                Chosen::No => theme::clear(),
+                Chosen::Focused => theme::desk_selected_edge(true),
+                Chosen::Unfocused => theme::desk_selected_edge(false),
             })
-            .when(look.selected, |d| d.bg(theme::desk_selected(look.focused)))
-            .when(look.ring && look.selected, |d| {
-                d.border_color(theme::desk_keyboard_ring())
+            .when(look.chosen != Chosen::No, |d| {
+                d.bg(theme::desk_selected(look.chosen == Chosen::Focused))
             })
             .child(hover_layer(&group, look.fading))
             .child(match image {
