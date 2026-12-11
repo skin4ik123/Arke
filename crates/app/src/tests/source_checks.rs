@@ -1185,6 +1185,14 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "launcher.rs Open",
+        "the launcher's window, to close it when Start is pressed again; never drawn",
+    ),
+    (
+        "launcher/catalog.rs Kept",
+        "keeps the launcher's catalog between openings; the launcher observes the catalog itself",
+    ),
+    (
         "finish_first.rs Waiting",
         "a quit waiting for file operations; nothing draws from it",
     ),

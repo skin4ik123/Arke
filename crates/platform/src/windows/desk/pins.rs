@@ -137,6 +137,18 @@ fn name_of(link: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
+/// The file the shortcut `link` starts, if it starts one. COM is initialized on this thread.
+pub(crate) fn link_target(link: &Path) -> Option<PathBuf> {
+    // SAFETY: COM is initialized (the caller's word); ShellLink is Windows' own component.
+    let shell_link: IShellLinkW =
+        unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let file: IPersistFile = shell_link.cast().ok()?;
+    let path = arke_core::wide(link.as_os_str());
+    // SAFETY: a COM call on the link; `path` is NUL-terminated and outlives it.
+    unsafe { file.Load(PCWSTR(path.as_ptr()), STGM_READ) }.ok()?;
+    crate::windows::app_id::target_of(&shell_link)
+}
+
 /// The pin `link` is: its target and model id. COM is initialized on this thread.
 fn read_pin(link: &Path) -> Option<Pin> {
     // SAFETY: COM is initialized (the caller's word); ShellLink is Windows' own component.

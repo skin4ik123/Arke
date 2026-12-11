@@ -1,0 +1,1101 @@
+//! The launcher (Prostor's Start, docs/fork/ROADMAP.md): a window of the resident Arke that the
+//! taskbar's Start button opens (`instance::Request::Launcher`), over the bottom of the screen
+//! the pointer is on.
+//!
+//! Opened, it shows what is at hand (the programs started from it most, else the usual ones) and
+//! the documents opened lately; "All programs" lists Start's programs A to Z. Typing searches at
+//! once: programs, the Control Panel's tasks, the power commands, files and folders of the whole
+//! computer (Arke's index), and works out arithmetic. A name typed on the wrong keyboard layout
+//! is found too. Enter opens the lit row, Ctrl+Shift+Enter as administrator, Esc closes; it
+//! closes too when another window is clicked.
+//!
+//! The programs, the tasks and the documents are read off the UI thread each time it opens and
+//! kept for the next time (`catalog.rs`), so it shows at once.
+
+mod catalog;
+mod find;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{
+    AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    Focusable, Global, HighlightStyle, KeyBinding, RenderImage, SharedString, StyledText,
+    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, actions, div, img, point, prelude::*, px, size, svg,
+};
+use rust_i18n::t;
+
+use crate::assets::Icon;
+use crate::explorer::Services;
+use crate::platform::desk::{self as shell_desk, Panel, Power};
+use crate::text_input::{InputEvent, TextInput};
+use crate::theme::{self, UiFont as _};
+use catalog::Catalog;
+
+actions!(launcher, [LauncherUp, LauncherDown, LauncherAdmin]);
+
+const CONTEXT: &str = "Launcher";
+
+/// The launcher's size at 100 %.
+const WIDTH: f32 = 680.;
+const HEIGHT: f32 = 620.;
+/// Its gap above the taskbar.
+const GAP: f32 = 12.;
+
+/// How many programs are at hand, in rows of [`AT_HAND_ROW`].
+const AT_HAND: usize = 12;
+const AT_HAND_ROW: usize = 6;
+
+/// How many of each kind a search lists.
+const MAX_PROGRAMS: usize = 6;
+const MAX_TASKS: usize = 5;
+const MAX_COMMANDS: usize = 3;
+const MAX_FILES: usize = 8;
+
+/// Programs put at hand before anything was started from the launcher, when they are installed:
+/// parts of their ids, in this order.
+const USUAL: &[&str] = &[
+    "Microsoft.Windows.Explorer",
+    "WINWORD",
+    "EXCEL",
+    "OUTLOOK",
+    "Chrome",
+    "MSEdge",
+    "Firefox",
+    "Microsoft.WindowsNotepad",
+    "notepad.exe",
+    "Microsoft.WindowsCalculator",
+    "calc.exe",
+    "immersivecontrolpanel",
+];
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    let ctx = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("up", LauncherUp, ctx),
+        KeyBinding::new("down", LauncherDown, ctx),
+        KeyBinding::new("ctrl-shift-enter", LauncherAdmin, ctx),
+    ]);
+}
+
+/// The launcher's window while it is open.
+struct Open(Option<WindowHandle<Launcher>>);
+
+impl Global for Open {}
+
+/// Opens the launcher, or closes it when it is open (the Start button pressed again).
+pub(crate) fn toggle(services: &Services, cx: &mut App) {
+    if let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0)
+        && handle
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+    {
+        cx.set_global(Open(None));
+        return;
+    }
+    crate::resident::leave();
+    let catalog = Catalog::global(cx);
+    catalog.update(cx, Catalog::refresh);
+    let services = services.clone();
+    let options = WindowOptions {
+        // Placed in its screen's own pixels once it is open (`place`).
+        window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(WIDTH), px(HEIGHT)),
+        })),
+        titlebar: None,
+        focus: true,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    let opened = cx.open_window(options, move |window, cx| {
+        place(window);
+        cx.new(|cx| Launcher::new(services, catalog, window, cx))
+    });
+    match opened {
+        Ok(handle) => {
+            cx.set_global(Open(Some(handle)));
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        Err(err) => log::error!("launcher: the window didn't open: {err}"),
+    }
+}
+
+/// Puts the launcher over the bottom of the screen the pointer is on, above the taskbar.
+fn place(window: &Window) {
+    let (Some(me), Some(screen)) = (
+        crate::shell::window_ref(window),
+        shell_desk::screen_at_pointer().or_else(|| shell_desk::screens().into_iter().next()),
+    ) else {
+        return;
+    };
+    let scale = screen.scale;
+    let at = |v: f32| (v * scale).round() as i32;
+    let (left, top, right, bottom) = screen.work;
+    let width = at(WIDTH).min(right - left);
+    let height = at(HEIGHT).min(bottom - top - at(GAP) * 2);
+    let x = left + (right - left - width) / 2;
+    let y = bottom - height - at(GAP);
+    shell_desk::place_bar(me, (x, y, x + width, y + height));
+}
+
+/// What the launcher shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    /// What is at hand and the documents opened lately.
+    Home,
+    /// Every program, A to Z.
+    AllPrograms,
+    /// The power commands.
+    Power,
+    /// What the text finds.
+    Search,
+}
+
+/// What a row does.
+#[derive(Clone, Debug, PartialEq)]
+enum Action {
+    /// Open a program, a task or a shell item by its parsing name.
+    Open(String),
+    /// Open a file with its program.
+    File(PathBuf),
+    /// Show a folder in Arke.
+    Folder(PathBuf),
+    /// Copy a result.
+    Copy(String),
+    /// A power command (asks again before it does anything).
+    Power(Power),
+    /// Turn on the search of the whole computer.
+    EnableIndex,
+    /// Windows' own Start menu.
+    WindowsStart,
+}
+
+/// How a row's picture is drawn.
+#[derive(Clone)]
+enum Picture {
+    Image(Arc<RenderImage>),
+    Glyph(Icon),
+}
+
+/// A row of the launcher: a heading, or something to open.
+#[derive(Clone)]
+enum Row {
+    Heading(SharedString),
+    Item {
+        title: SharedString,
+        detail: Option<SharedString>,
+        picture: Picture,
+        highlights: Vec<std::ops::Range<usize>>,
+        action: Action,
+    },
+}
+
+/// The launcher.
+pub(crate) struct Launcher {
+    services: Services,
+    catalog: Entity<Catalog>,
+    input: Entity<TextInput>,
+    view: View,
+    rows: Vec<Row>,
+    /// The lit row, among the rows that do something.
+    lit: usize,
+    /// A power command chosen once: chosen again, it is done.
+    armed: Option<Power>,
+    /// Files and folders found for the text, and the search under way.
+    found_files: Vec<arke_core::index::IndexHit>,
+    files_state: FilesState,
+    searching: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Where the search of files stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FilesState {
+    /// The search of the whole computer is off.
+    Off,
+    /// Its list of names is being made.
+    Building,
+    /// Ready.
+    Ready,
+}
+
+impl Launcher {
+    fn new(
+        services: Services,
+        catalog: Entity<Catalog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| TextInput::new(t!("launcher.placeholder").to_string(), cx));
+        let typed = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Changed => this.typed(cx),
+            InputEvent::Confirm => this.choose(false, window, cx),
+            InputEvent::Cancel => this.escape(window, cx),
+        });
+        let follow = cx.observe(&catalog, |this, _, cx| this.lay_out(cx));
+        // Another window clicked: the launcher goes, as Start does.
+        let closes = cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                close(window, cx);
+            }
+        });
+        let focus = input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        let mut this = Self {
+            services,
+            catalog,
+            input,
+            view: View::Home,
+            rows: Vec::new(),
+            lit: 0,
+            armed: None,
+            found_files: Vec::new(),
+            files_state: FilesState::Off,
+            searching: None,
+            _subscriptions: vec![typed, follow, closes],
+        };
+        this.lay_out(cx);
+        this
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.input.read(cx).text().trim().to_owned()
+    }
+
+    /// The text changed: a search, or back to what was shown before it.
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        self.armed = None;
+        self.lit = 0;
+        let query = self.query(cx);
+        if query.is_empty() {
+            if self.view == View::Search {
+                self.view = View::Home;
+            }
+            self.found_files.clear();
+            self.searching = None;
+        } else {
+            self.view = View::Search;
+            self.search_files(query, cx);
+        }
+        self.lay_out(cx);
+    }
+
+    /// Asks Arke's index for files and folders named like `query`.
+    fn search_files(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(search) = crate::global_search::GlobalSearch::global(cx) else {
+            self.files_state = FilesState::Off;
+            self.found_files.clear();
+            return;
+        };
+        self.files_state = if search.read(cx).total_count().is_some() {
+            FilesState::Ready
+        } else {
+            FilesState::Building
+        };
+        let Some(task) = search.read(cx).search(query, MAX_FILES, false, cx) else {
+            self.found_files.clear();
+            return;
+        };
+        // A newer search replaces this one (dropping it stops it).
+        self.searching = Some(cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.found_files = found.exact;
+                this.lay_out(cx);
+            });
+        }));
+    }
+
+    /// Lays the rows out for the view and the text, and asks for the icons they show.
+    fn lay_out(&mut self, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        self.rows = match self.view {
+            View::Home => self.home_rows(cx),
+            View::AllPrograms => self.all_rows(cx),
+            View::Power => self.power_rows(),
+            View::Search => self.search_rows(&query, cx),
+        };
+        let count = self.choosable().len();
+        self.lit = self.lit.min(count.saturating_sub(1));
+        let targets: Vec<String> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Item {
+                    action: Action::Open(target),
+                    ..
+                } => Some(target.clone()),
+                Row::Item {
+                    action: Action::File(path) | Action::Folder(path),
+                    ..
+                } => Some(path.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        self.catalog
+            .update(cx, |catalog, cx| catalog.want_icons(targets, cx));
+        cx.notify();
+    }
+
+    /// The programs at hand: the ones started from here most, then the usual ones.
+    fn at_hand(&self, cx: &App) -> Vec<(String, String)> {
+        let catalog = self.catalog.read(cx);
+        let name_of = |target: &str| {
+            catalog
+                .apps
+                .iter()
+                .find(|a| a.target() == target)
+                .map(|a| a.name.clone())
+        };
+        let mut picked: Vec<(String, String)> = catalog
+            .most_used(AT_HAND * 2)
+            .into_iter()
+            .filter_map(|target| Some((name_of(&target)?, target)))
+            .take(AT_HAND)
+            .collect();
+        for part in USUAL {
+            if picked.len() >= AT_HAND {
+                break;
+            }
+            if let Some(app) = catalog
+                .apps
+                .iter()
+                .find(|a| a.id.to_lowercase().contains(&part.to_lowercase()))
+                && !picked.iter().any(|(_, t)| *t == app.target())
+            {
+                picked.push((app.name.clone(), app.target()));
+            }
+        }
+        picked
+    }
+
+    fn home_rows(&self, cx: &App) -> Vec<Row> {
+        let catalog = self.catalog.read(cx);
+        let mut rows = vec![Row::Heading(t!("launcher.recent").into())];
+        rows.extend(catalog.recent.iter().map(|doc| {
+            let folder = folder_of(&doc.path);
+            let when = self.services.shell.format_time_short(doc.opened);
+            Row::Item {
+                title: name_of(&doc.path).into(),
+                detail: Some(format!("{folder} · {when}").into()),
+                picture: picture_of(catalog, &doc.path.to_string_lossy(), Icon::PageLine),
+                highlights: Vec::new(),
+                action: Action::File(doc.path.clone()),
+            }
+        }));
+        if catalog.recent.is_empty() {
+            rows.clear();
+        }
+        rows
+    }
+
+    fn all_rows(&self, cx: &App) -> Vec<Row> {
+        let catalog = self.catalog.read(cx);
+        let mut rows = Vec::new();
+        let mut letter: Option<char> = None;
+        for app in &catalog.apps {
+            let first = app
+                .name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().next().unwrap_or(c));
+            if first != letter {
+                letter = first;
+                if let Some(first) = first {
+                    rows.push(Row::Heading(first.to_string().into()));
+                }
+            }
+            let target = app.target();
+            rows.push(Row::Item {
+                title: app.name.clone().into(),
+                detail: None,
+                picture: picture_of(catalog, &target, Icon::FtApp),
+                highlights: Vec::new(),
+                action: Action::Open(target),
+            });
+        }
+        rows
+    }
+
+    fn power_rows(&self) -> Vec<Row> {
+        let mut rows = vec![Row::Heading(t!("launcher.power").into())];
+        rows.extend(
+            POWER
+                .iter()
+                .map(|&(power, glyph)| self.power_row(power, glyph, Vec::new())),
+        );
+        rows
+    }
+
+    fn power_row(&self, power: Power, glyph: Icon, highlights: Vec<std::ops::Range<usize>>) -> Row {
+        let armed = self.armed == Some(power);
+        Row::Item {
+            title: power_name(power).into(),
+            detail: armed.then(|| t!("launcher.confirm").into()),
+            picture: Picture::Glyph(glyph),
+            highlights,
+            action: Action::Power(power),
+        }
+    }
+
+    fn search_rows(&self, query: &str, cx: &App) -> Vec<Row> {
+        let catalog = self.catalog.read(cx);
+        let mut rows = Vec::new();
+        if let Some(value) = find::calculate(query) {
+            let result = find::format_number(value, find::decimal_of(query));
+            rows.push(Row::Heading(t!("launcher.calculator").into()));
+            rows.push(Row::Item {
+                title: format!("= {result}").into(),
+                detail: Some(t!("launcher.copy_result").into()),
+                picture: Picture::Glyph(Icon::Bolt),
+                highlights: Vec::new(),
+                action: Action::Copy(result),
+            });
+        }
+        // Programs.
+        let names: Vec<String> = catalog.apps.iter().map(|a| a.name.clone()).collect();
+        let used: Vec<f64> = catalog
+            .apps
+            .iter()
+            .map(|a| catalog.used(&a.target()))
+            .collect();
+        let programs = find::best(&names, &used, query, MAX_PROGRAMS);
+        if !programs.is_empty() {
+            rows.push(Row::Heading(t!("launcher.programs").into()));
+            rows.extend(programs.into_iter().map(|m| {
+                let app = &catalog.apps[m.index];
+                let target = app.target();
+                Row::Item {
+                    title: app.name.clone().into(),
+                    detail: None,
+                    picture: picture_of(catalog, &target, Icon::FtApp),
+                    highlights: m.highlights,
+                    action: Action::Open(target),
+                }
+            }));
+        }
+        // The Control Panel's tasks.
+        let names: Vec<String> = catalog.tasks.iter().map(|t| t.name.clone()).collect();
+        let used: Vec<f64> = catalog
+            .tasks
+            .iter()
+            .map(|t| catalog.used(&t.target))
+            .collect();
+        let tasks = find::best(&names, &used, query, MAX_TASKS);
+        if !tasks.is_empty() {
+            rows.push(Row::Heading(t!("launcher.settings").into()));
+            rows.extend(tasks.into_iter().map(|m| {
+                let task = &catalog.tasks[m.index];
+                Row::Item {
+                    title: task.name.clone().into(),
+                    detail: None,
+                    picture: picture_of(catalog, &task.target, Icon::Settings),
+                    highlights: m.highlights,
+                    action: Action::Open(task.target.clone()),
+                }
+            }));
+        }
+        // Power commands.
+        let names: Vec<String> = POWER.iter().map(|&(p, _)| power_name(p)).collect();
+        let commands = find::best(&names, &[], query, MAX_COMMANDS);
+        if !commands.is_empty() {
+            rows.push(Row::Heading(t!("launcher.commands").into()));
+            rows.extend(commands.into_iter().map(|m| {
+                let (power, glyph) = POWER[m.index];
+                self.power_row(power, glyph, m.highlights)
+            }));
+        }
+        self.file_rows(catalog, &mut rows);
+        rows
+    }
+
+    /// The files and folders found, or why there are none yet.
+    fn file_rows(&self, catalog: &Catalog, rows: &mut Vec<Row>) {
+        match self.files_state {
+            FilesState::Off => {
+                rows.push(Row::Heading(t!("launcher.files").into()));
+                rows.push(Row::Item {
+                    title: t!("launcher.index_off").into(),
+                    detail: Some(t!("launcher.index_off_detail").into()),
+                    picture: Picture::Glyph(Icon::Search),
+                    highlights: Vec::new(),
+                    action: Action::EnableIndex,
+                });
+            }
+            FilesState::Building | FilesState::Ready if !self.found_files.is_empty() => {
+                rows.push(Row::Heading(t!("launcher.files").into()));
+                rows.extend(self.found_files.iter().map(|hit| {
+                    let name = name_of(&hit.path);
+                    let folder = folder_of(&hit.path);
+                    let fallback = if hit.is_dir {
+                        Icon::Folder
+                    } else {
+                        Icon::PageLine
+                    };
+                    Row::Item {
+                        title: name.into(),
+                        detail: Some(folder.into()),
+                        picture: picture_of(catalog, &hit.path.to_string_lossy(), fallback),
+                        highlights: hit.highlights.clone(),
+                        action: if hit.is_dir {
+                            Action::Folder(hit.path.clone())
+                        } else {
+                            Action::File(hit.path.clone())
+                        },
+                    }
+                }));
+            }
+            FilesState::Building => {
+                rows.push(Row::Heading(t!("launcher.files").into()));
+                rows.push(Row::Heading(t!("launcher.index_building").into()));
+            }
+            FilesState::Ready => {}
+        }
+    }
+
+    /// The rows that do something, in order.
+    fn choosable(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, Row::Item { .. }))
+            .map(|(ix, _)| ix)
+            .collect()
+    }
+
+    fn up(&mut self, _: &LauncherUp, _: &mut Window, cx: &mut Context<Self>) {
+        let count = self.choosable().len();
+        if count > 0 {
+            self.lit = (self.lit + count - 1) % count;
+            cx.notify();
+        }
+    }
+
+    fn down(&mut self, _: &LauncherDown, _: &mut Window, cx: &mut Context<Self>) {
+        let count = self.choosable().len();
+        if count > 0 {
+            self.lit = (self.lit + 1) % count;
+            cx.notify();
+        }
+    }
+
+    fn admin(&mut self, _: &LauncherAdmin, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose(true, window, cx);
+    }
+
+    /// Esc: the text cleared first, then back to the start, then the launcher closed.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.query(cx).is_empty() {
+            self.input.update(cx, |input, cx| input.set_text("", cx));
+        } else if self.view != View::Home {
+            self.view = View::Home;
+            self.lit = 0;
+            self.lay_out(cx);
+        } else {
+            close(window, cx);
+        }
+    }
+
+    /// Enter (or a click): the lit row's action; `admin`: as administrator.
+    fn choose(&mut self, admin: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(&row) = self.choosable().get(self.lit) else {
+            return;
+        };
+        let Some(Row::Item { action, .. }) = self.rows.get(row).cloned() else {
+            return;
+        };
+        self.run(action, admin, window, cx);
+    }
+
+    fn run(&mut self, action: Action, admin: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            Action::Open(target) => {
+                self.catalog
+                    .update(cx, |catalog, cx| catalog.launched(&target, cx));
+                cx.background_executor()
+                    .spawn(async move {
+                        let started = if admin {
+                            shell_desk::open_as_admin(&target)
+                        } else {
+                            shell_desk::open(&target)
+                        };
+                        if !started {
+                            log::warn!("launcher: {target} didn't start");
+                        }
+                    })
+                    .detach();
+                close(window, cx);
+            }
+            Action::File(path) => {
+                let shell = Arc::clone(&self.services.shell);
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(err) = shell.open(&path, None) {
+                            log::warn!("launcher: {} didn't open: {err:?}", path.display());
+                        }
+                    })
+                    .detach();
+                close(window, cx);
+            }
+            Action::Folder(path) => {
+                close(window, cx);
+                let services = self.services.clone();
+                cx.defer(move |cx| {
+                    crate::open_request::open_target(
+                        cx,
+                        &services,
+                        arke_core::takeover::Target::Folder(path),
+                        &[],
+                        None,
+                    );
+                });
+            }
+            Action::Copy(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                close(window, cx);
+            }
+            Action::Power(power) => {
+                if self.armed == Some(power) {
+                    close(window, cx);
+                    cx.background_executor()
+                        .spawn(async move {
+                            if !shell_desk::power(power) {
+                                log::warn!("launcher: {power:?} refused");
+                            }
+                        })
+                        .detach();
+                } else {
+                    self.armed = Some(power);
+                    self.lay_out(cx);
+                }
+            }
+            Action::EnableIndex => {
+                crate::global_search::GlobalSearch::enable(cx);
+                self.typed(cx);
+            }
+            Action::WindowsStart => {
+                close(window, cx);
+                shell_desk::open_panel(Panel::Start);
+            }
+        }
+    }
+
+    fn show(&mut self, view: View, cx: &mut Context<Self>) {
+        self.view = view;
+        self.lit = 0;
+        self.armed = None;
+        self.lay_out(cx);
+    }
+}
+
+/// The power commands and their pictures, in the order the launcher lists them.
+const POWER: [(Power, Icon); 5] = [
+    (Power::Lock, Icon::Lock),
+    (Power::Sleep, Icon::Clock),
+    (Power::SignOut, Icon::KfUser),
+    (Power::Restart, Icon::Refresh),
+    (Power::ShutDown, Icon::Power),
+];
+
+fn power_name(power: Power) -> String {
+    match power {
+        Power::Lock => t!("launcher.lock"),
+        Power::Sleep => t!("launcher.sleep"),
+        Power::SignOut => t!("launcher.sign_out"),
+        Power::Restart => t!("launcher.restart"),
+        Power::ShutDown => t!("launcher.shut_down"),
+    }
+    .into_owned()
+}
+
+/// A path's name, for showing.
+fn name_of(path: &std::path::Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// The folder a path is in, for showing.
+fn folder_of(path: &std::path::Path) -> String {
+    path.parent()
+        .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+}
+
+/// `target`'s icon once read, else `glyph`.
+fn picture_of(catalog: &Catalog, target: &str, glyph: Icon) -> Picture {
+    catalog
+        .icon(target)
+        .map_or(Picture::Glyph(glyph), Picture::Image)
+}
+
+/// Closes the launcher's window; the resident Arke goes back to the background when no other
+/// window is open.
+fn close(window: &mut Window, cx: &mut App) {
+    window.remove_window();
+    cx.set_global(Open(None));
+    cx.defer(crate::resident::enter_without_window);
+}
+
+impl Focusable for Launcher {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input.read(cx).focus_handle(cx)
+    }
+}
+
+impl Launcher {
+    fn picture(picture: &Picture, side: gpui::Pixels) -> AnyElement {
+        match picture {
+            Picture::Image(image) => img(Arc::clone(image))
+                .size(side)
+                .flex_none()
+                .into_any_element(),
+            Picture::Glyph(glyph) => crate::assets::tinted(*glyph, side, theme::text_muted()),
+        }
+    }
+
+    /// A row: its picture, its name with what matched marked, what it is, and its key when lit.
+    fn row(ix: usize, row: &Row, lit_row: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
+        match row {
+            Row::Heading(text) => div()
+                .px(theme::s_16())
+                .pt(theme::s_12())
+                .pb(theme::s_4())
+                .text_size(theme::fs_12())
+                .font_weight(theme::FW_STRONG)
+                .text_color(theme::text_subtle())
+                .child(text.clone())
+                .into_any_element(),
+            Row::Item {
+                title,
+                detail,
+                picture,
+                highlights,
+                ..
+            } => {
+                let on = lit_row == Some(ix);
+                let mark = HighlightStyle {
+                    color: Some(theme::signal().into()),
+                    font_weight: Some(theme::FW_STRONG),
+                    ..HighlightStyle::default()
+                };
+                let marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = highlights
+                    .iter()
+                    .filter(|r| r.end <= title.len())
+                    .map(|r| (r.clone(), mark))
+                    .collect();
+                div()
+                    .id(("launcher-row", ix))
+                    .mx(theme::s_8())
+                    .px(theme::s_8())
+                    .py(theme::s_6())
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_12())
+                    .rounded(theme::r_8())
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(theme::list_selection(true)))
+                    .when(!on, |d| d.hover(|s| s.bg(theme::wash())))
+                    .child(Self::picture(picture, theme::scaled_px(24.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .child(StyledText::new(title.clone()).with_highlights(marks)),
+                            )
+                            .children(detail.clone().map(|detail| {
+                                div()
+                                    .truncate()
+                                    .text_size(theme::fs_12())
+                                    .text_color(theme::text_subtle())
+                                    .child(detail)
+                            })),
+                    )
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::text_subtle())
+                                .child(t!("launcher.enter").to_string()),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if let Some(lit) = this.choosable().iter().position(|&r| r == ix) {
+                            this.lit = lit;
+                            this.choose(false, window, cx);
+                        }
+                    }))
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// The programs at hand, as tiles: their icon over their name.
+    fn tiles(&self, cx: &mut Context<Self>) -> AnyElement {
+        let picked = self.at_hand(cx);
+        let catalog = self.catalog.read(cx);
+        let tiles: Vec<(String, String, Picture)> = picked
+            .into_iter()
+            .map(|(name, target)| {
+                let picture = picture_of(catalog, &target, Icon::FtApp);
+                (name, target, picture)
+            })
+            .collect();
+        let targets: Vec<String> = tiles.iter().map(|(_, t, _)| t.clone()).collect();
+        self.catalog
+            .update(cx, |catalog, cx| catalog.want_icons(targets, cx));
+        let rows: Vec<AnyElement> = tiles
+            .chunks(AT_HAND_ROW)
+            .enumerate()
+            .map(|(r, chunk)| {
+                div()
+                    .flex()
+                    .gap(theme::s_4())
+                    .children(
+                        chunk
+                            .iter()
+                            .enumerate()
+                            .map(|(c, (name, target, picture))| {
+                                let target = target.clone();
+                                div()
+                                    .id(("launcher-tile", r * AT_HAND_ROW + c))
+                                    .w(theme::scaled_px(100.))
+                                    .py(theme::s_8())
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(theme::s_6())
+                                    .rounded(theme::r_8())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme::wash()))
+                                    .child(Self::picture(picture, theme::scaled_px(32.)))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .px(theme::s_4())
+                                            .text_size(theme::fs_12())
+                                            .text_center()
+                                            .line_clamp(2)
+                                            .child(name.clone()),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.run(
+                                                Action::Open(target.clone()),
+                                                false,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .px(theme::s_8())
+            .flex()
+            .flex_col()
+            .gap(theme::s_4())
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// A heading with a link on its right ("All programs", "Back").
+    fn heading(
+        text: SharedString,
+        link: Option<(SharedString, View)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .px(theme::s_16())
+            .pt(theme::s_12())
+            .pb(theme::s_4())
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(theme::fs_13())
+                    .font_weight(theme::FW_STRONG)
+                    .child(text),
+            )
+            .children(link.map(|(label, view)| {
+                div()
+                    .id(SharedString::from(format!("launcher-link-{view:?}")))
+                    .px(theme::s_8())
+                    .py(theme::s_2())
+                    .rounded(theme::r_4())
+                    .text_size(theme::fs_12())
+                    .text_color(theme::signal())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::wash()))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show(view, cx)))
+            }))
+            .into_any_element()
+    }
+
+    /// The bottom line: Windows' own Start, the power commands.
+    fn footer(cx: &mut Context<Self>) -> AnyElement {
+        let link = |id: &'static str, glyph: Icon, label: String| {
+            div()
+                .id(id)
+                .px(theme::s_8())
+                .py(theme::s_4())
+                .flex()
+                .items_center()
+                .gap(theme::s_6())
+                .rounded(theme::r_4())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::wash()))
+                .child(crate::assets::tinted(
+                    glyph,
+                    theme::icon(),
+                    theme::text_muted(),
+                ))
+                .child(label)
+        };
+        div()
+            .px(theme::s_8())
+            .py(theme::s_6())
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_t_1()
+            .border_color(theme::line())
+            .text_size(theme::fs_12())
+            .text_color(theme::text_muted())
+            .child(
+                link(
+                    "launcher-windows-start",
+                    Icon::WindowStart,
+                    t!("launcher.windows_start").to_string(),
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.run(Action::WindowsStart, false, window, cx);
+                })),
+            )
+            .child(div().child(t!("launcher.hint").to_string()))
+            .child(
+                link(
+                    "launcher-power",
+                    Icon::Power,
+                    t!("launcher.power").to_string(),
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(View::Power, cx))),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for Launcher {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lit_row = self.choosable().get(self.lit).copied();
+        let rows: Vec<AnyElement> = self
+            .rows
+            .clone()
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| Self::row(ix, row, lit_row, cx))
+            .collect();
+        let top: Vec<AnyElement> = match self.view {
+            View::Home => vec![
+                Self::heading(
+                    t!("launcher.at_hand").into(),
+                    Some((t!("launcher.all_programs").into(), View::AllPrograms)),
+                    cx,
+                ),
+                self.tiles(cx),
+            ],
+            View::AllPrograms => vec![Self::heading(
+                t!("launcher.all_programs").into(),
+                Some((t!("launcher.back").into(), View::Home)),
+                cx,
+            )],
+            View::Power => vec![Self::heading(
+                t!("launcher.power").into(),
+                Some((t!("launcher.back").into(), View::Home)),
+                cx,
+            )],
+            View::Search => Vec::new(),
+        };
+        let empty = self.view == View::Search && self.choosable().is_empty();
+        div()
+            .id("launcher")
+            .key_context(CONTEXT)
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::admin))
+            .size_full()
+            .flex()
+            .flex_col()
+            .rounded(theme::r_12())
+            .bg(theme::overlay())
+            .border_1()
+            .border_color(theme::line())
+            .overflow_hidden()
+            .ui_font()
+            .text_size(theme::fs_14())
+            .text_color(theme::text())
+            .child(
+                div()
+                    .m(theme::s_12())
+                    .h(theme::scaled_px(44.))
+                    .px(theme::s_12())
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_12())
+                    .rounded(theme::r_8())
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::line_strong())
+                    .text_size(theme::fs_15())
+                    .child(
+                        svg()
+                            .path(Icon::Search.path())
+                            .size(theme::icon_lg())
+                            .flex_none()
+                            .text_color(theme::signal()),
+                    )
+                    .child(div().flex_1().min_w_0().child(self.input.clone())),
+            )
+            .children(top)
+            .child(
+                div()
+                    .id("launcher-rows")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pb(theme::s_8())
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .px(theme::s_16())
+                                .py(theme::s_12())
+                                .text_color(theme::text_subtle())
+                                .child(t!("launcher.no_match").to_string()),
+                        )
+                    })
+                    .children(rows),
+            )
+            .child(Self::footer(cx))
+            .with_animation(
+                "launcher-enter",
+                crate::motion::menu_enter(),
+                crate::motion::fade_in,
+            )
+    }
+}

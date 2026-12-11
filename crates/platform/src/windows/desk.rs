@@ -256,6 +256,15 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
 /// (and whatever handles folders), the Recycle Bin and the other shell items all go where the
 /// shell sends them. Whether it was started.
 pub fn open(parsing: &str) -> bool {
+    open_with_verb(parsing, None)
+}
+
+/// [`open`], as administrator (the `runas` verb: Windows asks for consent).
+pub fn open_as_admin(parsing: &str) -> bool {
+    open_with_verb(parsing, Some(w!("runas")))
+}
+
+fn open_with_verb(parsing: &str, verb: Option<PCWSTR>) -> bool {
     let Ok(_com) = Com::init() else {
         return false;
     };
@@ -273,6 +282,7 @@ pub fn open(parsing: &str) -> bool {
         fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC,
         nShow: SW_SHOWNORMAL.0,
         lpIDList: id.0.cast(),
+        lpVerb: verb.unwrap_or(PCWSTR::null()),
         ..Default::default()
     };
     // What opens comes up in another process: let it come to the front. Ignored when this

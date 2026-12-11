@@ -422,6 +422,14 @@ pub fn is_model_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '!'))
 }
 
+/// Lets any process bring its window forward (the taskbar's click hands that on, as the
+/// launcher's window is the resident Arke's, another process).
+pub fn let_others_forward() {
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: plain Win32 call; refused when this process may not hand it on.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 /// A taskbar button's click on its window: forward, restored when minimized.
 pub fn bring_forward(window: WindowRef) {
     let hwnd = to_hwnd(window);

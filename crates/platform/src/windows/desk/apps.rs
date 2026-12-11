@@ -124,3 +124,103 @@ fn name_of(item: &IShellItem, kind: SIGDN) -> Option<String> {
     unsafe { CoTaskMemFree(Some(name.0.cast_const().cast())) };
     text
 }
+
+/// A document opened lately, as Windows keeps them (the Recent folder's shortcuts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentDocument {
+    /// The file.
+    pub path: std::path::PathBuf,
+    /// When it was opened last.
+    pub opened: std::time::SystemTime,
+}
+
+/// The documents opened lately, the last first, at most `limit`: files that are still there
+/// (folders and shortcuts to nothing are left out). Background thread: reads the Recent folder's
+/// shortcuts, and checks each file.
+pub fn recent_documents(limit: usize) -> Vec<RecentDocument> {
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return Vec::new();
+    };
+    let folder = std::path::Path::new(&appdata)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Recent");
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return Vec::new();
+    };
+    let mut links: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .flatten()
+        .filter(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    links.sort_by_key(|(opened, _)| std::cmp::Reverse(*opened));
+    let Ok(_com) = Com::init() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (opened, link) in links {
+        if found.len() >= limit {
+            break;
+        }
+        let Some(path) = crate::windows::desk::pins::link_target(&link) else {
+            continue;
+        };
+        // A document: a file that is still there.
+        if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+            found.push(RecentDocument { path, opened });
+        }
+    }
+    found
+}
+
+/// What the launcher's power commands do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    /// Shut the computer down.
+    ShutDown,
+    /// Restart it.
+    Restart,
+    /// Sleep.
+    Sleep,
+    /// Lock it (back to the sign-in screen, everything kept running).
+    Lock,
+    /// Sign out of the account.
+    SignOut,
+}
+
+/// Does `power`. Whether Windows took it.
+pub fn power(power: Power) -> bool {
+    use windows::Win32::System::Power::SetSuspendState;
+    use windows::Win32::System::Shutdown::LockWorkStation;
+    match power {
+        // SAFETY: plain Win32 calls.
+        Power::Lock => unsafe { LockWorkStation() }.is_ok(),
+        // Sleep, not hibernate, waking events allowed.
+        // SAFETY: as above.
+        Power::Sleep => unsafe { SetSuspendState(false, false, false) },
+        // Windows' own tool: it asks programs to close and holds the right to shut down.
+        Power::ShutDown | Power::Restart | Power::SignOut => {
+            let flag = match power {
+                Power::ShutDown => "/s",
+                Power::Restart => "/r",
+                _ => "/l",
+            };
+            let Some(system) = std::env::var_os("SystemRoot") else {
+                return false;
+            };
+            let tool = std::path::Path::new(&system)
+                .join("System32")
+                .join("shutdown.exe");
+            let mut command = std::process::Command::new(tool);
+            command.arg(flag);
+            if power != Power::SignOut {
+                command.args(["/t", "0"]);
+            }
+            command.spawn().is_ok()
+        }
+    }
+}

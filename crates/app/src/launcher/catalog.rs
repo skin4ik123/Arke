@@ -1,0 +1,231 @@
+//! What the launcher lists besides files: Start's programs, the Control Panel's tasks, the
+//! documents opened lately, and what was started from the launcher (how often, how lately). Read
+//! off the UI thread when the launcher opens and kept in the resident Arke for the next opening,
+//! so it shows at once with what it had, and catches up a moment later.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use arke_core::frecency::{Frecency, Visit};
+use gpui::{App, AppContext as _, Context, Entity, Global, RenderImage, Task};
+
+use crate::platform::desk::{self as shell_desk, ControlTask, RecentDocument, StartApp};
+
+/// The icons' side as read, in physical pixels (drawn at 32 and less).
+const ICON_PX: u32 = 48;
+
+/// How many documents opened lately are kept.
+const RECENT: usize = 8;
+
+/// What the launcher lists.
+pub(crate) struct Catalog {
+    pub(crate) apps: Vec<StartApp>,
+    pub(crate) tasks: Vec<ControlTask>,
+    pub(crate) recent: Vec<RecentDocument>,
+    icons: HashMap<String, Arc<RenderImage>>,
+    asked: HashSet<String>,
+    history: Frecency,
+    /// The history file was read (it is written only after: a launch before that would lose it).
+    history_read: bool,
+    reading: Option<Task<()>>,
+}
+
+/// The catalog, kept for the resident Arke's whole life.
+struct Kept(Entity<Catalog>);
+
+impl Global for Kept {}
+
+impl Catalog {
+    /// The catalog, made (and its history read) the first time.
+    pub(crate) fn global(cx: &mut App) -> Entity<Self> {
+        if let Some(kept) = cx.try_global::<Kept>() {
+            return kept.0.clone();
+        }
+        let catalog = cx.new(|_| Self {
+            apps: Vec::new(),
+            tasks: Vec::new(),
+            recent: Vec::new(),
+            icons: HashMap::new(),
+            asked: HashSet::new(),
+            history: Frecency::default(),
+            history_read: false,
+            reading: None,
+        });
+        cx.set_global(Kept(catalog.clone()));
+        catalog
+    }
+
+    /// Reads everything again, in the background: the programs (one may have been installed),
+    /// the tasks, the documents, and the history the first time.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.reading.is_some() {
+            return;
+        }
+        let first = !self.history_read;
+        let read = cx.background_executor().spawn(async move {
+            let history = first.then(read_history).flatten();
+            (
+                shell_desk::start_apps(),
+                shell_desk::control_tasks(),
+                shell_desk::recent_documents(RECENT),
+                history,
+            )
+        });
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let (apps, tasks, recent, history) = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading = None;
+                // An empty answer (the shell busy) keeps what was there.
+                if !apps.is_empty() {
+                    this.apps = apps;
+                }
+                if !tasks.is_empty() {
+                    this.tasks = tasks;
+                }
+                this.recent = recent;
+                if let Some(history) = history {
+                    this.history.absorb(&history, now());
+                }
+                this.history_read = true;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The icon of `target` (a program, a task or a file), once read.
+    pub(crate) fn icon(&self, target: &str) -> Option<Arc<RenderImage>> {
+        self.icons.get(target).cloned()
+    }
+
+    /// Reads the icons of `targets` that weren't asked for yet, on a thread of its own at
+    /// background priority.
+    pub(crate) fn want_icons(&mut self, targets: Vec<String>, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = targets
+            .into_iter()
+            .filter(|t| self.asked.insert(t.clone()))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let (tx, rx) = flume::bounded(1);
+        crate::platform::spawn_thread("launcher-icons", move || {
+            if let Err(err) = crate::platform::sys::set_thread_background_priority() {
+                log::debug!("launcher icons: background priority refused: {err}");
+            }
+            let read: Vec<(String, Arc<RenderImage>)> = wanted
+                .into_iter()
+                .filter_map(|target| {
+                    let pixels = shell_desk::file_icon(Path::new(&target), ICON_PX)?;
+                    Some((target, crate::media::to_render_image(pixels)?))
+                })
+                .collect();
+            let _ = tx.send(read);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(read) = rx.recv_async().await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.icons.extend(read);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// How much `target` was started from the launcher, lately counting most.
+    pub(crate) fn used(&self, target: &str) -> f64 {
+        self.history.value(Path::new(target), now())
+    }
+
+    /// The targets started most, the most first.
+    pub(crate) fn most_used(&self, limit: usize) -> Vec<String> {
+        let now = now();
+        let mut visits: Vec<&Visit> = self.history.visits().collect();
+        visits.sort_by(|a, b| b.value(now).total_cmp(&a.value(now)));
+        visits
+            .into_iter()
+            .take(limit)
+            .map(|v| v.path.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// `target` was started from the launcher: remembered, and the history written.
+    pub(crate) fn launched(&mut self, target: &str, cx: &mut Context<Self>) {
+        self.history.record(Path::new(target), false, now());
+        if !self.history_read {
+            return;
+        }
+        let lines: Vec<String> = self
+            .history
+            .visits()
+            .map(|v| format!("{}\t{}\t{}", v.weight, v.last, v.path.display()))
+            .collect();
+        cx.background_executor()
+            .spawn(async move {
+                if let Some(file) = history_file() {
+                    if let Some(dir) = file.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    if let Err(err) = std::fs::write(&file, lines.join("\n")) {
+                        log::warn!("launcher history not written: {err}");
+                    }
+                }
+            })
+            .detach();
+    }
+}
+
+/// `%LOCALAPPDATA%\Arke\launcher.history`: a line per target, its weight, its last start and
+/// itself, by tabs.
+fn history_file() -> Option<PathBuf> {
+    crate::platform::paths::local_dir().map(|dir| dir.join("launcher.history"))
+}
+
+fn read_history() -> Option<Frecency> {
+    let text = std::fs::read_to_string(history_file()?).ok()?;
+    Some(parse_history(&text, now()))
+}
+
+/// The history file's lines as remembered starts; a line it can't read is left out.
+fn parse_history(text: &str, now: u64) -> Frecency {
+    let visits = text.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, '\t');
+        let weight = fields.next()?.parse::<f64>().ok()?;
+        let last = fields.next()?.parse::<u64>().ok()?;
+        let path = PathBuf::from(fields.next()?);
+        Some(Visit {
+            path,
+            is_dir: false,
+            weight,
+            last,
+        })
+    });
+    Frecency::from_visits(visits, now)
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_history_file_is_read_back_and_bad_lines_left_out() {
+        let now = 1_000_000;
+        let text = "3\t999000\tshell:AppsFolder\\Microsoft.Windows.Explorer\nnot a line\n1.5\t990000\tC:\\Tools\\app.exe";
+        let history = parse_history(text, now);
+        assert_eq!(history.len(), 2);
+        assert!(
+            history.value(
+                Path::new("shell:AppsFolder\\Microsoft.Windows.Explorer"),
+                now
+            ) > history.value(Path::new("C:\\Tools\\app.exe"), now)
+        );
+    }
+}

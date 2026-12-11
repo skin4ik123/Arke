@@ -7,9 +7,10 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
     MonitorFromWindow,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsZoomed, SW_RESTORE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+    GetCursorPos, GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsZoomed, SW_RESTORE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
 };
 use windows::core::BOOL;
 
@@ -20,7 +21,7 @@ use crate::types::WindowRef;
 const PRIMARY: u32 = 1;
 
 /// A screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
     /// Tells the screen apart while it stays connected (its monitor handle).
     pub id: isize,
@@ -30,6 +31,8 @@ pub struct Screen {
     pub work: ScreenRect,
     /// The main screen.
     pub primary: bool,
+    /// Its scale (1.0 at 96 DPI).
+    pub scale: f32,
 }
 
 /// The screens now, the main one first.
@@ -71,16 +74,31 @@ fn screen_of(monitor: HMONITOR) -> Option<Screen> {
     if !unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
         return None;
     }
+    let (mut dpi, mut dpi_y) = (96u32, 96u32);
+    // SAFETY: plain out parameters; when the DPI can't be read the screen counts as unscaled.
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi, &raw mut dpi_y) };
     Some(Screen {
         id: monitor.0 as isize,
         whole: rect(info.rcMonitor),
         work: rect(info.rcWork),
         primary: info.dwFlags & PRIMARY != 0,
+        scale: dpi as f32 / 96.,
     })
 }
 
 const fn rect(r: RECT) -> ScreenRect {
     (r.left, r.top, r.right, r.bottom)
+}
+
+/// The screen the pointer is on.
+pub fn screen_at_pointer() -> Option<Screen> {
+    let mut at = windows::Win32::Foundation::POINT::default();
+    // SAFETY: `at` outlives the call.
+    unsafe { GetCursorPos(&raw mut at) }.ok()?;
+    screens().into_iter().find(|s| {
+        let (left, top, right, bottom) = s.whole;
+        (left..right).contains(&at.x) && (top..bottom).contains(&at.y)
+    })
 }
 
 /// The screen most of `window` is on.

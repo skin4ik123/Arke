@@ -90,8 +90,10 @@ mod tests {
 
     #[test]
     fn a_picture_keeps_its_proportions_and_is_centred() {
-        assert_eq!(fit((1920, 1080), (0, 0, 200, 200)), (0, 44, 200, 157));
-        assert_eq!(fit((100, 400), (10, 10, 210, 110)), (148, 10, 173, 110));
+        // 1080 × 200 / 1920 = 112.5, rounded up; centred in 200.
+        assert_eq!(fit((1920, 1080), (0, 0, 200, 200)), (0, 43, 200, 156));
+        // A quarter: 25 × 100, centred across 200.
+        assert_eq!(fit((100, 400), (10, 10, 210, 110)), (97, 10, 122, 110));
         // A small window isn't blown up.
         assert_eq!(fit((50, 20), (0, 0, 200, 100)), (75, 40, 125, 60));
         assert_eq!(fit((0, 10), (0, 0, 10, 10)), (0, 0, 0, 0));

@@ -81,6 +81,8 @@ pub(crate) enum Request {
     /// An integration API request (`api.rs`, `arke.exe --api <json>`): the JSON text. Its reply
     /// is the JSON reply, not a status byte.
     Api(String),
+    /// The taskbar's Start button: the launcher opens, or closes when it is open (`launcher.rs`).
+    Launcher,
 }
 
 /// The status byte that answers [`Request::Quit`] when file operations are running: Arke quits
@@ -119,6 +121,7 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
     let mut w = Vec::new();
     match req {
         Request::Quit => push_field(&mut w, &utf16("quit")),
+        Request::Launcher => push_field(&mut w, &utf16("launcher")),
         Request::Search(text) => {
             push_field(&mut w, &utf16("search"));
             push_field(&mut w, &utf16(text));
@@ -185,6 +188,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
     };
     match as_string(fields.next()?)?.as_str() {
         "quit" => Some(Request::Quit),
+        "launcher" => Some(Request::Launcher),
         "api" => Some(Request::Api(as_string(fields.next()?)?)),
         "search" => Some(Request::Search(as_string(fields.next()?)?)),
         "open" => {
@@ -401,6 +405,11 @@ mod tests {
             new_window: false,
         });
         assert_eq!(decode(&encode(&req)), Some(req));
+    }
+
+    #[test]
+    fn the_launcher_request_goes_through() {
+        assert_eq!(decode(&encode(&Request::Launcher)), Some(Request::Launcher));
     }
 
     #[test]

@@ -85,6 +85,8 @@ mod global_search;
 mod home;
 mod instance;
 mod key_reorder;
+#[cfg(windows)]
+mod launcher;
 mod layout;
 #[cfg(windows)]
 mod legacy_tools;

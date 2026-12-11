@@ -198,6 +198,20 @@ function Run-Taskbar([string]$name) {
     [Input]::RightClick($screen.Width / 2, $y); Start-Sleep -Milliseconds 700
     Shot "$name-bar-menu"
     [Input]::Click($screen.Width / 2, $screen.Height / 2); Start-Sleep -Milliseconds 400
+    # The launcher: the resident Arke shows it when Start is clicked; then a search typed.
+    $resident = Start-Process $Exe -ArgumentList "--background" -PassThru
+    Start-Sleep -Seconds 6
+    [Input]::Click(30, $y); Start-Sleep -Seconds 3
+    Shot "$name-launcher"
+    [System.Windows.Forms.SendKeys]::SendWait("note"); Start-Sleep -Seconds 2
+    Shot "$name-launcher-search"
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}{ESC}"); Start-Sleep -Milliseconds 600
+    [System.Windows.Forms.SendKeys]::SendWait("2+2*2"); Start-Sleep -Milliseconds 800
+    [Input]::Click(30, $y); Start-Sleep -Seconds 2
+    [System.Windows.Forms.SendKeys]::SendWait("12,5*4"); Start-Sleep -Seconds 1
+    Shot "$name-launcher-calc"
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}{ESC}"); Start-Sleep -Milliseconds 600
+    if (-not $resident.HasExited) { Stop-Process $resident -Force }
     if (-not $p.HasExited) { Stop-Process $p -Force }
     Start-Sleep -Seconds 2
     Start-Process $Exe -ArgumentList "--restore-taskbar" -Wait

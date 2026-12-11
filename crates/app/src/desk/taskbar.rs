@@ -537,6 +537,25 @@ impl Bar {
         }
     }
 
+    /// Asks the resident Arke for its launcher (it toggles); it may come forward, as the click
+    /// was the taskbar's.
+    fn open_launcher(&mut self, cx: &mut Context<Self>) {
+        self.close_list(cx);
+        shell_desk::let_others_forward();
+        cx.background_executor()
+            .spawn(async {
+                let sent = crate::instance::send(
+                    &crate::instance::Request::Launcher,
+                    crate::instance::CLIENT_TIMEOUT,
+                );
+                if sent != crate::instance::SendOutcome::Delivered {
+                    log::warn!("taskbar: no launcher ({sent:?}); Windows' Start instead");
+                    shell_desk::open_panel(Panel::Start);
+                }
+            })
+            .detach();
+    }
+
     /// "Side by side": the window in front on the left half of its screen, the one before it on
     /// the right half.
     fn side_by_side(&mut self, cx: &mut Context<Self>) {
@@ -1088,14 +1107,13 @@ impl Bar {
 
     // ---- Drawing ----
 
-    /// The Start button: Windows' Start menu for now, its own menu on a right click (Win+X).
+    /// The Start button: Arke's launcher (Windows' Start when the resident Arke isn't there to
+    /// show it), Windows' Start button menu on a right click (Win+X).
     fn start(cx: &mut Context<Self>) -> AnyElement {
         Self::tool("taskbar-start", cx)
             .w(px(TILE_W))
             .child(crate::brand::taskbar_mark(px(TILE_ICON)))
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                this.run(Act::Panel(Panel::Start), cx);
-            }))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(cx)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| {

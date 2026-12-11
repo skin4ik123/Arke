@@ -663,6 +663,8 @@ pub(crate) fn bind_defaults(cx: &mut App) {
     crate::explorer::bind_keys(cx);
     crate::workspace::bind_keys(cx);
     crate::palette::bind_keys(cx);
+    #[cfg(windows)]
+    crate::launcher::bind_keys(cx);
 }
 
 /// Whether `binding` is one of the default keys of `command`, which new keys replace.

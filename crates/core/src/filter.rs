@@ -265,7 +265,8 @@ mod name_tests {
         assert_eq!(order[0], "WordPad");
         assert!(order.contains(&"Microsoft Word"));
         assert!(!order.contains(&"Paint"));
-        assert_eq!(found[0].highlights, [0..4]);
+        assert_eq!(found[0].highlights.len(), 1);
+        assert_eq!(found[0].highlights.first(), Some(&(0..4)));
     }
 
     #[test]
