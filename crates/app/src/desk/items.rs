@@ -1,0 +1,314 @@
+//! A desktop item as the shell draws it, and what the mouse does on it: the icon, the label under
+//! it (white with a soft shadow; two lines, or all of it for the selected item the keyboard is
+//! on), the highlight (hover fading out as in the file list, the selection, the keyboard's ring).
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, RenderImage,
+    Rgba, SharedString, Window, div, img, point, prelude::*, px, size,
+};
+
+use super::Desk;
+use super::pick::Spot;
+use crate::platform::desk::{DeskItem, DeskLayout};
+use crate::theme;
+
+/// Where the shell draws an icon and its label relative to the item's position in its view, at
+/// 100 %, measured against the shell's own desktop on Windows 10 and 11: the position is the
+/// icon's left edge, the icon starts this far below it, and the label's line box starts this far
+/// below the icon (its first line's ascent then lands where the shell's text does).
+const ICON_TOP: f32 = 8.;
+const LABEL_GAP: f32 = -1.;
+/// The label's line height, as the shell's (12 px Segoe UI on a 16 px line).
+const LABEL_LINE: f32 = 16.;
+/// Where the item's highlight starts above the icon, and how far it reaches past the label.
+const BOX_TOP: f32 = 2.;
+const BOX_BOTTOM: f32 = 3.;
+/// The icons' size when the shell's view doesn't say (Windows' "Medium icons").
+const MEDIUM_ICONS: i32 = 48;
+/// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
+const DEFAULT_CELL: (f32, f32) = (76., 76.);
+
+/// The desktop's measures in logical pixels.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Geometry {
+    /// Physical pixels per logical one.
+    pub(super) scale: f32,
+    /// One icon's cell.
+    pub(super) cell: (Pixels, Pixels),
+    /// The icons' side.
+    pub(super) icon: Pixels,
+}
+
+impl Geometry {
+    pub(super) fn new(layout: &DeskLayout, scale: f32) -> Self {
+        let scale = scale.max(0.5);
+        let (x, y) = layout.spacing;
+        let cell = if x > 0 && y > 0 {
+            (px(x as f32 / scale), px(y as f32 / scale))
+        } else {
+            (px(DEFAULT_CELL.0), px(DEFAULT_CELL.1))
+        };
+        let side = if layout.icon_size > 0 {
+            layout.icon_size
+        } else {
+            MEDIUM_ICONS
+        };
+        Self {
+            scale,
+            cell,
+            icon: px(side as f32),
+        }
+    }
+
+    /// The item's highlight box: as wide as the cell and centered on the icon (the position is
+    /// the icon's left edge), from just above the icon down past a two-line label.
+    pub(super) fn bounds(&self, item: &DeskItem) -> Bounds<Pixels> {
+        let left = px(item.at.0 as f32 / self.scale) - (self.cell.0 - self.icon) / 2.;
+        let top = px(item.at.1 as f32 / self.scale) + px(ICON_TOP - BOX_TOP);
+        let height = px(BOX_TOP + LABEL_GAP + 2. * LABEL_LINE + BOX_BOTTOM) + self.icon;
+        Bounds {
+            origin: point(left, top),
+            size: size(self.cell.0, height),
+        }
+    }
+
+    /// The icon's center, for the arrow keys.
+    pub(super) fn spot(&self, item: &DeskItem) -> Spot {
+        let half = f32::from(self.icon) / 2.;
+        Spot {
+            x: item.at.0 as f32 / self.scale + half,
+            y: item.at.1 as f32 / self.scale + ICON_TOP + half,
+        }
+    }
+}
+
+/// How an item looks now.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Look {
+    pub(super) selected: bool,
+    /// The desktop has the keyboard.
+    pub(super) focused: bool,
+    /// The keyboard is on it, and keys were used: the ring shows.
+    pub(super) ring: bool,
+    /// The selected item the keyboard is on, with the desktop focused: its whole name shows.
+    pub(super) whole_name: bool,
+    /// Its hover highlight is fading out: the fade's serial.
+    pub(super) fading: Option<u64>,
+}
+
+impl Desk {
+    /// One item, at its place, with its mouse handling.
+    pub(super) fn item_view(
+        &self,
+        ix: usize,
+        item: &DeskItem,
+        image: Option<Arc<RenderImage>>,
+        geometry: Geometry,
+        look: Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bounds = geometry.bounds(item);
+        let group = SharedString::from(format!("desk-item-{ix}"));
+        let name = item.parsing.clone();
+        let (down_name, up_name, right_name, hover_name) =
+            (name.clone(), name.clone(), name.clone(), name);
+        let label = |color: Rgba| {
+            div()
+                .w_full()
+                .text_size(theme::fs_12())
+                .line_height(px(LABEL_LINE))
+                .text_center()
+                .when(!look.whole_name, |d| d.line_clamp(2))
+                .text_color(color)
+                .child(item.name.clone())
+        };
+        div()
+            .id(("desk-item", ix))
+            .group(group.clone())
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(BOX_TOP))
+            .pb(px(BOX_BOTTOM))
+            .rounded(theme::r_4())
+            .border_1()
+            .border_color(if look.selected {
+                theme::desk_selected_edge(look.focused)
+            } else if look.ring {
+                theme::desk_keyboard_ring()
+            } else {
+                theme::clear()
+            })
+            .when(look.selected, |d| d.bg(theme::desk_selected(look.focused)))
+            .when(look.ring && look.selected, |d| {
+                d.border_color(theme::desk_keyboard_ring())
+            })
+            .child(hover_layer(&group, look.fading))
+            .child(match image {
+                Some(image) => img(image)
+                    .size(geometry.icon)
+                    .flex_none()
+                    .into_any_element(),
+                None => div().size(geometry.icon).flex_none().into_any_element(),
+            })
+            .child(
+                div()
+                    .mt(px(LABEL_GAP))
+                    .w_full()
+                    .px(px(2.))
+                    .relative()
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(1.))
+                            .left(px(1.))
+                            .w_full()
+                            .px(px(2.))
+                            .child(label(theme::desk_label_shadow())),
+                    )
+                    .child(label(theme::desk_label())),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.press_item(&down_name, event, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                    this.release_item(&up_name, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    this.right_press_item(&right_name, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.hover_item(&hover_name, *hovered);
+                if !*hovered {
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Left press on an item: double-click opens; Ctrl flips it; Shift extends to it; a press on
+    /// a selected item keeps the selection (it may be dragged) until the release.
+    fn press_item(
+        &mut self,
+        name: &str,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.take_keyboard(window, cx);
+        self.keys_used = false;
+        let m = event.modifiers;
+        let order: Vec<&str> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.as_str())
+            .collect();
+        if event.click_count >= 2 && !m.control && !m.shift {
+            if !self.pick.is_selected(name) {
+                self.pick.select_only(name);
+            }
+            self.open_selected(cx);
+        } else if m.control && m.shift {
+            self.pick.extend(&order, name, true);
+        } else if m.control {
+            self.pick.toggle(name);
+        } else if m.shift {
+            self.pick.extend(&order, name, false);
+        } else if self.pick.is_selected(name) {
+            self.release_selects = Some(name.to_owned());
+        } else {
+            self.pick.select_only(name);
+        }
+        cx.notify();
+    }
+
+    /// Left release on an item pressed while selected: now it alone is.
+    fn release_item(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.release_selects.take().is_some_and(|n| n == name) {
+            self.pick.select_only(name);
+            cx.notify();
+        }
+    }
+
+    /// Right press on an item: it is selected unless it already is (the menu acts on the
+    /// selection).
+    fn right_press_item(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_keyboard(window, cx);
+        if !self.pick.is_selected(name) {
+            self.pick.select_only(name);
+        }
+        cx.notify();
+    }
+
+    /// The pointer came onto or left an item: leaving, its highlight fades out (as in the file
+    /// list, `crate::motion::HOVER_FADE`); coming back, it lights at once.
+    fn hover_item(&mut self, name: &str, hovered: bool) {
+        let now = Instant::now();
+        self.hover_trail.retain(|(item, _, left)| {
+            item != name && now.duration_since(*left) < crate::motion::HOVER_FADE
+        });
+        if !hovered {
+            self.hover_serial = self.hover_serial.wrapping_add(1);
+            self.hover_trail
+                .push((name.to_owned(), self.hover_serial, now));
+        }
+    }
+
+    /// The serial of `name`'s hover fade while it still runs.
+    pub(super) fn hover_fade(&self, name: &str) -> Option<u64> {
+        self.hover_trail
+            .iter()
+            .rev()
+            .find(|(item, _, left)| item == name && left.elapsed() < crate::motion::HOVER_FADE)
+            .map(|(_, serial, _)| *serial)
+    }
+}
+
+/// An item's hover highlight, laid over its selection: lit while the pointer is on the item
+/// (`group`), fading out over [`crate::motion::HOVER_FADE`] once it left (`fading`).
+fn hover_layer(group: &SharedString, fading: Option<u64>) -> AnyElement {
+    use gpui::AnimationExt as _;
+    let (fill, edge) = (theme::desk_hover(), theme::desk_hover_edge());
+    let layer = div()
+        .absolute()
+        .top(px(-1.))
+        .bottom(px(-1.))
+        .left(px(-1.))
+        .right(px(-1.))
+        .rounded(theme::r_4())
+        .border_1()
+        .border_color(theme::clear())
+        .group_hover(group.clone(), move |s| s.bg(fill).border_color(edge));
+    match fading {
+        Some(serial) => layer
+            .with_animation(
+                ("desk-hover-fade", usize::try_from(serial).unwrap_or(0)),
+                gpui::Animation::new(crate::motion::HOVER_FADE),
+                move |el, t| {
+                    el.bg(theme::blend(fill, Rgba { a: 0., ..fill }, t))
+                        .border_color(theme::blend(edge, Rgba { a: 0., ..edge }, t))
+                },
+            )
+            .into_any_element(),
+        None => layer.into_any_element(),
+    }
+}

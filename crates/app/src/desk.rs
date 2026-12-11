@@ -1,47 +1,43 @@
 //! Arke's own desktop (`arke.exe --desk`, docs/fork/SHELL.md): a window laid into the shell's
-//! desktop view, over its icon list, that draws the wallpaper and the desktop's icons where
-//! Windows has them.
+//! desktop view, over its icon list, that draws the wallpaper and the desktop's items where
+//! Windows has them, and works them as the shell's desktop does.
 //!
 //! It runs in a process of its own, so a desktop that stops can't take a file window with it.
 //! Its window presents through DirectComposition like Arke's others: checked on Windows 10's and
 //! 11's shells, a child of Explorer's desktop view shows it as a top-level window does.
 
+mod items;
+mod pick;
+mod wallpaper;
+
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ObjectFit, Pixels, QuitMode, Render, RenderImage, Rgba,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img, point,
-    prelude::*, px, rgb, size,
+    AnyElement, App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, QuitMode, Render, RenderImage, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*,
+    px, rgb, size,
 };
 use gpui_platform::application;
 
 use crate::assets::Assets;
-use crate::platform::desk::{self as shell_desk, DeskItem, DeskLayout, Wallpaper, WallpaperFit};
+use crate::platform::desk::{self as shell_desk, DeskLayout, Wallpaper, WallpaperFit};
 use crate::platform::types::WindowRef;
 use crate::theme;
+use items::{Geometry, Look};
+use pick::{Pick, Way};
 
 /// The argument that starts the desktop.
 pub(crate) const ARG: &str = "--desk";
 
-/// The icons' size when the shell's view doesn't say (Windows' "Medium icons").
-const MEDIUM_ICONS: i32 = 48;
-
-/// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
-const DEFAULT_CELL: (f32, f32) = (76., 76.);
-
 /// The labels' font: the one Windows draws desktop labels in.
 const LABEL_FONT: &str = "Segoe UI";
 
-/// Where the shell draws an icon and its label relative to the item's position in its view, at
-/// 100 %, measured against the shell's own desktop on Windows 10 and 11: the position is the
-/// icon's left edge, the icon starts this far below it, and the label's line box starts this far
-/// below the icon (its first line's ascent then lands where the shell's text does).
-const ICON_TOP: f32 = 8.;
-const LABEL_GAP: f32 = -1.;
-/// The label's line height, as the shell's (12 px Segoe UI on a 16 px line).
-const LABEL_LINE: f32 = 16.;
+/// How long typed letters count as one name being typed.
+const TYPING_PAUSE: Duration = Duration::from_millis(1000);
 
 /// Starts Arke's desktop and runs it until it is closed.
 pub(crate) fn run() -> std::process::ExitCode {
@@ -90,19 +86,52 @@ fn open(view: WindowRef, cx: &mut App) {
     }
 }
 
-/// The desktop's window: wallpaper and icons.
+/// A marquee being drawn from the desktop's empty space.
+struct Marquee {
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    /// What was selected when it started (kept, or flipped with Ctrl).
+    base: HashSet<String>,
+    toggle: bool,
+}
+
+impl Marquee {
+    fn area(&self) -> Bounds<Pixels> {
+        Bounds::from_corners(
+            point(self.from.x.min(self.to.x), self.from.y.min(self.to.y)),
+            point(self.from.x.max(self.to.x), self.from.y.max(self.to.y)),
+        )
+    }
+}
+
+/// The desktop's window: wallpaper and items.
 struct Desk {
-    /// The shell's desktop view this window lies in.
+    /// The shell's desktop view this window lies in, and this window.
     view: WindowRef,
+    me: Option<WindowRef>,
     layout: DeskLayout,
     wallpaper: Wallpaper,
     /// Each screen's picture size (physical pixels), for the placings that draw it at its own
     /// size (Center, Tile); in the order of `wallpaper.screens`.
     picture_sizes: Vec<Option<(u32, u32)>>,
-    /// The icons, in the order of `layout.items`; `None` until read.
-    icons: Vec<Option<Arc<RenderImage>>>,
+    /// The items' icons by parsing name; missing until read.
+    icons: HashMap<String, Arc<RenderImage>>,
+    /// The icons' side in physical pixels they were read at.
+    icon_px: u32,
     /// Where the view's client area starts on the virtual screen (physical pixels).
     origin: (i32, i32),
+    focus: FocusHandle,
+    pick: Pick,
+    /// Keys were used since the last click: the keyboard's ring shows.
+    keys_used: bool,
+    /// A press on an item that was selected: its release selects it alone, unless it dragged.
+    release_selects: Option<String>,
+    marquee: Option<Marquee>,
+    /// Items the pointer just left, whose highlight still fades: (parsing name, serial, when).
+    hover_trail: Vec<(String, u64, Instant)>,
+    hover_serial: u64,
+    /// Letters typed to find an item, and when the last one came.
+    typed: (String, Option<Instant>),
     /// `ARKE_DESK_DEBUG`: what the shell reported, drawn in a corner (for the screenshots the
     /// fork's checks take on Windows).
     diagnostics: bool,
@@ -113,16 +142,27 @@ impl Desk {
         let layout = shell_desk::layout().unwrap_or_default();
         let wallpaper = shell_desk::wallpaper().unwrap_or_default();
         let origin = shell_desk::client_origin(view).unwrap_or((0, 0));
+        let icon_px = (Geometry::new(&layout, scale).icon.as_f32() * scale.max(1.)).round() as u32;
         let this = Self {
             view,
-            icons: vec![None; layout.items.len()],
+            me,
             picture_sizes: vec![None; wallpaper.screens.len()],
+            icons: HashMap::new(),
+            icon_px,
             layout,
             wallpaper,
             origin,
+            focus: cx.focus_handle(),
+            pick: Pick::default(),
+            keys_used: false,
+            release_selects: None,
+            marquee: None,
+            hover_trail: Vec::new(),
+            hover_serial: 0,
+            typed: (String::new(), None),
             diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
         };
-        this.read_icons(scale, cx);
+        this.read_icons(cx);
         this.read_picture_sizes(cx);
         // GPUI may still place and show the window as a top-level one after building it; lay it
         // back into the view once that is done.
@@ -138,47 +178,42 @@ impl Desk {
         this
     }
 
-    /// The icons' side in logical pixels: the shell's view gives it at 100 %, as Windows' icon
-    /// sizes are (Small 32, Medium 48, Large 96).
-    fn icon_side(&self) -> f32 {
-        let side = if self.layout.icon_size > 0 {
-            self.layout.icon_size
-        } else {
-            MEDIUM_ICONS
-        };
-        side as f32
+    /// The items' parsing names in the view's order.
+    fn order(&self) -> Vec<&str> {
+        self.layout
+            .items
+            .iter()
+            .map(|i| i.parsing.as_str())
+            .collect()
     }
 
-    /// Reads every item's icon off the UI thread, at the size it is drawn at on this window's
-    /// screen (`scale`: physical pixels per logical one).
-    fn read_icons(&self, scale: f32, cx: &mut Context<Self>) {
-        let scale = scale.max(1.);
-        let side = (self.icon_side() * scale).round() as u32;
-        let wanted: Vec<(usize, String)> = self
+    /// Reads the icons not read yet off the UI thread.
+    fn read_icons(&self, cx: &mut Context<Self>) {
+        let side = self.icon_px;
+        let wanted: Vec<String> = self
             .layout
             .items
             .iter()
-            .enumerate()
-            .map(|(ix, item)| (ix, item.parsing.clone()))
+            .filter(|i| !self.icons.contains_key(&i.parsing))
+            .map(|i| i.parsing.clone())
             .collect();
+        if wanted.is_empty() {
+            return;
+        }
         let read = cx.background_executor().spawn(async move {
             wanted
                 .into_iter()
-                .map(|(ix, parsing)| {
+                .filter_map(|parsing| {
                     let icon = shell_desk::file_icon(Path::new(&parsing), side)
-                        .and_then(crate::media::to_render_image);
-                    (ix, icon)
+                        .and_then(crate::media::to_render_image)?;
+                    Some((parsing, icon))
                 })
                 .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let icons = read.await;
             let _ = this.update(cx, |this, cx| {
-                for (ix, icon) in icons {
-                    if let Some(slot) = this.icons.get_mut(ix) {
-                        *slot = icon;
-                    }
-                }
+                this.icons.extend(icons);
                 cx.notify();
             });
         })
@@ -215,101 +250,198 @@ impl Desk {
         .detach();
     }
 
-    /// One screen's wallpaper, placed in this window (`scale`: physical pixels per logical one).
-    fn screen_wallpaper(&self, ix: usize, scale: f32) -> Option<AnyElement> {
-        let screen = self.wallpaper.screens.get(ix)?;
-        let (left, top, width, height) = screen.rect;
-        let at = |v: i32| px(v as f32 / scale);
-        let frame = div()
-            .absolute()
-            .left(at(left - self.origin.0))
-            .top(at(top - self.origin.1))
-            .w(at(width))
-            .h(at(height))
-            .overflow_hidden();
-        let picture = screen.picture.clone()?;
-        let natural = self.picture_sizes.get(ix).copied().flatten();
-        Some(match self.wallpaper.fit {
-            WallpaperFit::Fill | WallpaperFit::Span => frame
-                .child(img(picture).size_full().object_fit(ObjectFit::Cover))
-                .into_any_element(),
-            WallpaperFit::Fit => frame
-                .child(img(picture).size_full().object_fit(ObjectFit::Contain))
-                .into_any_element(),
-            WallpaperFit::Stretch => frame
-                .child(img(picture).size_full().object_fit(ObjectFit::Fill))
-                .into_any_element(),
-            WallpaperFit::Center => {
-                let (w, h) = natural?;
-                let (w, h) = (w as f32, h as f32);
-                frame
-                    .child(
-                        img(picture)
-                            .absolute()
-                            .left(px((width as f32 - w) / 2. / scale))
-                            .top(px((height as f32 - h) / 2. / scale))
-                            .w(px(w / scale))
-                            .h(px(h / scale))
-                            .object_fit(ObjectFit::Fill),
-                    )
-                    .into_any_element()
-            }
-            WallpaperFit::Tile => {
-                let (w, h) = natural?;
-                let (w, h) = (w.max(1), h.max(1));
-                let across = (width as u32).div_ceil(w);
-                let down = (height as u32).div_ceil(h);
-                let tile = (px(w as f32 / scale), px(h as f32 / scale));
-                frame
-                    .children((0..down).flat_map(|row| {
-                        let picture = picture.clone();
-                        (0..across).map(move |col| {
-                            img(picture.clone())
-                                .absolute()
-                                .left(tile.0 * col as f32)
-                                .top(tile.1 * row as f32)
-                                .w(tile.0)
-                                .h(tile.1)
-                                .object_fit(ObjectFit::Fill)
-                        })
-                    }))
-                    .into_any_element()
-            }
-        })
+    /// Reads the shell's layout again (F5, and whenever the desktop changed): items, places,
+    /// spacing. Icons already read are kept; the selection forgets what is gone.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(layout) = shell_desk::layout() else {
+            return;
+        };
+        self.layout = layout;
+        let names: HashSet<&str> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.as_str())
+            .collect();
+        self.pick.keep_only(&names);
+        self.icons.retain(|name, _| names.contains(name.as_str()));
+        self.read_icons(cx);
+        cx.notify();
     }
 
-    /// The span wallpaper: one picture over the box around all screens.
-    fn span_wallpaper(&self, scale: f32) -> Option<AnyElement> {
-        let picture = self
-            .wallpaper
-            .screens
+    /// Gives this window the keyboard (a click on it), the system's and GPUI's.
+    fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(me) = self.me {
+            shell_desk::take_keyboard(me);
+        }
+        window.focus(&self.focus, cx);
+    }
+
+    /// Opens the selected items, as the shell's desktop does, off the UI thread (a program's
+    /// start can take a while).
+    fn open_selected(&self, cx: &mut Context<Self>) {
+        let order = self.order();
+        let chosen: Vec<String> = self
+            .pick
+            .in_order(&order)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if chosen.is_empty() {
+            return;
+        }
+        cx.background_executor()
+            .spawn(async move {
+                for parsing in chosen {
+                    if !shell_desk::open(&parsing) {
+                        log::warn!("desktop: couldn't open an item");
+                    }
+                }
+            })
+            .detach();
+    }
+
+    /// Left press on the empty desktop: the selection goes (unless Ctrl is held) and a marquee
+    /// starts.
+    fn press_empty(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_keyboard(window, cx);
+        self.keys_used = false;
+        let toggle = event.modifiers.control;
+        if !toggle {
+            self.pick.clear();
+        }
+        self.marquee = Some(Marquee {
+            from: event.position,
+            to: event.position,
+            base: self.pick.snapshot(),
+            toggle,
+        });
+        cx.notify();
+    }
+
+    /// The pointer moved: a marquee being drawn follows it, selecting what it covers.
+    fn pointer_moved(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(marquee) = self.marquee.as_mut() else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.marquee = None;
+            cx.notify();
+            return;
+        }
+        marquee.to = event.position;
+        let area = marquee.area();
+        let geometry = Geometry::new(&self.layout, window.scale_factor());
+        let inside: Vec<&str> = self
+            .layout
+            .items
             .iter()
-            .find_map(|s| s.picture.clone())?;
-        let left = self.wallpaper.screens.iter().map(|s| s.rect.0).min()?;
-        let top = self.wallpaper.screens.iter().map(|s| s.rect.1).min()?;
-        let right = self
-            .wallpaper
-            .screens
-            .iter()
-            .map(|s| s.rect.0 + s.rect.2)
-            .max()?;
-        let bottom = self
-            .wallpaper
-            .screens
-            .iter()
-            .map(|s| s.rect.1 + s.rect.3)
-            .max()?;
-        let at = |v: i32| px(v as f32 / scale);
-        Some(
-            div()
-                .absolute()
-                .left(at(left - self.origin.0))
-                .top(at(top - self.origin.1))
-                .w(at(right - left))
-                .h(at(bottom - top))
-                .child(img(picture).size_full().object_fit(ObjectFit::Cover))
-                .into_any_element(),
-        )
+            .filter(|i| geometry.bounds(i).intersects(&area))
+            .map(|i| i.parsing.as_str())
+            .collect();
+        self.pick
+            .set_marquee(&marquee.base, &inside, marquee.toggle);
+        cx.notify();
+    }
+
+    /// The left button came up: a marquee ends; a pending release selection is dropped.
+    fn left_released(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.release_selects = None;
+        if self.marquee.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Keys on the desktop: arrows (Shift extends, Ctrl moves the keyboard only), Home and End,
+    /// Enter opens, Ctrl+A, Ctrl+Space, Escape, F5 reads the desktop again, and letters go to the
+    /// next item whose name starts so.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let m = keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        let order: Vec<String> = self.order().into_iter().map(str::to_owned).collect();
+        let order: Vec<&str> = order.iter().map(String::as_str).collect();
+        let cursor_ix = self
+            .pick
+            .cursor()
+            .and_then(|c| order.iter().position(|n| *n == c));
+        let target = if let Some(way) = Way::of_key(key) {
+            let geometry = Geometry::new(&self.layout, window.scale_factor());
+            let spots: Vec<_> = self.layout.items.iter().map(|i| geometry.spot(i)).collect();
+            Some(match cursor_ix {
+                Some(ix) => pick::nearest(&spots, ix, way).unwrap_or(ix),
+                None => 0,
+            })
+        } else {
+            match key {
+                "home" => Some(0),
+                "end" => order.len().checked_sub(1),
+                _ => None,
+            }
+        };
+        if let Some(target) = target {
+            let Some(name) = order.get(target).copied() else {
+                return;
+            };
+            self.keys_used = true;
+            if m.shift {
+                self.pick.extend(&order, name, m.control);
+            } else if m.control {
+                self.pick.move_cursor(name);
+            } else {
+                self.pick.select_only(name);
+            }
+            cx.notify();
+            return;
+        }
+        match key {
+            "enter" if !m.alt && !m.control => self.open_selected(cx),
+            "a" if m.control && !m.alt => {
+                self.pick.select_all(&order);
+                cx.notify();
+            }
+            "space" if m.control => {
+                if let Some(name) = self.pick.cursor().map(str::to_owned) {
+                    self.pick.toggle(&name);
+                    self.keys_used = true;
+                    cx.notify();
+                }
+            }
+            "escape" => {
+                self.pick.clear();
+                cx.notify();
+            }
+            "f5" => self.reload(cx),
+            _ if !m.control && !m.alt && !m.platform => {
+                let Some(ch) = keystroke
+                    .key_char
+                    .as_deref()
+                    .filter(|c| c.chars().count() == 1 && !c.trim().is_empty())
+                else {
+                    return;
+                };
+                let fresh = self.typed.1.is_none_or(|t| t.elapsed() > TYPING_PAUSE);
+                if fresh {
+                    self.typed.0.clear();
+                }
+                self.typed.0.push_str(ch);
+                self.typed.1 = Some(Instant::now());
+                let names: Vec<&str> = self.layout.items.iter().map(|i| i.name.as_str()).collect();
+                if let Some(found) = pick::find_by_prefix(&names, cursor_ix, &self.typed.0)
+                    && let Some(name) = order.get(found).copied()
+                {
+                    self.keys_used = true;
+                    self.pick.select_only(name);
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// What the shell reported, for the fork's screenshots.
@@ -332,13 +464,14 @@ impl Desk {
                     .collect::<Vec<_>>()
             ),
             format!(
-                "wallpaper {:?} screens {:?}",
+                "wallpaper {:?} screens {:?} selected {}",
                 self.wallpaper.fit,
                 self.wallpaper
                     .screens
                     .iter()
                     .map(|s| (s.rect, s.picture.is_some()))
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>(),
+                self.pick.len()
             ),
         ];
         div()
@@ -355,98 +488,74 @@ impl Desk {
 }
 
 impl Render for Desk {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor().max(0.5);
+        let geometry = Geometry::new(&self.layout, scale);
+        let focused = self.focus.is_focused(window);
         let (r, g, b) = self.wallpaper.background;
         let background = rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b));
-        let cell = cell_size(&self.layout, scale);
-        let icon = px(self.icon_side());
-        let wallpaper: Vec<AnyElement> = if self.wallpaper.fit == WallpaperFit::Span {
-            self.span_wallpaper(scale).into_iter().collect()
-        } else {
-            (0..self.wallpaper.screens.len())
-                .filter_map(|ix| self.screen_wallpaper(ix, scale))
-                .collect()
-        };
+        let wallpaper = wallpaper::Placed {
+            wallpaper: &self.wallpaper,
+            natural: &self.picture_sizes,
+            origin: self.origin,
+            scale,
+        }
+        .elements();
+        let cursor = self.pick.cursor().map(str::to_owned);
+        let items: Vec<AnyElement> = self
+            .layout
+            .items
+            .iter()
+            .enumerate()
+            .map(|(ix, item)| {
+                let selected = self.pick.is_selected(&item.parsing);
+                let on_cursor = cursor.as_deref() == Some(item.parsing.as_str());
+                let look = Look {
+                    selected,
+                    focused,
+                    ring: on_cursor && focused && self.keys_used,
+                    whole_name: selected && on_cursor && focused,
+                    fading: self.hover_fade(&item.parsing),
+                };
+                let image = self.icons.get(&item.parsing).cloned();
+                self.item_view(ix, item, image, geometry, look, cx)
+            })
+            .collect();
+        let marquee = self.marquee.as_ref().map(|m| {
+            let area = m.area();
+            div()
+                .absolute()
+                .left(area.origin.x)
+                .top(area.origin.y)
+                .w(area.size.width)
+                .h(area.size.height)
+                .bg(theme::desk_marquee())
+                .border_1()
+                .border_color(theme::desk_marquee_edge())
+        });
         div()
             .id("desk")
+            .track_focus(&self.focus)
             .size_full()
             .relative()
             .overflow_hidden()
             .bg(background)
             .font_family(LABEL_FONT)
-            .children(wallpaper)
-            .children(
-                self.layout
-                    .items
-                    .iter()
-                    .zip(&self.icons)
-                    .map(|(item, image)| item_view(item, image.clone(), scale, cell, icon)),
+            .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_empty))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.take_keyboard(window, cx);
+                    this.pick.clear();
+                    cx.notify();
+                }),
             )
+            .on_mouse_move(cx.listener(Self::pointer_moved))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::left_released))
+            .children(wallpaper)
+            .children(items)
+            .children(marquee)
             .when(self.diagnostics, |d| d.child(self.diagnostics_view(scale)))
     }
-}
-
-/// An icon's cell, in logical pixels.
-fn cell_size(layout: &DeskLayout, scale: f32) -> (Pixels, Pixels) {
-    let (x, y) = layout.spacing;
-    if x > 0 && y > 0 {
-        (px(x as f32 / scale), px(y as f32 / scale))
-    } else {
-        (px(DEFAULT_CELL.0), px(DEFAULT_CELL.1))
-    }
-}
-
-/// One icon with its label, at its place in the shell's view. The label is white with a soft
-/// dark shadow, as the shell draws it, so it reads on any wallpaper.
-fn item_view(
-    item: &DeskItem,
-    image: Option<Arc<RenderImage>>,
-    scale: f32,
-    cell: (Pixels, Pixels),
-    icon: Pixels,
-) -> AnyElement {
-    let label = |color: Rgba| {
-        div()
-            .w_full()
-            .text_size(theme::fs_12())
-            .line_height(px(LABEL_LINE))
-            .text_center()
-            .line_clamp(2)
-            .text_color(color)
-            .child(item.name.clone())
-    };
-    // The position is the icon's left edge; the cell (the label's width) is centered on the icon.
-    let left = px(item.at.0 as f32 / scale) - (cell.0 - icon) / 2.;
-    div()
-        .absolute()
-        .left(left)
-        .top(px(item.at.1 as f32 / scale))
-        .w(cell.0)
-        .flex()
-        .flex_col()
-        .items_center()
-        .pt(px(ICON_TOP))
-        .child(match image {
-            Some(image) => img(image).size(icon).flex_none().into_any_element(),
-            None => div().size(icon).flex_none().into_any_element(),
-        })
-        .child(
-            div()
-                .mt(px(LABEL_GAP))
-                .w_full()
-                .px(px(2.))
-                .relative()
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(1.))
-                        .left(px(1.))
-                        .w_full()
-                        .px(px(2.))
-                        .child(label(theme::desk_label_shadow())),
-                )
-                .child(label(theme::desk_label())),
-        )
-        .into_any_element()
 }

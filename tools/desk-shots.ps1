@@ -42,6 +42,20 @@ public static class DeskTree {
     }
 }
 "@
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class Input {
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern void SHChangeNotify(int e, uint f, string a, IntPtr b);
+    public static void Down() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); }
+    public static void Up() { mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
+    public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(120); Down(); Up(); }
+    // SHCNE_UPDATEDIR with a path (SHCNF_PATHW): the shell reads the folder again.
+    public static void Refresh(string path) { SHChangeNotify(0x1000, 0x0005, path, IntPtr.Zero); }
+}
+"@
 function Shot([string]$name) {
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -51,11 +65,29 @@ function Shot([string]$name) {
     $g.Dispose(); $bmp.Dispose()
     [DeskTree]::Dump() | Set-Content (Join-Path $Out "$name-tree.txt")
 }
+# The same hand on either desktop: select the first icon and rest on the second, draw a marquee
+# over the second and third, then Home and Down twice; a click on empty space ends it.
+function Interact([string]$prefix) {
+    [Input]::Click(39, 34); Start-Sleep -Milliseconds 400
+    [Input]::SetCursorPos(39, 132) | Out-Null; Start-Sleep -Milliseconds 700
+    Shot "$prefix-select-hover"
+    [Input]::SetCursorPos(250, 120) | Out-Null; Start-Sleep -Milliseconds 150
+    [Input]::Down()
+    foreach ($step in 1..10) { [Input]::SetCursorPos(250 - 23 * $step, 120 + 21 * $step) | Out-Null; Start-Sleep -Milliseconds 40 }
+    Start-Sleep -Milliseconds 300
+    Shot "$prefix-marquee"
+    [Input]::Up(); Start-Sleep -Milliseconds 400
+    [System.Windows.Forms.SendKeys]::SendWait("{HOME}"); Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait("{DOWN}{DOWN}"); Start-Sleep -Milliseconds 500
+    Shot "$prefix-keys"
+    [Input]::Click(600, 640); Start-Sleep -Milliseconds 400
+}
 function Run-Desk([string]$name) {
     $p = Start-Process $Exe -ArgumentList "--desk" -PassThru
     Start-Sleep -Seconds 10
     if ($p.HasExited) { "exited with $($p.ExitCode)" | Set-Content (Join-Path $Out "$name-exit.txt") }
     Shot $name
+    Interact $name
     if (-not $p.HasExited) { Stop-Process $p -Force }
     Start-Sleep -Seconds 3
 }
@@ -70,12 +102,15 @@ Set-Content (Join-Path $desk "A rather long file name that wraps onto two lines.
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk "Notepad.lnk"))
 $link.TargetPath = "$env:WINDIR\System32\notepad.exe"
 $link.Save()
+[Input]::Refresh($desk)
+[Input]::Refresh([Environment]::GetFolderPath("Desktop"))
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Seconds 4
 
 # The shell takes a moment to show new desktop items.
 Start-Sleep -Seconds 4
 Shot "1-shell"
+Interact "1-shell"
 $env:ARKE_DESK_DEBUG = "1"
 Run-Desk "2-arke"
 Shot "3-shell-after"

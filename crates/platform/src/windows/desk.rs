@@ -16,6 +16,7 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
 };
 use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
@@ -24,6 +25,10 @@ use windows::Win32::UI::Shell::{
     SID_STopLevelBrowser, SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
     StrRetToStrW,
 };
+use windows::Win32::UI::Shell::{
+    SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowLongPtrW, SetWindowPos,
@@ -166,6 +171,45 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
         )
     }
     .is_ok()
+}
+
+/// Opens a desktop item (`parsing`: its parsing name, a path or `::{CLSID}`) as double-clicking it
+/// on the shell's desktop does: its default command, through its item id, so shortcuts, folders
+/// (and whatever handles folders), the Recycle Bin and the other shell items all go where the
+/// shell sends them. Whether it was started.
+pub fn open(parsing: &str) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let name = arke_core::wide(parsing);
+    let mut id: *mut ITEMIDLIST = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated and outlives the call; `id` receives an item id we free.
+    if unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &raw mut id, 0, None) }.is_err()
+        || id.is_null()
+    {
+        return false;
+    }
+    let id = ChildId(id);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
+        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC,
+        nShow: SW_SHOWNORMAL.0,
+        lpIDList: id.0.cast(),
+        ..Default::default()
+    };
+    // What opens comes up in another process: let it come to the front. Ignored when this
+    // process may not hand that on itself.
+    // SAFETY: plain Win32 call.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // SAFETY: the item id (only read) stays valid for the call.
+    unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
+}
+
+/// Gives `window` (Arke's desktop, a child of the shell's) the keyboard, as a click on it should:
+/// a child window doesn't take it by itself.
+pub fn take_keyboard(window: WindowRef) {
+    // SAFETY: plain Win32 call on this process's own window.
+    let _ = unsafe { SetFocus(Some(to_hwnd(window))) };
 }
 
 /// The size of `window`'s client area, in physical pixels.
