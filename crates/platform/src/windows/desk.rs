@@ -10,21 +10,26 @@
 
 use std::path::PathBuf;
 
-use windows::Win32::Foundation::{HWND, POINT, RECT, S_OK};
+use windows::Win32::Foundation::{HWND, POINT, PROPERTYKEY, RECT, S_OK};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Storage::EnhancedStorage::{
+    PKEY_DateModified, PKEY_ItemNameDisplay, PKEY_ItemTypeText, PKEY_Size,
+};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
 };
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
     DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
-    DesktopWallpaper, FOLDERVIEWMODE, IDesktopWallpaper, IEnumIDList, IFolderView, IFolderView2,
-    IShellBrowser, IShellFolder, IShellView, IShellWindows, SHGDN_FORPARSING, SHGDN_NORMAL, SHGDNF,
-    SID_STopLevelBrowser, SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
-    StrRetToStrW,
+    DesktopWallpaper, FOLDERFLAGS, FOLDERVIEWMODE, FVM_ICON, FWF_AUTOARRANGE, FWF_NOICONS,
+    FWF_SNAPTOGRID, IDesktopWallpaper, IEnumIDList, IFolderView, IFolderView2, IShellBrowser,
+    IShellFolder, IShellView, IShellWindows, SHGDN_FORPARSING, SHGDN_NORMAL, SHGDNF,
+    SID_STopLevelBrowser, SORT_ASCENDING, SORT_DESCENDING, SORTCOLUMN, SVGIO_ALLVIEW, SWC_DESKTOP,
+    SWFO_NEEDDISPATCH, ShellWindows, StrRetToStrW,
 };
 use windows::Win32::UI::Shell::{
     SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
@@ -471,6 +476,174 @@ fn fit_of(position: DESKTOP_WALLPAPER_POSITION) -> WallpaperFit {
         // DWPOS_FILL, and whatever a later Windows adds
         _ => WallpaperFit::Fill,
     }
+}
+
+/// What the desktop's "View" and "Sort by" menus show: how the shell's desktop view lays out its
+/// icons. Kept by Windows itself, which these change in its own view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewState {
+    /// The icons' size at 100 % (32 small, 48 medium, 96 large).
+    pub icon_size: i32,
+    /// "Auto arrange icons".
+    pub auto_arrange: bool,
+    /// "Align icons to grid".
+    pub align_to_grid: bool,
+    /// "Show desktop icons".
+    pub show_icons: bool,
+    /// What the icons were last sorted by, and whether up.
+    pub sort: Option<(SortBy, bool)>,
+}
+
+/// What the desktop's icons can be sorted by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortBy {
+    /// Name.
+    Name,
+    /// Size.
+    Size,
+    /// Item type.
+    Type,
+    /// Date modified.
+    Modified,
+}
+
+impl SortBy {
+    fn key(self) -> PROPERTYKEY {
+        match self {
+            Self::Name => PKEY_ItemNameDisplay,
+            Self::Size => PKEY_Size,
+            Self::Type => PKEY_ItemTypeText,
+            Self::Modified => PKEY_DateModified,
+        }
+    }
+
+    fn of_key(key: &PROPERTYKEY) -> Option<Self> {
+        [Self::Name, Self::Size, Self::Type, Self::Modified]
+            .into_iter()
+            .find(|by| by.key() == *key)
+    }
+}
+
+/// A switch of the desktop's "View" menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewSwitch {
+    /// "Auto arrange icons".
+    AutoArrange,
+    /// "Align icons to grid".
+    AlignToGrid,
+    /// "Show desktop icons".
+    ShowIcons,
+}
+
+/// How the shell's desktop view lays out its icons now.
+pub fn view_state() -> Option<ViewState> {
+    let _com = Com::init().ok()?;
+    let view: IFolderView2 = folder_view().ok()?.cast().ok()?;
+    // SAFETY: a COM call on the view got above, on this thread.
+    let flags = unsafe { view.GetCurrentFolderFlags() }.unwrap_or(0);
+    let has = |flag: FOLDERFLAGS| flags & flag.0.cast_unsigned() != 0;
+    let mut mode = FOLDERVIEWMODE::default();
+    let mut icon_size = 0i32;
+    // SAFETY: as above; `mode` and `icon_size` outlive the call.
+    if unsafe { view.GetViewModeAndIconSize(&raw mut mode, &raw mut icon_size) }.is_err() {
+        icon_size = 0;
+    }
+    // SAFETY: as above.
+    let sorted = unsafe { view.GetSortColumnCount() }.unwrap_or(0) > 0;
+    let mut columns = [SORTCOLUMN::default()];
+    // SAFETY: as above; `columns` outlives the call.
+    let read = sorted && unsafe { view.GetSortColumns(&mut columns) }.is_ok();
+    let sort = if read {
+        SortBy::of_key(&columns[0].propkey).map(|by| (by, columns[0].direction != SORT_DESCENDING))
+    } else {
+        None
+    };
+    Some(ViewState {
+        icon_size,
+        auto_arrange: has(FWF_AUTOARRANGE),
+        align_to_grid: has(FWF_SNAPTOGRID),
+        show_icons: !has(FWF_NOICONS),
+        sort,
+    })
+}
+
+/// The desktop's icons at `size` (32, 48 or 96 at 100 %), as "View" sets it.
+pub fn set_icon_size(size: i32) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let Some(view) = folder_view()
+        .ok()
+        .and_then(|v| v.cast::<IFolderView2>().ok())
+    else {
+        return false;
+    };
+    // SAFETY: a COM call on the view got above, on this thread.
+    unsafe { view.SetViewModeAndIconSize(FVM_ICON, size) }.is_ok()
+}
+
+/// Turns a switch of "View" on or off in the shell's desktop view. "Show desktop icons" is also
+/// kept where the shell keeps it (`HideIcons`), so it holds after a restart as the shell's own
+/// menu makes it.
+pub fn set_view_switch(switch: ViewSwitch, on: bool) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let Some(view) = folder_view()
+        .ok()
+        .and_then(|v| v.cast::<IFolderView2>().ok())
+    else {
+        return false;
+    };
+    let (flag, set) = match switch {
+        ViewSwitch::AutoArrange => (FWF_AUTOARRANGE, on),
+        ViewSwitch::AlignToGrid => (FWF_SNAPTOGRID, on),
+        ViewSwitch::ShowIcons => (FWF_NOICONS, !on),
+    };
+    let mask = flag.0.cast_unsigned();
+    // SAFETY: a COM call on the view got above, on this thread.
+    let done = unsafe { view.SetCurrentFolderFlags(mask, if set { mask } else { 0 }) }.is_ok();
+    if done && switch == ViewSwitch::ShowIcons {
+        let hide: u32 = u32::from(!on);
+        let key = arke_core::wide(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+        let value = arke_core::wide("HideIcons");
+        // SAFETY: the names are NUL-terminated; the data is the 4 bytes of a REG_DWORD.
+        let _ = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(value.as_ptr()),
+                REG_DWORD.0,
+                Some((&raw const hide).cast()),
+                4,
+            )
+        };
+    }
+    done
+}
+
+/// Sorts the desktop's icons by `by` (`ascending` or not), as "Sort by" does: the shell arranges
+/// them in that order.
+pub fn sort_by(by: SortBy, ascending: bool) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let Some(view) = folder_view()
+        .ok()
+        .and_then(|v| v.cast::<IFolderView2>().ok())
+    else {
+        return false;
+    };
+    let column = SORTCOLUMN {
+        propkey: by.key(),
+        direction: if ascending {
+            SORT_ASCENDING
+        } else {
+            SORT_DESCENDING
+        },
+    };
+    // SAFETY: a COM call on the view got above, on this thread.
+    unsafe { view.SetSortColumns(&[column]) }.is_ok()
 }
 
 /// The desktop's shell view: the desktop among the shell's windows, its browser, its view.
