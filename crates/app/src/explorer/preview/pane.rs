@@ -117,7 +117,7 @@ pub(crate) struct PreviewPane {
     /// why the last save didn't go through.
     pub(super) doc_edit: Option<super::doc_details::DocEditing>,
     pub(super) doc_blur: Option<gpui::Subscription>,
-    pub(super) doc_error: Option<SharedString>,
+    pub(super) doc_error: Option<(u64, SharedString)>,
     /// Redraws when the display preferences it draws from change: the boundary's place, dates
     /// and size units.
     _redraw: Vec<gpui::Subscription>,

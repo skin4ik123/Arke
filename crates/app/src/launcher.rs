@@ -1195,6 +1195,15 @@ fn toggle_pin(target: &str, cx: &mut App) {
     });
 }
 
+/// Whether `target` is a program that can be pinned: an app of Start's list or a program's file
+/// (not a Control Panel task or a Settings page).
+fn pinnable(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    lower.starts_with("shell:appsfolder\\")
+        || (Path::new(target).is_absolute()
+            && [".exe", ".lnk"].iter().any(|ext| lower.ends_with(ext)))
+}
+
 /// A pin the catalog has no program for: a file's name without its extension (a program pinned
 /// by its path); `None` for anything else (an app no longer installed).
 fn pin_name(target: &str) -> Option<String> {
@@ -1366,7 +1375,7 @@ impl Launcher {
                 let on = lit_row == Some(ix);
                 let group = SharedString::from(format!("launcher-row-{ix}"));
                 let pin = match action {
-                    Action::Open(target) if !target.is_empty() => Some(pin_button(
+                    Action::Open(target) if pinnable(target) => Some(pin_button(
                         ("launcher-row-pin", ix),
                         target.clone(),
                         group.clone(),

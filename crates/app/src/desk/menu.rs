@@ -71,8 +71,8 @@ pub(super) enum Act {
     Settings(&'static str),
     /// New › Folder, put down where the menu was opened.
     NewFolder,
-    /// New › the file type with this number in the list read (`desk/create.rs`).
-    NewFile(usize),
+    /// New › this file type (`desk/create.rs`).
+    NewFile(crate::shell::NewType),
     /// New › Text document, before the types were read or when none is registered for `.txt`.
     NewText,
     /// New › Shortcut (Windows' wizard names it).
@@ -246,6 +246,15 @@ pub(super) struct Menu {
 const WHOLE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Menu {
+    /// Windows' menu couldn't be read (or there was nothing to read it for): shown as it is, and
+    /// "Show more options" says there is nothing more rather than loading on.
+    fn nothing_from_windows(&mut self) {
+        self.waiting = None;
+        if let Some(Row::Sub { rows, .. }) = self.more.and_then(|at| self.rows.get_mut(at)) {
+            *rows = vec![nothing_row()];
+        }
+    }
+
     /// The rows of the level at `level` (0: the menu itself).
     fn level(&self, level: usize) -> &[Row] {
         let mut rows = self.rows.as_slice();
@@ -357,7 +366,7 @@ impl Desk {
         if paths.is_empty() {
             // Nothing to ask Windows for: the menu as it is, now.
             if let Some(menu) = self.menu.as_mut() {
-                menu.waiting = None;
+                menu.nothing_from_windows();
             }
             return;
         }
@@ -382,7 +391,7 @@ impl Desk {
         let Some(read) = read else {
             // Nothing from Windows: the menu as it is.
             if let Some(menu) = self.menu.as_mut().filter(|m| m.serial == serial) {
-                menu.waiting = None;
+                menu.nothing_from_windows();
                 cx.notify();
             }
             return;
@@ -637,6 +646,25 @@ impl Desk {
         rows
     }
 
+    /// The file types came: an open empty-space menu's New lists them (it showed Folder and the
+    /// text document until then).
+    pub(super) fn refresh_new_row(&mut self) {
+        let fresh = self.new_rows();
+        let label: SharedString = t!("menu.new").into();
+        let Some(menu) = self
+            .menu
+            .as_mut()
+            .filter(|m| matches!(m.target, Target::Empty))
+        else {
+            return;
+        };
+        if let Some(row) = menu.rows.iter_mut().find(
+            |r| matches!(r, Row::Sub { label: l, glyph: Some(Icon::Plus), .. } if *l == label),
+        ) {
+            *row = fresh;
+        }
+    }
+
     /// New: Folder, Shortcut, then the file types programs register (the text document always),
     /// as the file list's New lists them.
     fn new_rows(&self) -> Row {
@@ -665,7 +693,7 @@ impl Desk {
                 Act::NewText,
             ));
         }
-        for (ix, (kind, image)) in types.iter().enumerate() {
+        for (kind, image) in types {
             rows.push(Row::Item {
                 label: kind.label.clone().into(),
                 glyph: image.is_none().then_some(Icon::PageLine),
@@ -674,7 +702,7 @@ impl Desk {
                 bold: false,
                 mark: Mark::None,
                 enabled: true,
-                act: Act::NewFile(ix),
+                act: Act::NewFile(kind.clone()),
             });
         }
         Row::Sub {
@@ -746,7 +774,7 @@ impl Desk {
             Act::Sort(by, up) => Self::change_view(cx, move || shell_desk::sort_by(by, up)),
             Act::Refresh => self.reload(cx),
             Act::NewFolder | Act::NewFile(_) | Act::NewText | Act::NewShortcut => {
-                self.make_new(&act, menu.client_at, cx);
+                self.make_new(act, menu.client_at, cx);
             }
             Act::Undo => self.undo_last(cx),
             Act::Cut => self.clip_selected(true),
@@ -769,15 +797,11 @@ impl Desk {
     }
 
     /// New › a row: what it makes, put down where the menu was opened (`at`).
-    fn make_new(&mut self, act: &Act, at: (i32, i32), cx: &mut Context<Self>) {
+    fn make_new(&mut self, act: Act, at: (i32, i32), cx: &mut Context<Self>) {
         use super::create::NewThing;
         let thing = match act {
             Act::NewFolder => Some(NewThing::Folder),
-            Act::NewFile(ix) => self
-                .new_kinds
-                .as_ref()
-                .and_then(|k| k.types.get(*ix))
-                .map(|(kind, _)| NewThing::File(kind.clone())),
+            Act::NewFile(kind) => Some(NewThing::File(kind)),
             Act::NewText => Some(NewThing::File(super::create::text_document())),
             Act::NewShortcut => self
                 .new_kinds

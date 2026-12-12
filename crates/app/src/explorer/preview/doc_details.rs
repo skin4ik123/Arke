@@ -26,6 +26,9 @@ use crate::theme;
 pub(crate) struct DocEditing {
     field: DocField,
     input: Entity<TextInput>,
+    /// The file it is of, and the preview's read: another item shown drops it unsaved.
+    path: std::path::PathBuf,
+    generation: u64,
     _events: Subscription,
 }
 
@@ -107,7 +110,11 @@ impl PreviewPane {
         let rows = fields.into_iter().map(|field| {
             let value: AnyElement = if field == DocField::Rating {
                 Self::stars(&props, preview, cx)
-            } else if let Some(editing) = self.doc_edit.as_ref().filter(|e| e.field == field) {
+            } else if let Some(editing) = self
+                .doc_edit
+                .as_ref()
+                .filter(|e| e.field == field && e.generation == self.previewer.generation)
+            {
                 div()
                     .flex_1()
                     .child(editing.input.clone())
@@ -140,15 +147,21 @@ impl PreviewPane {
                 .gap(theme::s_6())
                 .text_size(theme::fs_12())
                 .children(rows)
-                .when_some(self.doc_error.clone(), |d, err| {
-                    d.child(
-                        div()
-                            .id("pane-doc-error")
-                            .text_color(theme::danger())
-                            .a11y_live(gpui::Role::Alert, err.clone())
-                            .child(err),
-                    )
-                })
+                .when_some(
+                    self.doc_error
+                        .as_ref()
+                        .filter(|(generation, _)| *generation == self.previewer.generation)
+                        .map(|(_, err)| err.clone()),
+                    |d, err| {
+                        d.child(
+                            div()
+                                .id("pane-doc-error")
+                                .text_color(theme::danger())
+                                .a11y_live(gpui::Role::Alert, err.clone())
+                                .child(err),
+                        )
+                    },
+                )
                 .into_any_element(),
         )
     }
@@ -224,10 +237,12 @@ impl PreviewPane {
 
     /// Starts editing `field` in a box holding its value.
     fn edit_doc_field(&mut self, field: DocField, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(props) = self.doc_shown() else {
+        let (Some(props), Some(preview)) = (self.doc_shown(), self.preview.as_ref()) else {
             return;
         };
         let text = props.text(field);
+        let path = preview.path.clone();
+        let generation = self.previewer.generation;
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
             input.set_text(text.clone(), cx);
@@ -255,6 +270,8 @@ impl PreviewPane {
         self.doc_edit = Some(DocEditing {
             field,
             input,
+            path,
+            generation,
             _events: events,
         });
         self.doc_blur = Some(blur);
@@ -269,8 +286,12 @@ impl PreviewPane {
             return;
         };
         cx.notify();
+        // Another item is shown now: what was typed for the one before isn't written anywhere.
+        if editing.generation != self.previewer.generation {
+            return;
+        }
         let value = editing.input.read(cx).text().to_owned();
-        let (Some(props), Some(preview)) = (self.doc_shown(), self.preview.as_ref()) else {
+        let Some(props) = self.doc_shown() else {
             return;
         };
         let unchanged = if editing.field.is_list() {
@@ -282,7 +303,7 @@ impl PreviewPane {
         if unchanged {
             return;
         }
-        let path = preview.path.clone();
+        let path = editing.path;
         self.save_doc_field(
             path,
             DocEdit {
@@ -311,7 +332,7 @@ impl PreviewPane {
                     Ok(None) => this.doc_error = None,
                     Err(err) => {
                         log::warn!("details not saved: {err:?}");
-                        this.doc_error = Some(t!("doc.not_saved").into());
+                        this.doc_error = Some((generation, t!("doc.not_saved").into()));
                     }
                 }
                 cx.notify();

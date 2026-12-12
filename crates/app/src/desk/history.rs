@@ -15,6 +15,9 @@ const KEPT: usize = 30;
 pub(super) struct History {
     undo: Vec<(FileOp, Undo)>,
     redo: Vec<FileOp>,
+    /// An undo or a redo is running: another waits for it to end (Ctrl+Z pressed twice quickly
+    /// would otherwise run two at once).
+    busy: bool,
 }
 
 impl History {
@@ -22,11 +25,6 @@ impl History {
     /// any more (as in every editor). One that changed nothing isn't kept.
     pub(super) fn done(&mut self, op: FileOp, undo: Undo) {
         self.redo.clear();
-        self.keep(op, undo);
-    }
-
-    /// An operation done again by Ctrl+Y: it can be undone again, and the rest stays redoable.
-    pub(super) fn redone(&mut self, op: FileOp, undo: Undo) {
         self.keep(op, undo);
     }
 
@@ -40,21 +38,52 @@ impl History {
         }
     }
 
-    /// The newest operation, taken for undoing.
+    /// The newest operation, taken for undoing; none while an undo or a redo runs.
     pub(super) fn take_undo(&mut self) -> Option<(FileOp, Undo)> {
-        self.undo.pop()
+        if self.busy {
+            return None;
+        }
+        let taken = self.undo.pop();
+        self.busy = taken.is_some();
+        taken
     }
 
-    /// The newest undone operation, taken for doing again.
+    /// The newest undone operation, taken for doing again; none while an undo or a redo runs.
     pub(super) fn take_redo(&mut self) -> Option<FileOp> {
-        self.redo.pop()
+        if self.busy {
+            return None;
+        }
+        let taken = self.redo.pop();
+        self.busy = taken.is_some();
+        taken
     }
 
     /// An operation was undone: `again` does it again (`None`: it can't be, a permanent delete).
     pub(super) fn undone(&mut self, again: Option<FileOp>) {
+        self.busy = false;
         if let Some(op) = again {
             self.redo.push(op);
         }
+    }
+
+    /// An undo failed: it stays the newest, to be tried again.
+    pub(super) fn undo_failed(&mut self, op: FileOp, undo: Undo) {
+        self.busy = false;
+        self.undo.push((op, undo));
+    }
+
+    /// A redo ended: done (`undo`, it can be undone again) or failed (it stays to be redone).
+    pub(super) fn redo_ended(&mut self, op: FileOp, undo: Option<Undo>) {
+        self.busy = false;
+        match undo {
+            Some(undo) => self.keep(op, undo),
+            None => self.redo.push(op),
+        }
+    }
+
+    /// Something was done that can't be undone: what was undone before can't be redone over it.
+    pub(super) fn not_recorded(&mut self) {
+        self.redo.clear();
     }
 
     /// Whether Ctrl+Z has something to undo.
@@ -110,8 +139,15 @@ mod tests {
         let (taken, _) = history.take_undo().expect("one to undo");
         assert_eq!(taken, op);
         assert!(!history.can_undo());
+        assert!(history.take_redo().is_none(), "nothing while the undo runs");
         history.undone(Some(taken.clone()));
         assert_eq!(history.take_redo(), Some(taken.clone()));
+        history.redo_ended(taken.clone(), None);
+        assert_eq!(
+            history.take_redo(),
+            Some(taken.clone()),
+            "a failed redo stays"
+        );
         history.undone(Some(taken));
         let (two, undo) = created("two");
         history.done(two, undo);
@@ -128,7 +164,7 @@ mod tests {
         history.undone(Some(a.clone()));
         history.undone(Some(b.clone()));
         let again = history.take_redo().expect("b");
-        history.redone(again, undo_b);
+        history.redo_ended(again, Some(undo_b));
         assert_eq!(history.take_redo(), Some(a));
         history.done(b, Undo::Remove(Vec::new()));
         assert_eq!(history.take_undo().map(|(op, _)| op), Some(created("b").0));
@@ -142,6 +178,20 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, KEPT);
+    }
+
+    /// A failed undo stays the newest; something not recorded drops what could be redone.
+    #[test]
+    fn a_failed_undo_stays_and_unrecorded_work_drops_the_redo() {
+        let mut history = History::default();
+        let (op, undo) = created("one");
+        history.done(op.clone(), undo);
+        let (taken, back) = history.take_undo().unwrap();
+        history.undo_failed(taken, back);
+        assert_eq!(history.take_undo().map(|(o, _)| o), Some(op.clone()));
+        history.undone(Some(op));
+        history.not_recorded();
+        assert!(history.take_redo().is_none());
     }
 
     /// A renamed file goes back under its old name; items that aren't files aren't recorded.

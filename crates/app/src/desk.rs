@@ -701,6 +701,8 @@ impl Desk {
             keys_seen: 0,
         };
         this.reload(cx);
+        // The types under New, read ahead so the first menu lists them.
+        this.read_new_types(cx);
         this.read_picture_sizes(cx);
         this.make_pictures(cx);
         // GPUI may still place and show the window as a top-level one after building it; lay it

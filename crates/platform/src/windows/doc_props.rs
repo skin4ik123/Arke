@@ -88,8 +88,11 @@ pub fn doc_props(path: &Path) -> Option<DocProps> {
         for field in DocField::ALL {
             let key = key_of(field);
             let writable = capabilities.as_ref().is_none_or(|c| {
-                // SAFETY: a COM call on the store's capabilities; key outlives it.
-                unsafe { c.IsPropertyWritable(&raw const key) }.is_ok()
+                // S_OK writable, S_FALSE not: both are success codes, which the wrapper turns
+                // into Ok alike, so the vtable is called for the code itself.
+                // SAFETY: a COM call on a live interface of ours; key outlives it.
+                let code = unsafe { (c.vtable().IsPropertyWritable)(c.as_raw(), &raw const key) };
+                code == windows::Win32::Foundation::S_OK
             });
             if writable {
                 props.allow(field);

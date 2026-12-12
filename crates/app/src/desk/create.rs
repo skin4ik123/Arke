@@ -49,6 +49,15 @@ pub(super) enum NewThing {
     File(NewType),
 }
 
+/// The engine records no undo for a new folder or file: taking it back is recycling it, once it
+/// was `made`.
+fn undo_of_new(op: &FileOp, made: bool) -> Option<Undo> {
+    let (FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name }) = op else {
+        return None;
+    };
+    made.then(|| Undo::Remove(vec![parent.join(name)]))
+}
+
 /// The text document, as the file list makes it when no program registers `.txt` under New.
 pub(super) fn text_document() -> NewType {
     NewType {
@@ -98,6 +107,7 @@ impl Desk {
                     shortcut: found.shortcut,
                     read_at: Instant::now(),
                 });
+                this.refresh_new_row();
                 cx.notify();
             });
         })
@@ -127,6 +137,14 @@ impl Desk {
                 kind.rename,
             ),
         };
+        // The items there before, to tell the new one (taken now: a read of the desktop may
+        // come before the operation's end).
+        let before: HashSet<String> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.to_lowercase())
+            .collect();
         let shell = Arc::clone(&self.shell);
         let owner = self.me;
         let made = cx.background_executor().spawn(async move {
@@ -160,14 +178,7 @@ impl Desk {
             };
             let (result, undo) = shell.file_op_undoable(&op, owner);
             let made = result.is_ok();
-            // The engine records no undo for a new item: taking it back is recycling it.
-            let undo = undo.or_else(|| {
-                let (FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name }) = &op
-                else {
-                    return None;
-                };
-                made.then(|| Undo::Remove(vec![parent.join(name)]))
-            });
+            let undo = undo.or_else(|| undo_of_new(&op, made));
             if made
                 && let (Some(fill), FileOp::NewFile { parent, name }) = (fill.as_ref(), &op)
                 && !matches!(fill, NewFill::Empty)
@@ -189,7 +200,7 @@ impl Desk {
                 this.note_done(op, undo);
                 if made && let Some((path, name)) = path {
                     if let Some(at) = at {
-                        this.land_here(name, at);
+                        this.land_here(name, at, before);
                     }
                     if rename {
                         this.rename_new =
@@ -204,13 +215,12 @@ impl Desk {
 
     /// The item `name` the desktop is about to get goes to `at` once it is there (as files let
     /// go there do, `Desk::place_landing`).
-    fn land_here(&mut self, name: String, at: (i32, i32)) {
-        let before = self
-            .layout
-            .items
-            .iter()
-            .map(|i| i.parsing.to_lowercase())
-            .collect();
+    fn land_here(&mut self, name: String, at: (i32, i32), before: HashSet<String>) {
+        // Files let go from another program are still being placed: they keep their landing,
+        // and the new item goes where the shell puts it.
+        if self.landing.is_some() {
+            return;
+        }
         self.landing = Some((
             shell_desk::Landing {
                 names: vec![name],
@@ -243,8 +253,9 @@ impl Desk {
 
     /// An operation of the desktop's went through the shell: it can be undone.
     pub(super) fn note_done(&mut self, op: FileOp, undo: Option<Undo>) {
-        if let Some(undo) = undo {
-            self.history.done(op, undo);
+        match undo {
+            Some(undo) => self.history.done(op, undo),
+            None => self.history.not_recorded(),
         }
     }
 
@@ -260,13 +271,16 @@ impl Desk {
             if let Err(err) = &undone {
                 log::warn!("desktop: undo failed: {err:?}");
             }
-            (undone.is_ok(), crate::shell::redo_of(&op, &undo))
+            let again = crate::shell::redo_of(&op, &undo);
+            (undone.is_ok(), again, op, undo)
         });
         cx.spawn(async move |this, cx| {
-            let (undone, again) = done.await;
+            let (undone, again, op, undo) = done.await;
             let _ = this.update(cx, |this, cx| {
                 if undone {
                     this.history.undone(again);
+                } else {
+                    this.history.undo_failed(op, undo);
                 }
                 this.reload(cx);
             });
@@ -286,14 +300,13 @@ impl Desk {
             if let Err(err) = &result {
                 log::warn!("desktop: redo failed: {err:?}");
             }
+            let undo = undo.or_else(|| undo_of_new(&op, result.is_ok()));
             (op, undo)
         });
         cx.spawn(async move |this, cx| {
             let (op, undo) = done.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(undo) = undo {
-                    this.history.redone(op, undo);
-                }
+                this.history.redo_ended(op, undo);
                 this.reload(cx);
             });
         })

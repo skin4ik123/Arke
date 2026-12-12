@@ -35,6 +35,8 @@ pub(crate) const HOST_ARG: &str = "--thumb-host";
 /// Longest a thumbnail may take; a cold one of a large 8K video takes a few seconds.
 #[cfg(not(test))]
 const TIMEOUT: Duration = Duration::from_secs(8);
+/// How long a write of a file's details is waited for.
+const WRITE_TIMEOUT: Duration = Duration::from_mins(1);
 #[cfg(test)]
 const TIMEOUT: Duration = Duration::from_millis(1500);
 /// The host exits after this long without a request.
@@ -386,7 +388,15 @@ fn exchange(
     max_side: u32,
     edit: Option<DocEdit>,
 ) -> Result<Option<Reply>, HostError> {
-    for attempt in 0..2 {
+    // A write is sent once and waited for long: a slow save (a big document, a share) mustn't
+    // end the host halfway through it, and a crashed one isn't written again.
+    let write = matches!(kind, Kind::SetDocProp);
+    let (tries, timeout) = if write {
+        (1, WRITE_TIMEOUT)
+    } else {
+        (2, TIMEOUT)
+    };
+    for attempt in 0..tries {
         if state.host.is_none() {
             if state.blocked_until.is_some_and(|t| Instant::now() < t) {
                 return Err(HostError::Unavailable("started recently and failed".into()));
@@ -425,15 +435,15 @@ fn exchange(
             continue;
         }
         loop {
-            match host.replies.recv_timeout(TIMEOUT) {
+            match host.replies.recv_timeout(timeout) {
                 Ok(reply) if reply.id == id => return Ok(Some(reply)),
                 // A late answer to a request given up on before.
                 Ok(_) => {}
                 Err(flume::RecvTimeoutError::Timeout) => {
                     log::warn!(
-                        "thumbnail host: no thumbnail of {} after {} ms, ending it",
+                        "thumbnail host: no answer about {} after {} ms, ending it",
                         path.display(),
-                        TIMEOUT.as_millis()
+                        timeout.as_millis()
                     );
                     state.host = None;
                     return Ok(None);
