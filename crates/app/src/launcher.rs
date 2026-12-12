@@ -47,6 +47,22 @@ const GAP: f32 = 12.;
 const AT_HAND: usize = 12;
 const AT_HAND_ROW: usize = 6;
 
+/// Whether `target` is File Explorer's entry in Start (`shell:AppsFolder\Microsoft.Windows.Explorer`).
+fn is_file_explorer(target: &str) -> bool {
+    target
+        .strip_prefix("shell:AppsFolder\\")
+        .is_some_and(|id| id.eq_ignore_ascii_case("Microsoft.Windows.Explorer"))
+}
+
+/// Whether `target` opens in Prostor: File Explorer's entry while File Explorer opens in it.
+fn opens_in_prostor(target: &str, cx: &mut App) -> bool {
+    is_file_explorer(target)
+        && crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .opens_file_explorer()
+}
+
 /// How many of each kind a search lists.
 const MAX_PROGRAMS: usize = 6;
 const MAX_TASKS: usize = 5;
@@ -755,6 +771,25 @@ impl Launcher {
         self.run(action, admin, window, cx);
     }
 
+    /// A window of Prostor's for File Explorer's entry `target`, as Win+E opens one.
+    fn open_prostor(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.catalog
+            .update(cx, |catalog, cx| catalog.launched(target, cx));
+        close(window, cx);
+        let services = self.services.clone();
+        cx.defer(move |cx| {
+            let open = crate::instance::OpenRequest {
+                path: None,
+                bench: None,
+                bench_out: None,
+                launched_unix_ms: 0,
+                page: None,
+                new_window: false,
+            };
+            crate::open_request::handle_open(cx, &services, open, std::time::Instant::now());
+        });
+    }
+
     fn run(&mut self, action: Action, admin: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Opened for a short text typed: that text shows it first next time.
         let typed = self.query(cx);
@@ -771,6 +806,11 @@ impl Launcher {
                 .update(cx, |catalog, cx| catalog.teach(&typed, &target, cx));
         }
         match action {
+            // File Explorer opens in Prostor, as Win+E does (#1281): Windows may start File
+            // Explorer itself from its Start entry, past the folder handler.
+            Action::Open(target) if !admin && opens_in_prostor(&target, cx) => {
+                self.open_prostor(&target, window, cx);
+            }
             Action::Open(target) => {
                 self.catalog
                     .update(cx, |catalog, cx| catalog.launched(&target, cx));

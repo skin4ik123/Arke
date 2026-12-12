@@ -2,7 +2,7 @@
 //! the order Windows keeps them, each with its windows; then the other apps, in the order their
 //! first window came.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::platform::desk::{AppId, Pin, TaskWindow, TrayIconId};
 use crate::platform::types::WindowRef;
@@ -30,8 +30,24 @@ pub(super) struct Group {
     pub(super) windows: Vec<usize>,
 }
 
-/// The buttons for `pins` and `windows` (in the order the windows came).
-pub(super) fn groups(pins: &[Pin], windows: &[TaskWindow]) -> Vec<Group> {
+/// File Explorer's AppUserModelID, which Windows' pin of it carries.
+const FILE_EXPLORER_ID: &str = "Microsoft.Windows.Explorer";
+
+/// Whether `pin` is Windows' pin of File Explorer: by its id, or, carrying none, by its program.
+pub(super) fn is_file_explorer(pin: &Pin) -> bool {
+    match pin.model_id.as_deref() {
+        Some(id) => id.eq_ignore_ascii_case(FILE_EXPLORER_ID),
+        None => pin
+            .target
+            .as_deref()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name.eq_ignore_ascii_case("explorer.exe")),
+    }
+}
+
+/// The buttons for `pins` and `windows` (in the order the windows came). With `ours_for_explorer`
+/// (folders and File Explorer open in Prostor) the File Explorer pin takes Prostor's windows.
+pub(super) fn groups(pins: &[Pin], windows: &[TaskWindow], ours_for_explorer: bool) -> Vec<Group> {
     let mut groups: Vec<Group> = pins
         .iter()
         .enumerate()
@@ -42,7 +58,9 @@ pub(super) fn groups(pins: &[Pin], windows: &[TaskWindow]) -> Vec<Group> {
         })
         .collect();
     for (wix, window) in windows.iter().enumerate() {
-        let pin = pins.iter().position(|pin| pin_matches(pin, window));
+        let pin = pins.iter().position(|pin| {
+            pin_matches(pin, window) || (ours_for_explorer && is_file_explorer(pin) && ours(window))
+        });
         let key = match (pin, &window.app) {
             (Some(ix), _) => GroupKey::Pin(pins[ix].link.clone()),
             (None, Some(app)) => GroupKey::App(app.clone()),
@@ -58,6 +76,11 @@ pub(super) fn groups(pins: &[Pin], windows: &[TaskWindow]) -> Vec<Group> {
         }
     }
     groups
+}
+
+/// Whether `window` is one of Prostor's.
+fn ours(window: &TaskWindow) -> bool {
+    matches!(&window.app, Some(AppId::Model(id)) if id.eq_ignore_ascii_case(arke_core::product::APP_ID))
 }
 
 /// Whether `window` belongs to `pin`: the same AppUserModelID, or, where either has none, the
@@ -116,7 +139,7 @@ mod tests {
             window(4, r"C:\tools\calc.exe", None),
             window(5, r"C:\word\winword.exe", Some("Word")),
         ];
-        let got = groups(&pins, &windows);
+        let got = groups(&pins, &windows, false);
         let shape: Vec<(Option<usize>, Vec<usize>)> =
             got.iter().map(|g| (g.pin, g.windows.clone())).collect();
         assert_eq!(
@@ -132,6 +155,32 @@ mod tests {
     }
 
     #[test]
+    fn the_file_explorer_pin_takes_prostors_windows_when_prostor_opens_folders() {
+        let pins = [pin(
+            "File Explorer",
+            r"C:\Windows\explorer.exe",
+            Some("Microsoft.Windows.Explorer"),
+        )];
+        let windows = [window(
+            1,
+            r"C:\Prostor\prostor.exe",
+            Some(arke_core::product::APP_ID),
+        )];
+        assert_eq!(groups(&pins, &windows, true)[0].windows, vec![0]);
+        let apart = groups(&pins, &windows, false);
+        assert_eq!((apart.len(), apart[0].windows.len()), (2, 0));
+        // An old pin with no id, by its program.
+        let mut old = pins[0].clone();
+        old.model_id = None;
+        assert!(is_file_explorer(&old));
+        assert!(!is_file_explorer(&pin(
+            "Notes",
+            r"C:\Windows\notepad.exe",
+            None
+        )));
+    }
+
+    #[test]
     fn a_pin_with_an_id_takes_only_windows_with_that_id() {
         let pins = [pin("Chrome", r"C:\chrome\chrome.exe", Some("Chrome"))];
         // A Chrome app window carries its own id: a button of its own, as in Windows.
@@ -140,7 +189,7 @@ mod tests {
             window(2, r"C:\chrome\chrome.exe", Some("chrome")),
             window(3, r"C:\chrome\chrome.exe", None),
         ];
-        let got = groups(&pins, &windows);
+        let got = groups(&pins, &windows, false);
         assert_eq!(got[0].windows, [1, 2]);
         assert_eq!(got[1].windows, [0]);
     }
@@ -150,7 +199,7 @@ mod tests {
         let mut lone = window(7, r"C:\x.exe", None);
         lone.app = None;
         lone.program = None;
-        let got = groups(&[], &[lone.clone(), lone]);
+        let got = groups(&[], &[lone.clone(), lone], false);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].key, GroupKey::Lone(WindowRef::from_raw(7)));
     }

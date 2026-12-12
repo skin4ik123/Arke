@@ -194,6 +194,25 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
     taskbars.bars = bars;
 }
 
+/// A window of Prostor's, as its own shortcut opens one: this exe started without arguments
+/// hands that to the resident Prostor.
+fn open_prostor(cx: &App) {
+    cx.background_executor()
+        .spawn(async {
+            let started = std::env::current_exe().and_then(|exe| {
+                std::process::Command::new(exe)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+            });
+            if let Err(err) = started {
+                log::warn!("taskbar: Prostor's window didn't open: {err}");
+            }
+        })
+        .detach();
+}
+
 /// Starts Windows' `program` (found where Windows finds programs by name) with `arguments`, off the
 /// UI thread.
 fn run_program(program: &'static str, arguments: String, cx: &App) {
@@ -537,6 +556,10 @@ impl Bar {
     /// Starts the button's app again: its pin's shortcut, else its Store app or its program.
     fn launch(&mut self, key: &GroupKey, cx: &mut Context<Self>) {
         self.close_list(cx);
+        let ours_for_explorer = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .opens_file_explorer();
         let target = {
             let tasks = self.tasks.read(cx);
             tasks
@@ -545,6 +568,11 @@ impl Bar {
                 .find(|g| &g.key == key)
                 .and_then(|group| {
                     if let Some(pin) = group.pin.and_then(|ix| tasks.pins.get(ix)) {
+                        // File Explorer opens in Prostor, as Win+E does: Windows may start File
+                        // Explorer itself from its pin, past the folder handler (#1281).
+                        if ours_for_explorer && groups::is_file_explorer(pin) {
+                            return None;
+                        }
                         return Some(pin.link.to_string_lossy().into_owned());
                     }
                     tasks.windows_of(group).next().and_then(|w| match &w.app {
@@ -556,6 +584,9 @@ impl Bar {
                 })
         };
         let Some(target) = target else {
+            if ours_for_explorer && self.is_file_explorer(key, cx) {
+                open_prostor(cx);
+            }
             return;
         };
         cx.background_executor()
@@ -565,6 +596,18 @@ impl Bar {
                 }
             })
             .detach();
+    }
+
+    /// Whether the button `key` is File Explorer's pin.
+    fn is_file_explorer(&self, key: &GroupKey, cx: &App) -> bool {
+        let tasks = self.tasks.read(cx);
+        tasks
+            .groups
+            .iter()
+            .find(|g| &g.key == key)
+            .and_then(|g| g.pin)
+            .and_then(|ix| tasks.pins.get(ix))
+            .is_some_and(groups::is_file_explorer)
     }
 
     fn run(&mut self, act: Act, cx: &mut Context<Self>) {
