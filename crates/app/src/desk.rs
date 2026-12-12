@@ -148,9 +148,32 @@ pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
         let current: Current = Rc::default();
         if let Some(view) = view {
             open(view, &current, cx);
+        } else if parts.desktop {
+            // A slow logon: the shell's desktop came later than the wait. Looked for until it
+            // is there, then laid into.
+            let current = Rc::clone(&current);
+            cx.spawn(async move |cx| {
+                loop {
+                    let view = cx
+                        .background_executor()
+                        .spawn(async { wait_for_view() })
+                        .await;
+                    if let Some(view) = view {
+                        let opened = current
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|(_, d)| d.upgrade().is_some());
+                        if !opened {
+                            cx.update(|cx| open(view, &current, cx));
+                        }
+                        break;
+                    }
+                }
+            })
+            .detach();
         }
         let bars = parts.taskbar.then(|| taskbar::start(cx));
-        follow_changes(current, view.is_some(), bars, cx);
+        follow_changes(current, parts.desktop, bars, cx);
     });
     std::process::ExitCode::SUCCESS
 }
@@ -411,7 +434,14 @@ fn follow_changes(current: Current, desktop: bool, bars: Option<taskbar::Shared>
                     .background_executor()
                     .spawn(async { wait_for_view() })
                     .await;
-                if let Some(view) = view {
+                // Not when another wait (the one after a slow logon) opened it meanwhile.
+                let opened = current
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(_, d)| d.upgrade().is_some());
+                if let Some(view) = view
+                    && !opened
+                {
                     let current = Rc::clone(&current);
                     cx.update(|cx| open(view, &current, cx));
                 }
