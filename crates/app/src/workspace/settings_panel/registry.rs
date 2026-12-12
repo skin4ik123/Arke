@@ -732,6 +732,7 @@ pub(super) static ROWS: &[Row] = &[
         files::network_thumbnails,
     )
     .sub()
+    .words(&["settings.network_thumbnails_words"])
     .holds(on_off!(network_thumbnails)),
     Row::new(
         (P::Browsing, G::Shown, 65),

@@ -1885,6 +1885,17 @@ settings.network_thumbnails_desc:
   ru: "Медленнее, так как читаются с сервера"
   fr: "Plus lent, car elles sont lues depuis le serveur"
   ko: "서버에서 읽어 오므로 더 느립니다"
+settings.network_thumbnails_words:
+  en: "network, nas, share, smb, unc, mapped drive, network drive, server, photos, pictures, previews, no thumbnails"
+  zh-TW: "網路, 網路磁碟機, 網路磁碟, 網路芳鄰, 共用資料夾, 伺服器, 縮圖, 預覽, 圖片, 照片, 沒有縮圖"
+  zh-CN: "网络, 网络磁盘, 网络驱动器, 网络位置, 共享文件夹, 服务器, 缩略图, 预览, 图片, 照片, 没有缩略图"
+  de: "Netzwerk, NAS, Freigabe, SMB, Netzlaufwerk, Server, Miniaturen, Vorschau, Fotos, Bilder"
+  es: "red, NAS, recurso compartido, SMB, unidad de red, servidor, miniaturas, vista previa, fotos, imágenes"
+  pt-BR: "rede, NAS, compartilhamento, SMB, unidade de rede, servidor, miniaturas, pré-visualização, fotos, imagens"
+  ja: "ネットワーク, NAS, 共有, SMB, ネットワークドライブ, サーバー, サムネイル, プレビュー, 写真, 画像"
+  ru: "сеть, NAS, общая папка, SMB, сетевой диск, сервер, эскизы, предпросмотр, фото, изображения"
+  fr: "réseau, NAS, partage, SMB, lecteur réseau, serveur, miniatures, aperçu, photos, images"
+  ko: "네트워크, NAS, 공유, SMB, 네트워크 드라이브, 서버, 미리 보기, 썸네일, 사진, 이미지"
 settings.windows_icons:
   en: "Windows file icons"
   zh-TW: "使用 Windows 檔案圖示"
