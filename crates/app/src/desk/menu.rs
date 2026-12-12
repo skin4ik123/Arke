@@ -207,7 +207,13 @@ pub(super) struct Menu {
     /// The pointer has moved since the menu opened: a row the menu opened under lights only
     /// then, as in the file list's menus.
     pointer_moved: bool,
+    /// While Windows' entries are read: the menu isn't shown yet, so it appears once, whole,
+    /// rather than first without them and then again with them. Ends it after [`WHOLE_WAIT`].
+    waiting: Option<Task<()>>,
 }
+
+/// The longest a menu waits for Windows' entries before it is shown without them.
+const WHOLE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Menu {
     /// The rows of the level at `level` (0: the menu itself).
@@ -294,13 +300,27 @@ impl Desk {
             session: None,
             pending: None,
             pointer_moved: false,
+            waiting: None,
         });
+        // Shown without Windows' entries if they take too long.
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WHOLE_WAIT).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(menu) = this.menu.as_mut() {
+                    menu.waiting = None;
+                    cx.notify();
+                }
+            });
+        });
+        if let Some(menu) = self.menu.as_mut() {
+            menu.waiting = Some(timer);
+        }
         self.read_windows_menu(target, extended, cx);
         cx.notify();
     }
 
     /// Reads Windows' menu for `target` off the UI thread and lays it into the open menu.
-    fn read_windows_menu(&self, target: Target, extended: bool, cx: &mut Context<Self>) {
+    fn read_windows_menu(&mut self, target: Target, extended: bool, cx: &mut Context<Self>) {
         let Some(serial) = self.menu.as_ref().map(|m| m.serial) else {
             return;
         };
@@ -310,6 +330,10 @@ impl Desk {
             Target::Empty => (shell_desk::desktop_folder().into_iter().collect(), true),
         };
         if paths.is_empty() {
+            // Nothing to ask Windows for: the menu as it is, now.
+            if let Some(menu) = self.menu.as_mut() {
+                menu.waiting = None;
+            }
             return;
         }
         let read = cx
@@ -331,6 +355,11 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         let Some(read) = read else {
+            // Nothing from Windows: the menu as it is.
+            if let Some(menu) = self.menu.as_mut().filter(|m| m.serial == serial) {
+                menu.waiting = None;
+                cx.notify();
+            }
             return;
         };
         let Some(items) = self
@@ -357,6 +386,7 @@ impl Desk {
             self.empty_rows(&windows)
         };
         if let Some(menu) = self.menu.as_mut() {
+            menu.waiting = None;
             menu.session = Some(read.session);
             menu.rows = rows;
             if items {
@@ -761,7 +791,11 @@ impl Desk {
             .take_while(|(level, popup)| *level <= open.len() && popup.path[..] == open[..*level])
             .count();
         menu.popups.truncate(still);
-        if menu.popups.len() > menu.open.len() || menu.opening || menu.failed {
+        if menu.waiting.is_some()
+            || menu.popups.len() > menu.open.len()
+            || menu.opening
+            || menu.failed
+        {
             return;
         }
         menu.opening = true;

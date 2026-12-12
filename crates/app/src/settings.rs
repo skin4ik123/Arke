@@ -1980,7 +1980,6 @@ impl Settings {
             keep_running: true,
             autostart: true,
             global_search: true,
-            expand_more_options: true,
             ..Self::default()
         };
         fresh.prostor_layout_once();
@@ -1995,13 +1994,21 @@ impl Settings {
         if self.prostor_layout >= PROSTOR_LAYOUT {
             return;
         }
+        if self.prostor_layout < 1 {
+            self.tab_layout = TabLayout::Horizontal;
+            self.tab_strip_place = TabStripPlace::TitleBar;
+            self.new_tab = NewTabAction::Home;
+            self.nav_pane_bar = vec!["back".into(), "forward".into(), "refresh".into()];
+            self.nav_sidebar_top = vec!["edit_layout".into()];
+            self.favorites_list = true;
+        }
+        // 2: the context menu as Windows 11's: Prostor's commands at once, and Windows' and the
+        // other programs' under "Show more options" (all of them in it made the menu a long
+        // list that filled in while it showed). Pinned ones stay on top.
+        if self.prostor_layout < 2 {
+            self.expand_more_options = false;
+        }
         self.prostor_layout = PROSTOR_LAYOUT;
-        self.tab_layout = TabLayout::Horizontal;
-        self.tab_strip_place = TabStripPlace::TitleBar;
-        self.new_tab = NewTabAction::Home;
-        self.nav_pane_bar = vec!["back".into(), "forward".into(), "refresh".into()];
-        self.nav_sidebar_top = vec!["edit_layout".into()];
-        self.favorites_list = true;
     }
 
     /// [`Self::favorites_list`] turned off: the list's first folders go back on the tiles (as
@@ -2093,7 +2100,7 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
 const SETTINGS_VERSION: u32 = 2;
 
 /// The version of Prostor's own window layout ([`Settings::prostor_layout_once`]).
-const PROSTOR_LAYOUT: u32 = 1;
+const PROSTOR_LAYOUT: u32 = 2;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
@@ -3817,7 +3824,21 @@ mod tests {
         assert_eq!(fresh.tab_strip_place, TabStripPlace::TitleBar);
         assert_eq!(fresh.nav_pane_bar, ["back", "forward", "refresh"]);
         assert!(fresh.favorites_list);
+        assert!(
+            !fresh.expand_more_options,
+            "Windows' items under Show more options"
+        );
         assert_eq!(fresh.prostor_layout, PROSTOR_LAYOUT);
+        // Settings that had the first layout get the menu's change only.
+        let mut first = Settings {
+            prostor_layout: 1,
+            expand_more_options: true,
+            tab_layout: TabLayout::Vertical,
+            ..Settings::default()
+        };
+        first.prostor_layout_once();
+        assert!(!first.expand_more_options);
+        assert_eq!(first.tab_layout, TabLayout::Vertical);
         let mut older = Settings::default();
         older.prostor_layout_once();
         assert_eq!(older.tab_strip_place, TabStripPlace::TitleBar);
@@ -3918,8 +3939,8 @@ mod tests {
         assert_eq!(settings, Settings::fresh());
         assert!(!settings.roles_on, "roles only when turned on");
         assert!(
-            settings.expand_more_options,
-            "everything in the menu from the start"
+            !settings.expand_more_options,
+            "Windows' items under Show more options, as in Windows 11"
         );
         std::fs::write(&path, br#"{"show_hidden": true, "material": "glass"}"#).unwrap();
         let (settings, first_run) = read_at_start(&path);
