@@ -213,7 +213,10 @@ pub enum Power {
 
 /// Does `power`. Whether Windows took it.
 pub fn power(power: Power) -> bool {
+    use std::os::windows::process::CommandExt as _;
     use windows::Win32::System::Power::SetSuspendState;
+    /// No console window flashing up for Windows' shutdown tool.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     use windows::Win32::System::Shutdown::LockWorkStation;
     match power {
         // SAFETY: plain Win32 calls.
@@ -228,14 +231,11 @@ pub fn power(power: Power) -> bool {
                 Power::Restart => "/r",
                 _ => "/l",
             };
-            let Some(system) = std::env::var_os("SystemRoot") else {
+            let Some(system) = system_folder() else {
                 return false;
             };
-            let tool = std::path::Path::new(&system)
-                .join("System32")
-                .join("shutdown.exe");
-            let mut command = std::process::Command::new(tool);
-            command.arg(flag);
+            let mut command = std::process::Command::new(system.join("shutdown.exe"));
+            command.arg(flag).creation_flags(CREATE_NO_WINDOW);
             if power != Power::SignOut {
                 command.args(["/t", "0"]);
             }
@@ -244,10 +244,25 @@ pub fn power(power: Power) -> bool {
     }
 }
 
+/// Windows' System32 folder, from Windows itself (not from the environment, which a program
+/// that started this one could have set).
+fn system_folder() -> Option<std::path::PathBuf> {
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = [0u16; 260];
+    // SAFETY: `buffer` is writable for its length; the length written comes back.
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    (len > 0 && len < buffer.len())
+        .then(|| std::path::PathBuf::from(String::from_utf16_lossy(&buffer[..len])))
+}
+
 /// Empties the Recycle Bin of every drive, with Windows' progress but not its question (the
 /// launcher asked). Whether Windows did it. Background thread.
 pub fn empty_recycle_bin() -> bool {
     use windows::Win32::UI::Shell::{SHERB_NOCONFIRMATION, SHERB_NOSOUND, SHEmptyRecycleBinW};
+    // The shell's bins are COM objects behind this call.
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
     // SAFETY: plain shell call: every drive's bin, no owner window.
     unsafe {
         SHEmptyRecycleBinW(

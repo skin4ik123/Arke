@@ -304,9 +304,17 @@ fn ask_for_launcher(cx: &App) {
                 &crate::instance::Request::Launcher,
                 crate::instance::CLIENT_TIMEOUT,
             );
-            if sent != crate::instance::SendOutcome::Delivered {
-                log::warn!("taskbar: no launcher ({sent:?}); Windows' Start instead");
-                shell_desk::open_panel(Panel::Start);
+            match sent {
+                crate::instance::SendOutcome::Delivered => {}
+                // No resident Prostor at all: Windows' Start.
+                crate::instance::SendOutcome::NoServer => {
+                    log::warn!("taskbar: no launcher; Windows' Start instead");
+                    shell_desk::open_panel(Panel::Start);
+                }
+                // A slow one may still open its launcher: Windows' Start too would make two.
+                crate::instance::SendOutcome::Failed => {
+                    log::warn!("taskbar: the launcher didn't answer in time");
+                }
             }
         })
         .detach();
