@@ -198,7 +198,15 @@ impl Catalog {
     /// file of its own, for the role.
     pub(crate) fn teach(&mut self, typed: &str, target: &str, cx: &mut Context<Self>) {
         let typed = typed.trim().to_lowercase();
-        if typed.is_empty() || typed.chars().count() > TAUGHT_MAX_CHARS || !self.history_read {
+        if typed.is_empty()
+            || typed.chars().count() > TAUGHT_MAX_CHARS
+            || !self.history_read
+            // A line of the file each: no tabs or line breaks in either part.
+            || typed.chars().any(char::is_control)
+            || target.chars().any(char::is_control)
+            // Enough short names; a new one past them isn't kept.
+            || (self.taught.len() >= TAUGHT_MAX && !self.taught.contains_key(&typed))
+        {
             return;
         }
         self.taught.insert(typed, target.to_owned());
@@ -247,6 +255,9 @@ impl Catalog {
             .detach();
     }
 }
+
+/// The most short names kept.
+const TAUGHT_MAX: usize = 1000;
 
 /// The launcher's files written whole (through a file beside, so a crash leaves the old one) and
 /// in the order asked for: an older write that comes after a newer one of a file is skipped.
