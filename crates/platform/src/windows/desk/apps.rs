@@ -161,6 +161,7 @@ pub fn recent_documents(limit: usize) -> Vec<RecentDocument> {
     let Ok(_com) = Com::init() else {
         return Vec::new();
     };
+    let network = crate::windows::network_drive_roots();
     let mut found = Vec::new();
     for (opened, link) in links {
         if found.len() >= limit {
@@ -169,8 +170,26 @@ pub fn recent_documents(limit: usize) -> Vec<RecentDocument> {
         let Some(path) = crate::windows::desk::pins::link_target(&link) else {
             continue;
         };
-        // A document: a file that is still there.
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+        // A document: a file that is still there. One on the network isn't looked at: a share
+        // that is gone would hold the launcher up for half a minute (and be asked who we are);
+        // listed when it looks like a file, it says so itself when it is opened.
+        let on_network = {
+            let text = path.to_string_lossy();
+            (text.starts_with(r"\\") && !text.starts_with(r"\\?\") && !text.starts_with(r"\\.\"))
+                || path.components().next().is_some_and(|first| {
+                    let root = std::path::PathBuf::from(format!(
+                        "{}\\",
+                        first.as_os_str().to_string_lossy()
+                    ));
+                    network.contains(&root)
+                })
+        };
+        let document = if on_network {
+            path.extension().is_some()
+        } else {
+            std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+        };
+        if document {
             found.push(RecentDocument { path, opened });
         }
     }

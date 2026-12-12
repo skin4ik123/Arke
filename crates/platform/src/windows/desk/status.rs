@@ -148,10 +148,23 @@ fn medium() -> Option<Medium> {
     medium_of(&types)
 }
 
+/// The interface types of tunnels (VPNs such as WireGuard, PPP dial-ups): they run over another
+/// adapter, which is the one shown.
+const TUNNELS: [u32; 3] = [23, 53, 131];
+
 /// What Windows shows for adapters of `types` with a gateway: a cable over Wi-Fi over a mobile
-/// network, as the route through a cable is preferred.
+/// network, as the route through a cable is preferred. A VPN shows what it runs over (a cable
+/// when only the VPN is seen).
 fn medium_of(types: &[u32]) -> Option<Medium> {
-    let kinds = types.iter().map(|&t| {
+    let real: Vec<u32> = types
+        .iter()
+        .copied()
+        .filter(|t| !TUNNELS.contains(t))
+        .collect();
+    if real.is_empty() {
+        return (!types.is_empty()).then_some(Medium::Wired);
+    }
+    let kinds = real.into_iter().map(|t| {
         if t == WIRELESS {
             Medium::Wireless
         } else if CELLULAR.contains(&t) {
@@ -201,5 +214,13 @@ mod tests {
         assert_eq!(medium_of(&[243, 71]), Some(Medium::Wireless));
         assert_eq!(medium_of(&[244]), Some(Medium::Cellular));
         assert_eq!(medium_of(&[]), None);
+    }
+
+    #[test]
+    fn a_vpn_shows_what_it_runs_over() {
+        // WireGuard (53) over Wi-Fi, a tunnel (131) over a mobile network.
+        assert_eq!(medium_of(&[53, 71]), Some(Medium::Wireless));
+        assert_eq!(medium_of(&[131, 243]), Some(Medium::Cellular));
+        assert_eq!(medium_of(&[23]), Some(Medium::Wired));
     }
 }

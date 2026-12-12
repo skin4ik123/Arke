@@ -135,13 +135,19 @@ mod com {
         /// the new one hears it enter, and `effect` gets the new one's answer. Whether it moved.
         fn follow(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> bool {
             let over = self.over(at);
-            let mut state = self.state.borrow_mut();
-            let Some(drag) = state.as_mut() else {
+            {
+                let state = self.state.borrow();
+                match state.as_ref() {
+                    None => return false,
+                    Some(drag) if drag.over == over && drag.target.is_some() => return false,
+                    Some(_) => {}
+                }
+            }
+            // Out of the cell for the COM calls below: a target that pumps messages while it
+            // answers can bring this object's own calls back in meanwhile (no borrow held then).
+            let Some(mut drag) = self.state.borrow_mut().take() else {
                 return false;
             };
-            if drag.over == over && drag.target.is_some() {
-                return false;
-            }
             if let Some(old) = drag.target.take() {
                 // SAFETY: a COM call on the target that heard the drag enter.
                 let _ = unsafe { old.DragLeave() };
@@ -153,6 +159,11 @@ mod com {
                 let _ = unsafe { target.DragEnter(&drag.data, keys, *at, effect) };
             } else {
                 none(effect);
+            }
+            // Back, unless a new drag came in meanwhile.
+            let mut state = self.state.borrow_mut();
+            if state.is_none() {
+                *state = Some(drag);
             }
             true
         }

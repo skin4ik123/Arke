@@ -142,18 +142,33 @@ fn kill(slot: &mut Slot) -> bool {
     true
 }
 
-/// One look at the desktop's process, unless Prostor is quitting: ends it when the parts went off or changed, notes when it
-/// ended on its own, and starts it when a part is on. Returns the pause to keep before it is
-/// started again after it ended on its own.
-fn tend(slot: &mut Slot, parts: Parts, running: &mut Parts, ended: &mut u32) -> Next {
+/// After this many ends in a row soon after starting, the desktop isn't started again until its
+/// parts change (or Prostor starts again): Windows' own desktop and taskbar stay meanwhile,
+/// rather than coming and going every minute.
+const GIVE_UP_AFTER: u32 = 6;
+
+/// One look at the desktop's process, unless Prostor is quitting: ends it when the parts went
+/// off or changed, notes when it ended on its own, and starts it when a part is on. Runs under
+/// the slot's lock, so Windows' taskbar is given back by the caller, after it (`Look::give_back`).
+fn tend(slot: &mut Slot, parts: Parts, running: &mut Parts, ended: &mut u32) -> Look {
+    let mut look = Look {
+        next: Next::Look,
+        give_back: false,
+    };
     if slot.quitting {
-        return Next::Stop;
+        look.next = Next::Stop;
+        return look;
     }
     let want = parts.any();
     // Other parts, or none: the process ends (and starts again with the other parts).
     if (!want || *running != parts) && kill(slot) {
-        give_taskbar_back();
+        look.give_back = true;
         *ended = 0;
+    }
+    if *running != parts && slot.child.is_none() {
+        // New parts start over, also after giving up.
+        *ended = 0;
+        *running = parts;
     }
     if let Some((process, started)) = slot.child.as_mut()
         && let Ok(Some(status)) = process.try_wait()
@@ -164,22 +179,44 @@ fn tend(slot: &mut Slot, parts: Parts, running: &mut Parts, ended: &mut u32) -> 
             *ended + 1
         };
         slot.child = None;
-        give_taskbar_back();
+        look.give_back = true;
         if want {
-            log::warn!("desktop: its process ended ({status}); starting it again");
-            return Next::Pause(pause_after(*ended));
+            log::warn!("desktop: its process ended ({status})");
+            gave_up(*ended);
+            look.next = Next::Pause(pause_after(*ended));
+            return look;
         }
     }
-    if want && slot.child.is_none() {
+    if want && slot.child.is_none() && *ended < GIVE_UP_AFTER {
         match start(parts) {
             Ok(process) => {
                 slot.child = Some((process, Instant::now()));
                 *running = parts;
             }
-            Err(err) => log::warn!("desktop: not started: {err}"),
+            Err(err) => {
+                log::warn!("desktop: not started: {err}");
+                *ended += 1;
+                gave_up(*ended);
+                look.next = Next::Pause(pause_after(*ended));
+            }
         }
     }
-    Next::Look
+    look
+}
+
+/// Says so when `ended` ends in a row mean the desktop isn't started again.
+fn gave_up(ended: u32) {
+    if ended == GIVE_UP_AFTER {
+        log::error!("desktop: it kept ending; Windows' own stays until its parts change");
+    }
+}
+
+/// What a look at the desktop's process asks of the host's thread once the lock is let go.
+struct Look {
+    next: Next,
+    /// The process ended: Windows' taskbar comes back (which can take a couple of seconds, so
+    /// not while the quit handler could be waiting for the lock).
+    give_back: bool,
 }
 
 /// What the host's thread does after a look at the desktop's process.
@@ -207,14 +244,23 @@ fn run(wanted: &flume::Receiver<Parts>, shared: &Running) {
             Err(flume::RecvTimeoutError::Timeout) => {}
             Err(flume::RecvTimeoutError::Disconnected) => break,
         }
-        let next = tend(&mut shared.lock(), parts, &mut running, &mut ended);
-        match next {
+        let look = tend(&mut shared.lock(), parts, &mut running, &mut ended);
+        if look.give_back {
+            give_taskbar_back();
+        }
+        match look.next {
             Next::Look => {}
-            Next::Pause(pause) => std::thread::sleep(pause),
+            // Woken early by a change of the parts.
+            Next::Pause(pause) => {
+                if let Ok(p) = wanted.recv_timeout(pause) {
+                    parts = p;
+                }
+            }
             Next::Stop => return,
         }
     }
-    if kill(&mut shared.lock()) {
+    let killed = kill(&mut shared.lock());
+    if killed {
         give_taskbar_back();
     }
 }
@@ -280,6 +326,22 @@ mod tests {
                 taskbar: false
             }
         );
+    }
+
+    #[test]
+    fn a_desktop_that_keeps_ending_is_given_up_until_its_parts_change() {
+        let parts = Parts {
+            desktop: true,
+            taskbar: false,
+        };
+        let mut slot = Slot::default();
+        let mut running = parts;
+        let mut ended = GIVE_UP_AFTER;
+        let look = tend(&mut slot, parts, &mut running, &mut ended);
+        assert!(slot.child.is_none(), "not started again");
+        assert!(matches!(look.next, Next::Look));
+        assert!(!look.give_back);
+        assert_eq!(ended, GIVE_UP_AFTER);
     }
 
     #[test]
