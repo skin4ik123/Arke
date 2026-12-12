@@ -551,6 +551,9 @@ fn app_main(mut args: Args) {
             // Arke's own desktop, in a process the resident Arke keeps running (`desk_host.rs`).
             #[cfg(windows)]
             desk_host::follow(&store, cx);
+            // Start's programs read before Start is first pressed.
+            #[cfg(windows)]
+            launcher::warm(cx);
         }
         // The key that brings Arke forward from any program (#293); none is set by default.
         if bench.is_none() {

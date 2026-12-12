@@ -112,6 +112,23 @@ impl Global for LeftOnClick {}
 /// same click (pressing Start takes the focus first): it closed the launcher, as Start does.
 const SAME_CLICK: Duration = Duration::from_millis(600);
 
+/// Reads the catalog in the background soon after the resident Prostor starts, so the first
+/// Start press shows the programs at once (the shell's first read of them takes seconds).
+pub(crate) fn warm(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        cx.update(|cx| {
+            let catalog = Catalog::global(cx);
+            let role = current_role(cx);
+            catalog.update(cx, |catalog, cx| {
+                catalog.set_role(&role);
+                catalog.refresh(cx);
+            });
+        });
+    })
+    .detach();
+}
+
 /// Opens the launcher, or closes it when it is open (the Start button pressed again).
 pub(crate) fn toggle(services: &Services, cx: &mut App) {
     if let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0)
