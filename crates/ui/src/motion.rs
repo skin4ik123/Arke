@@ -1030,10 +1030,11 @@ mod tests {
             let mut pace = Pace::default();
             let mut now = start;
             let mut verdict = None;
-            for _ in 0..WEIGHED + 1 {
+            for _ in 0..=WEIGHED {
                 for &gap in gaps {
                     now += Duration::from_millis(gap);
-                    verdict = verdict.or(pace.step(now));
+                    let step = pace.step(now);
+                    verdict = verdict.or(step);
                 }
             }
             verdict
