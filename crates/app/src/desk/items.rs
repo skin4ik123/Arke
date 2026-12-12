@@ -68,6 +68,20 @@ impl Geometry {
         }
     }
 
+    /// Where the item's icon is drawn: what takes files dropped onto the item (a folder, the
+    /// Recycle Bin, a program). Only the icon, not the cell around it: icons are put down next to
+    /// such an item all the time, and a drop that close mustn't move files into it.
+    pub(super) fn icon_rect(&self, item: &DeskItem) -> Bounds<Pixels> {
+        let b = self.bounds(item);
+        Bounds {
+            origin: point(
+                b.origin.x + (b.size.width - self.icon) / 2.,
+                b.origin.y + px(BOX_TOP),
+            ),
+            size: size(self.icon, self.icon),
+        }
+    }
+
     /// The item's highlight box: as wide as the cell and centered on the icon (the position is
     /// the icon's left edge), from just above the icon down past a two-line label.
     pub(super) fn bounds(&self, item: &DeskItem) -> Bounds<Pixels> {
@@ -157,6 +171,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = geometry.bounds(item);
+        let icon_rect = geometry.icon_rect(item);
         let group = SharedString::from(format!("desk-item-{ix}"));
         let name = item.parsing.clone();
         let kind = item.kind;
@@ -212,12 +227,23 @@ impl Desk {
             })
             // A folder, the Recycle Bin or a program lights while what it would take is over it.
             .when(takes_drops, |d| {
-                d.drag_over::<super::dnd::DraggedDesk>(|s, _, _, _| {
-                    s.bg(theme::desk_selected(true))
+                d.drag_over::<super::dnd::DraggedDesk>(move |s, _, window, _| {
+                    // Lit only while the drop would go in: over the icon (`Geometry::icon_rect`).
+                    if icon_rect.contains(&window.mouse_position()) {
+                        s.bg(theme::desk_selected(true))
+                    } else {
+                        s
+                    }
                 })
             })
             .on_drop(cx.listener(move |this, dragged: &super::dnd::DraggedDesk, window, cx| {
                 let (at, copy) = (window.mouse_position(), window.modifiers().control);
+                // Beside the icon, not on it: put down there, as on the empty desktop.
+                let kind = if icon_rect.contains(&at) {
+                    kind
+                } else {
+                    ItemKind::Other
+                };
                 this.drop_on_item(dragged, &drop_name, kind, at, copy, cx);
                 cx.stop_propagation();
             }))

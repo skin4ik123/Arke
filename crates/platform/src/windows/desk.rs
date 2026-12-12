@@ -23,6 +23,8 @@ mod watch;
 
 use std::path::{Path, PathBuf};
 
+use std::os::windows::ffi::OsStrExt as _;
+
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, PROPERTYKEY, RECT, S_OK, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Storage::EnhancedStorage::{
@@ -249,6 +251,41 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
         )
     }
     .is_ok()
+}
+
+/// Deletes the desktop's items `paths` as the shell's desktop does on Delete (to the Recycle Bin)
+/// or Shift+Delete (`permanent`): Windows' own confirmation, as the user set it, its progress and
+/// its messages, owned by `owner`. Blocks until done: a background thread's work. Whether it ran
+/// (cancelled counts as run).
+pub fn delete_items(
+    paths: &[std::path::PathBuf],
+    permanent: bool,
+    owner: Option<WindowRef>,
+) -> bool {
+    use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, SHFILEOPSTRUCTW, SHFileOperationW};
+    if paths.is_empty() {
+        return false;
+    }
+    // The list: each path NUL-terminated, one more NUL at the end.
+    let mut from: Vec<u16> = Vec::new();
+    for path in paths {
+        from.extend(path.as_os_str().encode_wide());
+        from.push(0);
+    }
+    from.push(0);
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: owner.map_or_else(HWND::default, to_hwnd),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        fFlags: if permanent { 0 } else { FOF_ALLOWUNDO.0 as u16 },
+        ..Default::default()
+    };
+    // SAFETY: `from` is double-NUL terminated and outlives the call; `op` is filled for FO_DELETE.
+    let code = unsafe { SHFileOperationW(&raw mut op) };
+    if code != 0 {
+        log::warn!("desktop: delete failed ({code:#x})");
+    }
+    code == 0
 }
 
 /// A child window's unhandled `WM_CONTEXTMENU` goes to its parent: embedded, Arke's desktop

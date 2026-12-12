@@ -947,7 +947,8 @@ impl Desk {
             .iter()
             .filter(|item| item.kind != shell_desk::ItemKind::Other)
             .map(|item| {
-                let b = geometry.bounds(item);
+                // The icon only, as for Prostor's own drags (`Geometry::icon_rect`).
+                let b = geometry.icon_rect(item);
                 let (left, top) = (at(b.origin.x), at(b.origin.y));
                 (
                     (left, top, left + at(b.size.width), top + at(b.size.height)),
@@ -1082,7 +1083,102 @@ impl Desk {
             self.properties_of_selection(cx);
             return true;
         }
+        if key == "delete" && !m.control && !m.alt {
+            self.delete_selected(m.shift, cx);
+            return true;
+        }
+        if m.control && !m.alt && !m.shift {
+            match key {
+                "c" | "insert" => self.clip_selected(false),
+                "x" => self.clip_selected(true),
+                "v" => self.paste_here(cx),
+                _ => return false,
+            }
+            return true;
+        }
+        if m.shift && !m.control && !m.alt && key == "insert" {
+            self.paste_here(cx);
+            return true;
+        }
         false
+    }
+
+    /// The selected items that are files or folders (not This PC, the Recycle Bin...).
+    fn selected_paths(&self) -> Vec<PathBuf> {
+        let order = self.order();
+        self.pick
+            .in_order(&order)
+            .into_iter()
+            .filter(|parsing| !parsing.starts_with("::"))
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    /// Delete and Shift+Delete on the desktop: to the Recycle Bin, or for good, with Windows' own
+    /// confirmation and progress, as on the shell's desktop.
+    fn delete_selected(&mut self, permanent: bool, cx: &mut Context<Self>) {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let owner = self.me;
+        let done = cx
+            .background_executor()
+            .spawn(async move { shell_desk::delete_items(&paths, permanent, owner) });
+        cx.spawn(async move |this, cx| {
+            done.await;
+            let _ = this.update(cx, Self::reload);
+        })
+        .detach();
+    }
+
+    /// Ctrl+C and Ctrl+X on the desktop: the selected files on the clipboard, as the file list
+    /// puts them (`explorer/ops.rs`).
+    fn clip_selected(&self, cut: bool) {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let shell = Arc::clone(&self.shell);
+        crate::platform::spawn_thread("desk-clipboard", move || {
+            let files = crate::shell::ClipboardFiles { paths, cut };
+            if let Err(err) = shell.set_clipboard_files(&files) {
+                log::warn!("desktop: the clipboard didn't take the files: {err:?}");
+            }
+        });
+    }
+
+    /// Ctrl+V on the desktop: the files on the clipboard copied (moved, when they were cut) into
+    /// the desktop folder.
+    fn paste_here(&mut self, cx: &mut Context<Self>) {
+        let Some(dest) = shell_desk::desktop_folder() else {
+            return;
+        };
+        let shell = Arc::clone(&self.shell);
+        let owner = self.me;
+        let done = cx.background_executor().spawn(async move {
+            let Ok(Some((files, _))) = shell.clipboard_files() else {
+                return false;
+            };
+            let op = if files.cut {
+                crate::shell::FileOp::Move {
+                    sources: files.paths,
+                    dest,
+                }
+            } else {
+                crate::shell::FileOp::Copy {
+                    sources: files.paths,
+                    dest,
+                }
+            };
+            shell.file_op(&op, owner).is_ok()
+        });
+        cx.spawn(async move |this, cx| {
+            if done.await {
+                let _ = this.update(cx, Self::reload);
+            }
+        })
+        .detach();
     }
 
     /// Keys on the desktop: arrows (Shift extends, Ctrl moves the keyboard only), Home and End,
