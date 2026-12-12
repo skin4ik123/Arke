@@ -452,6 +452,11 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   renderer sets its rasterizer state when it is made and binds everything else every frame. The
   log says how long it took (`GPU memory released`). Test:
   `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
+- Building for Windows on another system (`build.rs` `prebuilt_shaders`): there is no fxc.exe
+  there to compile `src/shaders.hlsl`, so a build for Windows on Linux copies the
+  `shaders_bytes.rs` that `GPUI_SHADERS_BYTES` names into `OUT_DIR` instead. That file holds the
+  shaders fxc made in a Windows build of the same `shaders.hlsl`; `tools/shaders-from-exe.py`
+  takes them out of such a build's exe. Builds on Windows are unchanged.
 
 ## accesskit_windows 0.34.0
 
@@ -611,6 +616,10 @@ With them, tests read what a screen reader is given through `Window::debug_a11y_
 - `src/gestures.rs` `advance_gesture_clock` (test support only) and `now`: the touch recognizer
   reads its own clock, which a test can hold still and move by hand, so a flick's release velocity
   and glide don't depend on how busy the machine is. Without a test moving it, it is the real time.
+- `src/window.rs` `Window::dispatch_event`: a file drag from another program entering, moving
+  over or dropping on the window sets the last input to the mouse. Such a drag sends no mouse
+  moves of the window's own, so after a key press the keyboard stayed the last input, under which
+  no hitbox counts as hovered, and a drop right after typing landed nowhere.
 
 The `examples`, `tests` and `benches` folders and their
 `Cargo.toml` entries are left out. Offered upstream; drop this copy once a gpui-pre has it.

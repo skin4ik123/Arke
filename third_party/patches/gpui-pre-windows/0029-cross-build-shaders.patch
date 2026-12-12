@@ -1,0 +1,41 @@
+Building for Windows on another system: the shaders a Windows build compiled, from GPUI_SHADERS_BYTES.
+
+diff --git a/build.rs b/build.rs
+index 4b5c3d66d7603809a02f1b4723484678399c7f12..acf3b31776356cf419c1b6389dd9d33b66c402ef 100644
+--- a/build.rs
++++ b/build.rs
+@@ -9,6 +9,34 @@ fn main() {
+         #[cfg(not(debug_assertions))]
+         compile_shaders();
+     }
++    #[cfg(not(target_os = "windows"))]
++    prebuilt_shaders();
++}
++
++/// Building for Windows elsewhere (no fxc there): the shaders fxc compiled on Windows, from the
++/// `shaders_bytes.rs` file `GPUI_SHADERS_BYTES` names (made from the same `shaders.hlsl`, e.g. by
++/// `tools/shaders-from-exe.py` from a Windows build). Without it such a build stops where the
++/// renderer includes the file, as before.
++#[cfg(not(target_os = "windows"))]
++fn prebuilt_shaders() {
++    println!("cargo:rerun-if-env-changed=GPUI_SHADERS_BYTES");
++    let for_windows = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
++    // The renderer includes the file only where debug assertions are off.
++    let release = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none();
++    let (Some(from), Some(out)) = (
++        std::env::var_os("GPUI_SHADERS_BYTES"),
++        std::env::var_os("OUT_DIR"),
++    ) else {
++        return;
++    };
++    if !(for_windows && release) {
++        return;
++    }
++    println!("cargo:rerun-if-changed={}", std::path::Path::new(&from).display());
++    if let Err(err) = std::fs::copy(&from, std::path::Path::new(&out).join("shaders_bytes.rs")) {
++        println!("cargo::error=GPUI_SHADERS_BYTES couldn't be copied: {err}");
++        std::process::exit(1);
++    }
+ }
+ 
+ #[cfg(all(target_os = "windows", not(debug_assertions)))]
