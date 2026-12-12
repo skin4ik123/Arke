@@ -1493,13 +1493,20 @@ impl Bar {
                 })
             };
             let state = crate::popup::open(owner, anchor, &group, content, dismiss, true, cx);
-            let _ = this.update(cx, |this, _| {
-                if let Some(list) = this.list.as_mut().filter(|l| l.serial == serial) {
-                    list.window = if state.is_some() {
-                        ListWindow::Open
-                    } else {
-                        ListWindow::Failed
-                    };
+            let _ = this.update(cx, |this, cx| {
+                let Some(list) = this.list.as_mut().filter(|l| l.serial == serial) else {
+                    return;
+                };
+                if state.is_some() {
+                    list.window = ListWindow::Open;
+                    return;
+                }
+                // No window for it: nothing shows, so nothing keeps the keyboard either.
+                list.window = ListWindow::Failed;
+                let back = list.keyboard_from;
+                this.close_list(cx);
+                if let Some(window) = back {
+                    shell_desk::bring_forward(window);
                 }
             });
         });
@@ -1921,9 +1928,13 @@ impl Bar {
         };
         let wait = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DRAG_RAISE).await;
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
                 this.drag_resting = None;
-                shell_desk::bring_forward(window);
+                // Not when the files left the bar meanwhile, or were dropped (the button heard
+                // nothing more of them).
+                if cx.has_active_drag() {
+                    shell_desk::bring_forward(window);
+                }
             });
         });
         self.drag_resting = Some((key.clone(), wait));
