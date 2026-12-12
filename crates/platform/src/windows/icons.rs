@@ -74,6 +74,12 @@ pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
 /// The icon a file is drawn with, a shortcut's without its arrow (a taskbar's pin, which Windows
 /// draws plain). `None` when the shell has none.
 pub fn bare_icon(path: &Path, size: u32) -> Option<Thumbnail> {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("url"))
+    {
+        return url_icon(path, size);
+    }
     let _com = Com::init().ok()?;
     let w = wide(path.as_os_str());
     // SAFETY: COM is initialized on this thread; w is NUL-terminated and outlives the call.
@@ -85,6 +91,61 @@ pub fn bare_icon(path: &Path, size: u32) -> Option<Thumbnail> {
     // SAFETY: GetImage hands us ownership of the HBITMAP; deleted on drop, after it is read.
     let bitmap = unsafe { Owned::new(bitmap) };
     bitmap_pixels(*bitmap)
+}
+
+/// Largest internet shortcut read for its icon: they are a few lines.
+const URL_FILE_MAX: u64 = 64 * 1024;
+
+/// An internet shortcut's own icon (`IconFile=` and `IconIndex=`, #1286), read here and not by the
+/// shell: only an icon file on a local disk is opened, so a `.url` naming one on another computer
+/// (`\\server\x.ico`) can't make Windows connect there and sign in with the user's account.
+/// `None` (the theme's shortcut icon) for any other.
+fn url_icon(path: &Path, size: u32) -> Option<Thumbnail> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(URL_FILE_MAX)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let (file, index) = url_icon_location(&String::from_utf8_lossy(&bytes))?;
+    let file = Path::new(&file);
+    if !is_local_disk(file) {
+        return None;
+    }
+    resource_icon(file, index, size)
+}
+
+/// Where an internet shortcut's text says its icon is: `IconFile=` and `IconIndex=` in its
+/// `[InternetShortcut]` section. Only an absolute path on a drive (`C:\...`): a share, a device
+/// path, a URL or a relative name is `None`.
+fn url_icon_location(text: &str) -> Option<(String, i32)> {
+    let mut inside = false;
+    let mut file = None;
+    let mut index = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            inside = line.eq_ignore_ascii_case("[InternetShortcut]");
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').filter(|_| inside) else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        match key.trim().to_ascii_lowercase().as_str() {
+            "iconfile" => file = Some(value.to_owned()),
+            "iconindex" => index = value.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    let file = file?;
+    let bytes = file.as_bytes();
+    let on_a_drive = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    on_a_drive.then_some((file, index))
 }
 
 /// Whether files with this extension are shortcuts (`.lnk`, `.url`), which File Explorer draws
@@ -318,6 +379,34 @@ fn icon_bgra_to_rgba(mut buf: Vec<u8>, mask: Option<&[u8]>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_internet_shortcuts_icon_is_read_only_from_a_drive() {
+        let steam = "[{000214A0-0000-0000-C000-000000000046}]\r\nProp3=19,0\r\n[InternetShortcut]\r\n\
+                     IconIndex=0\r\nURL=steam://rungameid/1\r\nIconFile=C:\\Steam\\games\\a.ico\r\n";
+        assert_eq!(
+            url_icon_location(steam),
+            Some((r"C:\Steam\games\a.ico".to_owned(), 0))
+        );
+        assert_eq!(
+            url_icon_location("[InternetShortcut]\nIconFile=\"D:/icons/b.dll\"\nIconIndex=-3"),
+            Some(("D:/icons/b.dll".to_owned(), -3))
+        );
+        for elsewhere in [
+            r"\\attacker\share\x.ico",
+            r"\\?\UNC\attacker\share\x.ico",
+            r"\\.\pipe\x",
+            "https://example.com/x.ico",
+            "file://attacker/x.ico",
+            "x.ico",
+            "C:",
+        ] {
+            let text = format!("[InternetShortcut]\nIconFile={elsewhere}\n");
+            assert_eq!(url_icon_location(&text), None, "{elsewhere}");
+        }
+        // Another section's IconFile is not the shortcut's.
+        assert_eq!(url_icon_location("[Other]\nIconFile=C:\\x.ico\n"), None);
+    }
 
     #[test]
     fn drive_type_classification() {
