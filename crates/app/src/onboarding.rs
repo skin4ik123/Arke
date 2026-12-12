@@ -401,6 +401,11 @@ impl Connect {
     /// Writes it to the settings, as the switches in Settings › Integration would.
     pub(crate) const fn apply(&self, s: &mut Settings) {
         s.keep_running = self.background();
+        // Prostor's desktop and taskbar run only while it stays in the background.
+        if !s.keep_running {
+            s.own_desktop = false;
+            s.own_taskbar = false;
+        }
         s.open_folders_in_arke = self.takeover.needs_background();
         s.win_e_opens_arke = matches!(self.takeover, Takeover::FoldersAndWinE);
         if let Some(start_menu) = self.start_menu {
@@ -580,6 +585,12 @@ mod tests {
         c.apply(&mut s);
         assert!(!s.open_folders_in_arke && !s.win_e_opens_arke && !s.keep_running);
         assert!(!s.start_menu && s.start_menu_offered);
+        // Not in the background: Prostor's desktop and taskbar can't run either.
+        let mut fresh = Settings::fresh();
+        let mut c = Connect::from_settings(&fresh, true);
+        c.keep_running = false;
+        c.apply(&mut fresh);
+        assert!(!fresh.own_desktop && !fresh.own_taskbar);
         assert_eq!(Connect::from_settings(&s, true).start_menu, Some(false));
         assert_eq!(Connect::from_settings(&s, false).start_menu, None);
     }
