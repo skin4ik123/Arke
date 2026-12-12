@@ -162,6 +162,43 @@ fn end_with_host(host: u32) -> bool {
     })
 }
 
+/// The picture of what a desktop file holds, shown instead of its icon as on Windows' desktop:
+/// pictures, videos and PDFs; documents keep their icons. Not a file only in the cloud (reading it
+/// would download it) nor one too big to read quickly. PDFs and videos are drawn in the
+/// thumbnail host's process. Background thread.
+fn content_thumbnail(
+    shell: &dyn crate::shell::Shell,
+    path: &Path,
+    side: u32,
+) -> Option<arke_core::thumbs::Thumbnail> {
+    use arke_core::filetype::{
+        FileKind, MAX_PDF_THUMBNAIL_SOURCE, MAX_THUMBNAIL_SOURCE, kind_for_extension,
+    };
+    use std::os::windows::fs::MetadataExt as _;
+    // FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN, _RECALL_ON_DATA_ACCESS: in the cloud only.
+    const IN_THE_CLOUD: u32 = 0x1000 | 0x0004_0000 | 0x0040_0000;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let kind = kind_for_extension(&ext);
+    if !matches!(kind, FileKind::Image | FileKind::Video | FileKind::Pdf) {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.file_attributes() & IN_THE_CLOUD != 0 {
+        return None;
+    }
+    match kind {
+        FileKind::Image if meta.len() <= MAX_THUMBNAIL_SOURCE => {
+            let bytes = std::fs::read(path).ok()?;
+            arke_core::thumbs::decode_thumbnail(&bytes, side).ok()
+        }
+        FileKind::Pdf if meta.len() <= MAX_PDF_THUMBNAIL_SOURCE => {
+            shell.pdf_thumbnail(path, side).ok().flatten()
+        }
+        FileKind::Video => shell.video_thumbnail(path, side).ok().flatten(),
+        _ => None,
+    }
+}
+
 /// How long the shell is given to lay its desktop out again after the work area changed, before
 /// [`put_items_back`] looks.
 const ITEMS_SETTLE: Duration = Duration::from_millis(800);
@@ -609,6 +646,7 @@ impl Desk {
             return;
         }
         let (tx, rx) = flume::bounded(1);
+        let shell = Arc::clone(&self.shell);
         crate::platform::spawn_thread("desk-icons", move || {
             if let Err(err) = crate::platform::sys::set_thread_background_priority() {
                 log::debug!("desktop icons: background priority refused: {err}");
@@ -616,7 +654,9 @@ impl Desk {
             let read: Vec<(String, cache::KeptIcon)> = wanted
                 .into_iter()
                 .filter_map(|(parsing, stamp)| {
-                    let pixels = shell_desk::file_icon(Path::new(&parsing), side)?;
+                    let path = Path::new(&parsing);
+                    let pixels = content_thumbnail(&*shell, path, side)
+                        .or_else(|| shell_desk::file_icon(path, side))?;
                     Some((parsing, cache::KeptIcon { stamp, pixels }))
                 })
                 .collect();
