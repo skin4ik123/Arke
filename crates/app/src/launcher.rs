@@ -949,21 +949,23 @@ impl Launcher {
         true
     }
 
-    /// Left and Right while a tile is lit move along the tiles (else they move in the box).
-    fn tile_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Left and Right while a tile is lit move along the tiles; else they move in the box (taken
+    /// before the box's own handling, which would move its caret).
+    fn tile_step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(tile) = self.tile_lit.filter(|_| self.view == View::Home) else {
             return;
         };
         let count = self.tile_count(cx);
-        let next = match event.keystroke.key.as_str() {
-            "left" => tile.checked_sub(1),
-            "right" => Some(tile + 1).filter(|&t| t < count),
-            _ => return,
+        let next = if forward {
+            Some(tile + 1).filter(|&t| t < count)
+        } else {
+            tile.checked_sub(1)
         };
         if let Some(next) = next {
             self.tile_lit = Some(next);
             cx.notify();
         }
+        // The box's caret stays where it is.
         cx.stop_propagation();
     }
 
@@ -1779,7 +1781,12 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::admin))
             .on_key_up(cx.listener(Self::key_up))
-            .capture_key_down(cx.listener(Self::tile_key))
+            .capture_action(cx.listener(|this, _: &crate::text_input::Left, _, cx| {
+                this.tile_step(false, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &crate::text_input::Right, _, cx| {
+                this.tile_step(true, cx);
+            }))
             .size_full()
             .flex()
             .flex_col()
