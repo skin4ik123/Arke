@@ -228,6 +228,11 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
     unsafe { SetWindowLongPtrW(child, GWL_EXSTYLE, ex & !drop_ex) };
     // SAFETY: both windows exist; the child is this process's own window.
     if unsafe { SetParent(child, Some(parent)) }.is_err() {
+        // Not a child after all: its own styles back, or it would be a child of nothing.
+        // SAFETY: this process's own window, as above.
+        unsafe { SetWindowLongPtrW(child, GWL_STYLE, style) };
+        // SAFETY: as above.
+        unsafe { SetWindowLongPtrW(child, GWL_EXSTYLE, ex) };
         return false;
     }
     keep_menus_here(child);

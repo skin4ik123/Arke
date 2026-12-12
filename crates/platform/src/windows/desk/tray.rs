@@ -320,7 +320,12 @@ fn run_tray(events: flume::Sender<Vec<TrayIcon>>) -> windows::core::Result<()> {
         };
         // SAFETY: wc is fully initialized and its strings are static.
         if unsafe { RegisterClassW(&raw const wc) } == 0 {
-            return Err(windows::core::Error::from_thread());
+            let err = windows::core::Error::from_thread();
+            // Registered already by this process (the notification area started again after
+            // Explorer did): the class is there to use.
+            if err.code() != windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS.to_hresult() {
+                return Err(err);
+            }
         }
     }
     TRAY.with(|t| {

@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
-    RegisterWindowMessageW, SPI_SETDESKWALLPAPER, WM_APP, WM_DISPLAYCHANGE,
+    RegisterWindowMessageW, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, WM_APP, WM_DISPLAYCHANGE,
     WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_TIMECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW,
     WS_POPUP,
 };
@@ -157,6 +157,9 @@ fn change_of(msg: u32, wparam: WPARAM, area: Option<&str>, restarted: u32) -> Op
         WM_SETTINGCHANGE if wparam.0 == SPI_SETDESKWALLPAPER.0 as usize => {
             Some(DeskChange::Wallpaper)
         }
+        // The work area changed (a taskbar or another program's bar took or gave back a strip):
+        // the shell lays its view out again.
+        WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => Some(DeskChange::Screens),
         WM_SETTINGCHANGE if area == Some("ImmersiveColorSet") => Some(DeskChange::Look),
         WM_SETTINGCHANGE if area == Some("intl") => Some(DeskChange::Clock),
         WM_DWMCOLORIZATIONCOLORCHANGED => Some(DeskChange::Look),
@@ -189,7 +192,8 @@ unsafe extern "system" fn window_proc(
     });
     let area = (msg == WM_SETTINGCHANGE && lparam.0 != 0).then(|| {
         // SAFETY: a setting change's LPARAM, when not 0, is a NUL-terminated string that lives
-        // for the call (the message is sent).
+        // for the call: the message is sent (it can't be posted with a pointer), and from another
+        // process the system copies the string over (WM_SETTINGCHANGE is one it marshals).
         unsafe { windows::core::PCWSTR(lparam.0 as *const u16).to_string() }.unwrap_or_default()
     });
     if let Some((tx, restarted)) = sink
@@ -255,6 +259,16 @@ mod tests {
         assert_eq!(
             change_of(WM_DISPLAYCHANGE, WPARAM(0), None, restarted),
             Some(DeskChange::Screens)
+        );
+        assert_eq!(
+            change_of(
+                WM_SETTINGCHANGE,
+                WPARAM(SPI_SETWORKAREA.0 as usize),
+                None,
+                restarted
+            ),
+            Some(DeskChange::Screens),
+            "the work area changed"
         );
         assert_eq!(
             change_of(restarted, WPARAM(0), None, restarted),

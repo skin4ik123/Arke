@@ -355,6 +355,18 @@ pub fn restore_native(saved: &Path) -> bool {
         return false;
     };
     let state = text.trim().parse::<u32>().unwrap_or(ABS_ALWAYSONTOP);
+    // Arke hides Windows' taskbar by turning "hide automatically" on. With it off now, the
+    // taskbar isn't as Arke left it: the user set it since (an old file, from an Arke that
+    // ended without putting it back), and their setting stays.
+    if native_state(main) & ABS_AUTOHIDE == 0 {
+        log::info!("taskbar: Windows' taskbar was set since; its old state is not put back");
+        for bar in bars {
+            // SAFETY: a window of the shell's, shown again without taking the keyboard.
+            let _ = unsafe { ShowWindow(bar, SW_SHOWNOACTIVATE) };
+        }
+        let _ = std::fs::remove_file(saved);
+        return true;
+    }
     // Asked again while Windows hasn't taken it (a busy Explorer): "hide automatically" must
     // not stay on.
     let mut taken = false;

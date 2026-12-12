@@ -106,6 +106,10 @@ const LABEL_FONT: &str = "Segoe UI";
 /// How long typed letters count as one name being typed.
 const TYPING_PAUSE: Duration = Duration::from_millis(1000);
 
+/// After the screens or the work area changed, when the desktop fits itself to the shell's
+/// view again (the view is sized after the change is told).
+const SCREENS_SETTLE: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
+
 /// How long after the last change the cache is written.
 const SAVE_PAUSE: Duration = Duration::from_secs(2);
 
@@ -189,6 +193,14 @@ pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
 /// (Quitting Prostor ends this process itself, then puts the taskbar back: `desk_host.rs`.) False
 /// when `host` can't be waited for.
 fn end_with_host(host: u32) -> bool {
+    // The number may be another program's by now (the host ended and Windows gave its number
+    // out again): only this exe running under it is the host.
+    // Only a program known to be another stops it: one whose file can't be read is waited on.
+    if let (Ok(ours), Some(theirs)) = (std::env::current_exe(), crate::instance::process_exe(host))
+        && !crate::instance::same_file(&ours, &theirs)
+    {
+        return false;
+    }
     crate::platform::sys::when_process_ends(host, || {
         crate::platform::desk::let_native_go();
         // Windows' own notification area answers the taskbar's questions again.
@@ -870,10 +882,22 @@ impl Desk {
     /// and for the screens the window's size and place in the view too.
     fn changed(&mut self, changes: &[DeskChange], cx: &mut Context<Self>) {
         if changes.contains(&DeskChange::Screens) {
-            if let Some(me) = self.me {
-                shell_desk::embed(me, self.view);
-            }
-            self.origin = shell_desk::client_origin(self.view).unwrap_or(self.origin);
+            self.fit_to_view();
+            // The shell sizes its view to the new screens (or work area) after it is told: fit
+            // again once it has, and read its layout then too.
+            cx.spawn(async move |this, cx| {
+                for pause in SCREENS_SETTLE {
+                    cx.background_executor().timer(pause).await;
+                    let fitted = this.update(cx, |this, cx| {
+                        this.fit_to_view();
+                        this.reload(cx);
+                    });
+                    if fitted.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
         }
         if changes
             .iter()
@@ -897,6 +921,14 @@ impl Desk {
             self.reload(cx);
         }
         cx.notify();
+    }
+
+    /// The desktop window over the whole of the shell's view, where it lies now.
+    fn fit_to_view(&mut self) {
+        if let Some(me) = self.me {
+            shell_desk::embed(me, self.view);
+        }
+        self.origin = shell_desk::client_origin(self.view).unwrap_or(self.origin);
     }
 
     /// Reads the shell's layout again (at the start, F5, whenever the desktop changed), off the
