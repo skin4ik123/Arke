@@ -1100,6 +1100,18 @@ impl Bar {
             return Vec::new();
         };
         let image = tasks.icon(key);
+        // A pinned program not running: its name, as Windows' tip says it (a click starts it).
+        if group.windows.is_empty() {
+            return vec![Row::Item {
+                label: tasks.name_of(group).into(),
+                glyph: image.is_none().then_some(Icon::Window),
+                image,
+                bold: false,
+                lit: false,
+                act: Act::Launch(key.clone()),
+                closes: None,
+            }];
+        }
         // Pictures of the windows while they fit one above another; titles only past that.
         let previews = group.windows.len() <= PREVIEWS_UP_TO;
         tasks
@@ -1424,7 +1436,17 @@ impl Bar {
             return;
         };
         let rows = self.windows_rows(&key, cx);
-        if rows.is_empty() {
+        // Its last window gone: the list of its windows goes too (not the pinned program's name).
+        let windowless = !rows.iter().any(|r| {
+            matches!(
+                r,
+                Row::Item {
+                    act: Act::Bring(_),
+                    ..
+                }
+            )
+        });
+        if windowless {
             self.close_list(cx);
         } else if let Some(list) = self.list.as_mut() {
             list.rows = rows;
