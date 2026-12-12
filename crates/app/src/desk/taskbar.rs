@@ -16,12 +16,13 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
-    Render, RenderImage, SharedString, Subscription, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, point, prelude::*, px, size,
+    AnimationExt as _, AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, Render, RenderImage, SharedString, Subscription, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img,
+    point, prelude::*, px, size,
 };
 use rust_i18n::t;
 
@@ -85,6 +86,9 @@ const HOVER_OPEN: Duration = Duration::from_millis(450);
 /// How long files dragged over a button rest there before its window comes forward (to drop them
 /// into it), as on Windows' taskbar.
 const DRAG_RAISE: Duration = Duration::from_millis(600);
+
+/// The least time between the two clicks that quit Prostor: less is a double click.
+const QUIT_PAUSE: Duration = Duration::from_millis(400);
 
 /// How long a list opened by resting the pointer stays after the pointer left it and its button.
 const HOVER_CLOSE: Duration = Duration::from_millis(300);
@@ -372,6 +376,11 @@ enum Act {
     Copy(String),
     /// Ask the resident Prostor (its settings, quitting it).
     Ask(Request),
+    /// Quitting Prostor, chosen once: its row asks for a second click.
+    ArmQuit,
+    /// Quitting Prostor, chosen again; armed at this time (a second click sooner is a double
+    /// click, not a yes).
+    Quit(Instant),
 }
 
 /// A row of a list over the taskbar.
@@ -411,6 +420,10 @@ struct List {
     closing: Option<Task<()>>,
     /// The windows' live pictures, made once the list's window is there.
     previews: Previews,
+    /// The row lit by the arrow keys (a sticky list has the keyboard).
+    key_lit: Option<usize>,
+    /// The window that had the keyboard before a sticky list took it: Esc gives it back.
+    keyboard_from: Option<WindowRef>,
     _closes_with: Vec<Subscription>,
 }
 
@@ -477,6 +490,8 @@ pub(super) struct Bar {
     /// Where the notification area's icons were drawn, and what programs were last told of it.
     tray_places: TrayPlaces,
     told_places: Vec<(TrayIconId, (i32, i32, i32, i32))>,
+    /// Has the keyboard while a sticky list is open.
+    focus: FocusHandle,
     _observe: [Subscription; 2],
 }
 
@@ -510,6 +525,7 @@ impl Bar {
             drawn: Rc::default(),
             tray_places: Rc::default(),
             told_places: Vec::new(),
+            focus: cx.focus_handle(),
             _observe: [observe, follow_settings],
         }
     }
@@ -690,6 +706,14 @@ impl Bar {
     }
 
     fn run(&mut self, act: Act, cx: &mut Context<Self>) {
+        match act {
+            Act::ArmQuit => {
+                self.arm_quit(cx);
+                return;
+            }
+            Act::Quit(at) if at.elapsed() < QUIT_PAUSE => return,
+            _ => {}
+        }
         self.close_list(cx);
         match act {
             Act::Bring(window) => shell_desk::bring_forward(window),
@@ -726,6 +750,9 @@ impl Bar {
                     .detach();
             }
             Act::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            // Kept in the list above.
+            Act::ArmQuit => {}
+            Act::Quit(_) => self.run(Act::Ask(Request::Quit), cx),
             Act::Ask(request) => {
                 // Its window comes forward: this process had the click.
                 shell_desk::let_others_forward();
@@ -1140,7 +1167,7 @@ impl Bar {
                 image: None,
                 bold: false,
                 lit: false,
-                act: Act::Ask(Request::Quit),
+                act: Act::ArmQuit,
                 closes: None,
             },
         ];
@@ -1192,10 +1219,14 @@ impl Bar {
             (None, None) => return,
         };
         // A sticky list takes the keyboard, so a click anywhere else closes it.
+        let mut keyboard_from = None;
         let closes_with = if sticky {
+            keyboard_from = shell_desk::foreground()
+                .filter(|&w| shell_desk::process_of_window(w) != std::process::id());
             if let Some(me) = self.me {
                 shell_desk::take_keyboard(me);
             }
+            window.focus(&self.focus, cx);
             crate::popup::close_with_window(window, cx, |this, _, cx| this.close_list(cx))
         } else {
             Vec::new()
@@ -1211,6 +1242,8 @@ impl Bar {
             group: crate::popup::Group::default(),
             closing: None,
             previews: Rc::default(),
+            key_lit: None,
+            keyboard_from,
             _closes_with: closes_with,
         });
         cx.notify();
@@ -1221,6 +1254,79 @@ impl Bar {
             list.group.refresh(cx);
             cx.notify();
         }
+    }
+
+    /// The bar's menu's Quit chosen once: its row asks for a second click.
+    fn arm_quit(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.list.as_mut() else {
+            return;
+        };
+        for row in &mut list.rows {
+            if let Row::Item { label, act, .. } = row
+                && matches!(act, Act::ArmQuit)
+            {
+                *label = t!("taskbar.quit_confirm").into();
+                *act = Act::Quit(Instant::now());
+            }
+        }
+        cx.notify();
+    }
+
+    /// A key while a sticky list has the keyboard: Esc closes it (the window that had the
+    /// keyboard gets it back), the arrows light a row, Enter or Space chooses it.
+    fn list_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.list.as_mut().filter(|l| l.sticky) else {
+            return;
+        };
+        let choosable: Vec<usize> = list
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row, Row::Item { .. } | Row::Preview(_)))
+            .map(|(ix, _)| ix)
+            .collect();
+        let at = list
+            .key_lit
+            .and_then(|lit| choosable.iter().position(|&ix| ix == lit));
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                let back = list.keyboard_from;
+                self.close_list(cx);
+                if let Some(window) = back {
+                    shell_desk::bring_forward(window);
+                }
+            }
+            "down" | "up" | "home" | "end" if !choosable.is_empty() => {
+                let end = choosable.len() - 1;
+                let next = match (event.keystroke.key.as_str(), at) {
+                    ("down", Some(at)) => (at + 1).min(end),
+                    ("up", Some(at)) => at.saturating_sub(1),
+                    ("up" | "end", _) => end,
+                    _ => 0,
+                };
+                list.key_lit = choosable.get(next).copied();
+                cx.notify();
+            }
+            "enter" | "space" if !event.is_held => {
+                let center = (
+                    i32::midpoint(list.over_rect.left, list.over_rect.right),
+                    list.over_rect.top,
+                );
+                let act = match list.key_lit.and_then(|ix| list.rows.get(ix)) {
+                    Some(Row::Item { act, .. }) => match act {
+                        Act::Tray(id, how, _) => Some(Act::Tray(*id, *how, center)),
+                        other => Some(other.clone()),
+                    },
+                    Some(Row::Preview(source)) => Some(Act::Bring(*source)),
+                    _ => None,
+                };
+                if let Some(act) = act {
+                    self.run(act, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     /// The windows of the open list's button changed (one came, went or was renamed): its rows
@@ -1334,7 +1440,9 @@ impl Bar {
             .rows
             .iter()
             .enumerate()
-            .map(|(ix, row)| Self::list_row(row, ix, marks, &previews, cx))
+            .map(|(ix, row)| {
+                Self::list_row(row, ix, marks, list.key_lit == Some(ix), &previews, cx)
+            })
             .collect();
         Some(
             div()
@@ -1383,6 +1491,7 @@ impl Bar {
         row: &Row,
         ix: usize,
         marks: bool,
+        keyed: bool,
         previews: &Previews,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1446,7 +1555,7 @@ impl Bar {
                 let mut r = MenuRow::new(("taskbar-list-row", ix), label.clone())
                     .marks(marks)
                     .bold(*bold)
-                    .highlighted(*lit)
+                    .highlighted(*lit || keyed)
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         let act = match &act {
                             // A notification area icon's program opens its window or menu by
@@ -2146,6 +2255,8 @@ impl Render for Bar {
             .collect();
         div()
             .id("taskbar")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::list_key))
             .size_full()
             .flex()
             .items_center()

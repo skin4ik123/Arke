@@ -17,12 +17,13 @@ mod find;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
-    Focusable, Global, HighlightStyle, KeyBinding, RenderImage, SharedString, StyledText,
-    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, actions, div, img, point, prelude::*, px, size, svg,
+    Focusable, Global, HighlightStyle, KeyBinding, KeyUpEvent, RenderImage, SharedString,
+    StyledText, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, actions, div, img, point, prelude::*, px, size, svg,
 };
 use rust_i18n::t;
 
@@ -91,6 +92,15 @@ struct Open(Option<WindowHandle<Launcher>>);
 
 impl Global for Open {}
 
+/// When the launcher last went because another window was clicked.
+struct LeftOnClick(Option<Instant>);
+
+impl Global for LeftOnClick {}
+
+/// A Start click that arrives this soon after the launcher went on a click elsewhere is that
+/// same click (pressing Start takes the focus first): it closed the launcher, as Start does.
+const SAME_CLICK: Duration = Duration::from_millis(600);
+
 /// Opens the launcher, or closes it when it is open (the Start button pressed again).
 pub(crate) fn toggle(services: &Services, cx: &mut App) {
     if let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0)
@@ -99,6 +109,11 @@ pub(crate) fn toggle(services: &Services, cx: &mut App) {
             .is_ok()
     {
         cx.set_global(Open(None));
+        return;
+    }
+    let left = cx.try_global::<LeftOnClick>().and_then(|left| left.0);
+    cx.set_global(LeftOnClick(None));
+    if left.is_some_and(|at| at.elapsed() < SAME_CLICK) {
         return;
     }
     crate::resident::leave();
@@ -230,6 +245,10 @@ pub(crate) struct Launcher {
     lit: Option<usize>,
     /// A command chosen once: chosen again, it is done.
     armed: Option<Command>,
+    /// When it was armed: chosen again sooner than [`ARM_PAUSE`] is a double click, not a yes.
+    armed_at: Instant,
+    /// Enter is down: the repeats of a held Enter choose nothing.
+    enter_down: bool,
     /// Files and folders found for the text, and the search under way.
     found_files: Vec<arke_core::index::IndexHit>,
     files_state: FilesState,
@@ -258,13 +277,19 @@ impl Launcher {
         let input = cx.new(|cx| TextInput::new(t!("launcher.placeholder").to_string(), cx));
         let typed = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::Changed => this.typed(cx),
-            InputEvent::Confirm => this.choose(false, window, cx),
+            InputEvent::Confirm => {
+                if !this.enter_down {
+                    this.enter_down = true;
+                    this.choose(false, window, cx);
+                }
+            }
             InputEvent::Cancel => this.escape(window, cx),
         });
         let follow = cx.observe(&catalog, |this, _, cx| this.lay_out(cx));
         // Another window clicked: the launcher goes, as Start does.
         let closes = cx.observe_window_activation(window, |_, window, cx| {
             if !window.is_window_active() {
+                cx.set_global(LeftOnClick(Some(Instant::now())));
                 close(window, cx);
             }
         });
@@ -278,6 +303,8 @@ impl Launcher {
             rows: Vec::new(),
             lit: None,
             armed: None,
+            armed_at: Instant::now(),
+            enter_down: false,
             found_files: Vec::new(),
             files_state: FilesState::Off,
             searching: None,
@@ -732,8 +759,18 @@ impl Launcher {
         }
     }
 
+    /// Enter came up: the next Enter is a new press, not a held key's repeat.
+    fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        if event.keystroke.key == "enter" {
+            self.enter_down = false;
+        }
+    }
+
     fn admin(&mut self, _: &LauncherAdmin, window: &mut Window, cx: &mut Context<Self>) {
-        self.choose(true, window, cx);
+        if !self.enter_down {
+            self.enter_down = true;
+            self.choose(true, window, cx);
+        }
     }
 
     /// Esc: the text cleared first, then back to the start, then the launcher closed.
@@ -775,14 +812,16 @@ impl Launcher {
                     crate::app_windows::open_settings(cx, &services);
                 });
             }
-            Command::Quit if self.armed == Some(Command::Quit) => {
+            Command::Quit if self.confirmed(Command::Quit) => {
                 close(window, cx);
                 cx.defer(|cx| {
                     crate::update_quiet::quit(crate::update_quiet::QuitReason::User, cx);
                 });
             }
+            // Chosen again at once: a double click, which is not a yes.
+            command if self.armed == Some(command) && !self.confirmed(command) => {}
             command => {
-                if self.armed == Some(command) || !command.asks_first() {
+                if self.confirmed(command) || !command.asks_first() {
                     close(window, cx);
                     cx.background_executor()
                         .spawn(async move {
@@ -798,11 +837,33 @@ impl Launcher {
                         })
                         .detach();
                 } else {
-                    self.armed = Some(command);
-                    self.lay_out(cx);
+                    self.arm(command, cx);
                 }
             }
         }
+    }
+
+    /// The command waits for a second choice, for a while: then it is disarmed.
+    fn arm(&mut self, command: Command, cx: &mut Context<Self>) {
+        let at = Instant::now();
+        self.armed = Some(command);
+        self.armed_at = at;
+        self.lay_out(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARM_HOLD).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.armed == Some(command) && this.armed_at == at {
+                    this.armed = None;
+                    this.lay_out(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// `command` was armed long enough ago for a second choice to be meant.
+    fn confirmed(&self, command: Command) -> bool {
+        self.armed == Some(command) && self.armed_at.elapsed() >= ARM_PAUSE
     }
 
     /// A window of Prostor's for File Explorer's entry `target`, as Win+E opens one.
@@ -918,6 +979,11 @@ impl Launcher {
         self.lay_out(cx);
     }
 }
+
+/// The least time between the two choices of a command: less is a double click or a slip.
+const ARM_PAUSE: Duration = Duration::from_millis(400);
+/// How long an armed command waits for its second choice.
+const ARM_HOLD: Duration = Duration::from_secs(5);
 
 /// A command the launcher runs once it is chosen twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1329,6 +1395,7 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::admin))
+            .on_key_up(cx.listener(Self::key_up))
             .size_full()
             .flex()
             .flex_col()
