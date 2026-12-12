@@ -556,6 +556,33 @@ fn log_hidden_drives(mask: u32) {
     );
 }
 
+/// A drive that takes longer than this to give the drive list its label and free space is logged.
+const SLOW_DRIVE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Logs the drives that were slow to answer the drive list (`slow`, by letter, their bits in
+/// `mask`), once per change of which ones (the list reloads often). A drive that shows as a local
+/// disk but answers like a network one (a cloud drive mounted as a disk) is asked directly, with
+/// no time limit, so a report can tell such drives from the rest (#1409).
+fn log_slow_drives(mask: u32, slow: &[(char, std::time::Duration)]) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    if LAST.swap(mask, Ordering::Relaxed) == mask || mask == 0 {
+        return;
+    }
+    log::info!(
+        "drives slow to answer the drive list: {}",
+        slow_drives(slow)
+    );
+}
+
+/// `P: 5400 ms, W: 2100 ms`.
+fn slow_drives(slow: &[(char, std::time::Duration)]) -> String {
+    slow.iter()
+        .map(|(letter, took)| format!("{letter}: {} ms", took.as_millis()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Free and total bytes on removable media, if any is inserted, without the "insert a disk" prompt.
 fn media_space(root: &[u16]) -> Option<(u64, u64)> {
     use windows::Win32::System::Diagnostics::Debug::{
@@ -750,10 +777,13 @@ impl Shell for WinShell {
         let mask = listed_drives();
         // Removable drives left out for having no disk, logged when that set changes.
         let mut hidden = 0u32;
+        // Drives slow to give their label and space, logged when that set changes (#1409).
+        let (mut slow, mut slow_mask) = (Vec::new(), 0u32);
         for i in 0..26u8 {
             if mask & (1 << i) == 0 {
                 continue;
             }
+            let started = std::time::Instant::now();
             let letter = char::from(b'A' + i);
             let root = format!("{letter}:\\");
             let root_w = wide(&root);
@@ -800,6 +830,11 @@ impl Shell for WinShell {
                 SpaceRead::Skip => None,
             }
             .or(removable_space);
+            let took = started.elapsed();
+            if took >= SLOW_DRIVE {
+                slow.push((letter, took));
+                slow_mask |= 1 << i;
+            }
             places.push(Place {
                 label: format!("{label} ({letter}:)"),
                 path: PathBuf::from(root),
@@ -807,6 +842,7 @@ impl Shell for WinShell {
             });
         }
         log_hidden_drives(hidden);
+        log_slow_drives(slow_mask, &slow);
         places.extend(network_shortcuts());
         places.extend(wsl_distros().into_iter().map(wsl_place));
         places
@@ -2751,6 +2787,17 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(optical_space(&wide(r"Q:\")), None);
         assert!(started.elapsed() < OPTICAL_SPACE_WAIT + Duration::from_millis(500));
+    }
+
+    /// The line for drives slow to answer the drive list names each with its time (#1409).
+    #[test]
+    fn slow_drives_are_named_with_their_time() {
+        let slow = [
+            ('P', Duration::from_millis(5_400)),
+            ('W', Duration::from_millis(612)),
+        ];
+        assert_eq!(slow_drives(&slow), "P: 5400 ms, W: 612 ms");
+        assert_eq!(slow_drives(&[]), "");
     }
 
     #[test]
