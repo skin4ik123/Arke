@@ -15,18 +15,38 @@ const USE_CAP: f64 = 15.;
 /// finds nothing as typed.
 pub(crate) fn best(names: &[String], used: &[f64], query: &str, limit: usize) -> Vec<NameMatch> {
     let mut found = rank_names(names, query);
+    // The whole name typed is the one meant, however much another one was used.
+    let typed = query.trim().to_lowercase();
+    let whole = |m: &NameMatch| {
+        names
+            .get(m.index)
+            .is_some_and(|n| n.to_lowercase() == typed)
+    };
     let rank = |m: &NameMatch| {
         f64::from(m.score) + used.get(m.index).copied().unwrap_or(0.).min(USE_CAP) * USE_WEIGHT
     };
-    found.sort_by(|a, b| rank(b).total_cmp(&rank(a)).then(a.index.cmp(&b.index)));
+    found.sort_by(|a, b| {
+        whole(b)
+            .cmp(&whole(a))
+            .then(rank(b).total_cmp(&rank(a)))
+            .then(a.index.cmp(&b.index))
+    });
     found.truncate(limit);
     found
 }
+
+/// The longest text [`calculate`] works out.
+const MAX_SUM_LEN: usize = 256;
 
 /// What `text` works out to when it is arithmetic: numbers (`,` or `.` for the decimal point),
 /// `+ - * / ^`, `×` and `÷`, brackets. `None` for anything else, a lone number included (that is
 /// a search).
 pub(crate) fn calculate(text: &str) -> Option<f64> {
+    // Sums people type are short; a long text isn't one. The parser goes a few calls deeper for
+    // each bracket or sign, so this also keeps it far from the end of the stack.
+    if text.len() > MAX_SUM_LEN {
+        return None;
+    }
     let tokens = tokens(text)?;
     if !tokens.iter().any(|t| matches!(t, Token::Op(_))) {
         return None;
@@ -203,6 +223,15 @@ mod tests {
     }
 
     #[test]
+    fn a_very_long_or_deep_text_is_no_sum() {
+        let deep = format!("{}1{}", "(".repeat(5000), ")".repeat(5000));
+        assert_eq!(calculate(&deep), None);
+        assert_eq!(calculate(&"-".repeat(100_000)), None);
+        let nested = format!("{}1+1{}", "(".repeat(100), ")".repeat(100));
+        assert_eq!(calculate(&nested), Some(2.));
+    }
+
+    #[test]
     fn numbers_show_with_the_point_typed() {
         assert_eq!(format_number(2.5, ','), "2,5");
         assert_eq!(format_number(1. / 3., '.'), "0.3333333333");
@@ -215,8 +244,11 @@ mod tests {
     #[test]
     fn a_program_used_often_comes_before_an_equal_match() {
         let names: Vec<String> = ["Paint", "Paint 3D"].iter().map(|s| (*s).into()).collect();
-        let found = best(&names, &[0., 10.], "paint", 5);
+        let found = best(&names, &[0., 10.], "pain", 5);
         assert_eq!(found[0].index, 1);
+        // The whole name typed: that one.
+        let found = best(&names, &[0., 10.], "paint", 5);
+        assert_eq!(found[0].index, 0);
         let found = best(&names, &[0., 0.], "paint", 1);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].index, 0);

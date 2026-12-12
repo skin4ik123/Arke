@@ -34,7 +34,16 @@ use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, UiFont as _};
 use catalog::Catalog;
 
-actions!(launcher, [LauncherUp, LauncherDown, LauncherAdmin]);
+actions!(
+    launcher,
+    [
+        LauncherUp,
+        LauncherDown,
+        LauncherPageUp,
+        LauncherPageDown,
+        LauncherAdmin
+    ]
+);
 
 const CONTEXT: &str = "Launcher";
 
@@ -83,6 +92,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", LauncherUp, ctx),
         KeyBinding::new("down", LauncherDown, ctx),
+        KeyBinding::new("pageup", LauncherPageUp, ctx),
+        KeyBinding::new("pagedown", LauncherPageDown, ctx),
         KeyBinding::new("ctrl-shift-enter", LauncherAdmin, ctx),
     ]);
 }
@@ -252,6 +263,8 @@ pub(crate) struct Launcher {
     /// Past the first frame, which is drawn before Windows shows the window: the launcher rises
     /// into place from the next one, the first one seen.
     shown: bool,
+    /// The rows' scroll, to keep the lit row in view.
+    scroll: gpui::ScrollHandle,
     /// Files and folders found for the text, and the search under way.
     found_files: Vec<arke_core::index::IndexHit>,
     files_state: FilesState,
@@ -309,6 +322,7 @@ impl Launcher {
             armed_at: Instant::now(),
             enter_down: false,
             shown: false,
+            scroll: gpui::ScrollHandle::new(),
             found_files: Vec::new(),
             files_state: FilesState::Off,
             searching: None,
@@ -340,6 +354,17 @@ impl Launcher {
             self.search_files(query, cx);
         }
         self.lay_out(cx);
+        // Nothing found but the offer to search the whole computer: Enter doesn't turn that on.
+        let first = self.choosable().first().and_then(|&ix| self.rows.get(ix));
+        if matches!(
+            first,
+            Some(Row::Item {
+                action: Action::EnableIndex,
+                ..
+            })
+        ) {
+            self.lit = None;
+        }
     }
 
     /// Asks Arke's index for files and folders named like `query`.
@@ -356,6 +381,16 @@ impl Launcher {
         } else {
             FilesState::Building
         };
+        // Until the new answer comes, only the files found before that the text still names
+        // stay (typing on narrows them; a changed word drops them).
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        self.found_files.retain(|hit| {
+            let name = hit
+                .path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().to_lowercase());
+            words.iter().all(|word| name.contains(word.as_str()))
+        });
         let Some(task) = search.read(cx).search(query, MAX_FILES, false, cx) else {
             self.found_files.clear();
             return;
@@ -413,8 +448,10 @@ impl Launcher {
                 .find(|a| a.target() == target)
                 .map(|a| a.name.clone())
         };
+        // All of the history, most used first: folders and documents in it don't count, so
+        // they mustn't take the places of the programs before the filter.
         let mut picked: Vec<(String, String)> = catalog
-            .most_used(AT_HAND * 2)
+            .most_used(usize::MAX)
             .into_iter()
             .filter_map(|target| Some((name_of(&target)?, target)))
             .take(AT_HAND)
@@ -748,19 +785,40 @@ impl Launcher {
     }
 
     fn up(&mut self, _: &LauncherUp, _: &mut Window, cx: &mut Context<Self>) {
-        let count = self.choosable().len();
-        if count > 0 {
-            self.lit = Some(self.lit.map_or(count - 1, |lit| (lit + count - 1) % count));
-            cx.notify();
-        }
+        self.step_lit(-1, true, cx);
     }
 
     fn down(&mut self, _: &LauncherDown, _: &mut Window, cx: &mut Context<Self>) {
-        let count = self.choosable().len();
-        if count > 0 {
-            self.lit = Some(self.lit.map_or(0, |lit| (lit + 1) % count));
-            cx.notify();
+        self.step_lit(1, true, cx);
+    }
+
+    fn page_up(&mut self, _: &LauncherPageUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_lit(-PAGE, false, cx);
+    }
+
+    fn page_down(&mut self, _: &LauncherPageDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_lit(PAGE, false, cx);
+    }
+
+    /// Lights the row `by` rows on (back when negative) among those that do something, around
+    /// the ends when `wrap` (the arrows), else stopping there (a page); it is scrolled into view.
+    fn step_lit(&mut self, by: isize, wrap: bool, cx: &mut Context<Self>) {
+        let choosable = self.choosable();
+        let Some(count) = isize::try_from(choosable.len()).ok().filter(|&c| c > 0) else {
+            return;
+        };
+        let next = match self.lit.and_then(|lit| isize::try_from(lit).ok()) {
+            None if by < 0 => count - 1,
+            None => 0,
+            Some(lit) if wrap => (lit + by).rem_euclid(count),
+            Some(lit) => (lit + by).clamp(0, count - 1),
+        };
+        let next = usize::try_from(next).unwrap_or(0);
+        self.lit = Some(next);
+        if let Some(&row) = choosable.get(next) {
+            self.scroll.scroll_to_item(row);
         }
+        cx.notify();
     }
 
     /// Enter came up: the next Enter is a new press, not a held key's repeat.
@@ -988,6 +1046,8 @@ impl Launcher {
 const ARM_PAUSE: Duration = Duration::from_millis(400);
 /// How long an armed command waits for its second choice.
 const ARM_HOLD: Duration = Duration::from_secs(5);
+/// How many rows Page Up and Page Down move the lit row by.
+const PAGE: isize = 8;
 
 /// A command the launcher runs once it is chosen twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1395,6 +1455,11 @@ impl Render for Launcher {
             self.shown = true;
             window.request_animation_frame();
         }
+        // The box keeps the keys after a click on a heading or a view's button.
+        let typing = self.input.read(cx).focus_handle(cx);
+        if !typing.is_focused(window) {
+            window.focus(&typing, cx);
+        }
         let lit_row = self.lit.and_then(|lit| self.choosable().get(lit).copied());
         let rows: Vec<AnyElement> = self
             .rows
@@ -1410,6 +1475,8 @@ impl Render for Launcher {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::admin))
             .on_key_up(cx.listener(Self::key_up))
             .size_full()
@@ -1449,6 +1516,7 @@ impl Render for Launcher {
             .child(
                 div()
                     .id("launcher-rows")
+                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
