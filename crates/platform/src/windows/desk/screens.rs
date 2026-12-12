@@ -101,6 +101,20 @@ pub fn screen_at_pointer() -> Option<Screen> {
     })
 }
 
+/// Whether the pointer is in the strip under its screen's work area, where the taskbar is: a
+/// press there is one on the taskbar (Start, say).
+pub fn pointer_on_taskbar() -> bool {
+    let mut at = windows::Win32::Foundation::POINT::default();
+    // SAFETY: `at` outlives the call.
+    if unsafe { GetCursorPos(&raw mut at) }.is_err() {
+        return false;
+    }
+    screens().into_iter().any(|s| {
+        let (left, top, right, bottom) = s.whole;
+        (left..right).contains(&at.x) && (top..bottom).contains(&at.y) && at.y >= s.work.3
+    })
+}
+
 /// The screen most of `window` is on.
 pub fn screen_of_window(window: WindowRef) -> Option<Screen> {
     // SAFETY: plain Win32 call; a window gone since gives the nearest screen to nothing, the main.

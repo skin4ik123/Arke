@@ -2004,6 +2004,17 @@ impl Settings {
         self.favorites_list = true;
     }
 
+    /// [`Self::favorites_list`] turned off: the list's first folders go back on the tiles (as
+    /// many as they hold), the rest stays in the list.
+    pub(crate) fn unsettle_favorites_list(&mut self) {
+        if self.favorites_list || !self.favorites.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
+        let mut tiles = std::mem::take(&mut self.pinned);
+        self.pinned = tiles.split_off(tiles.len().min(FAVORITES_MAX));
+        self.favorites = Some(tiles);
+    }
+
     /// With [`Self::favorites_list`]: the favorites on tiles move to the start of the list (the
     /// default ones, the known folders, when none were chosen), leaving no tiles. Whether the
     /// settings changed.
@@ -3851,6 +3862,11 @@ mod tests {
         assert_eq!(s.pin(Path::new("new"), &places), PinPlace::List);
         assert_eq!(s.pinned.last(), Some(&PathBuf::from("new")));
         assert!(s.tiles(&places).is_empty());
+        // Turned off: back on the tiles.
+        s.favorites_list = false;
+        s.unsettle_favorites_list();
+        assert_eq!(s.tiles(&places).len(), 4);
+        assert!(s.pinned.is_empty());
     }
 
     /// A file that exists but doesn't parse, even leniently, is copied aside when it is read at

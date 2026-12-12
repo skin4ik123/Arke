@@ -553,8 +553,9 @@ struct Desk {
     /// size (Center, Tile); in the order of `wallpaper.screens`.
     picture_sizes: Vec<Option<(u32, u32)>>,
     /// Files from another program let go on the empty desktop whose items haven't come yet: they
-    /// stand where they were let go once they come (`place_landing`).
-    landing: Option<shell_desk::Landing>,
+    /// stand where they were let go once they come (`place_landing`). With the items there before
+    /// (lowercase parsing names), which aren't theirs even when named alike.
+    landing: Option<(shell_desk::Landing, HashSet<String>)>,
     /// Each screen's picture made only as big as it is drawn (`wallpaper::scaled_pictures`).
     pictures: Vec<Option<Arc<RenderImage>>>,
     /// Making them.
@@ -827,7 +828,13 @@ impl Desk {
             .iter()
             .any(|c| matches!(c, DeskChange::Wallpaper | DeskChange::Screens))
         {
-            self.wallpaper = shell_desk::wallpaper().unwrap_or_default();
+            let wallpaper = shell_desk::wallpaper().unwrap_or_default();
+            // Another picture, placing or set of screens: the old pictures don't belong to these
+            // screens; the color shows until the new ones are made.
+            if wallpaper != self.wallpaper {
+                self.pictures.clear();
+            }
+            self.wallpaper = wallpaper;
             self.picture_sizes = vec![None; self.wallpaper.screens.len()];
             self.read_picture_sizes(cx);
             self.make_pictures(cx);
@@ -876,6 +883,16 @@ impl Desk {
             self.icon_px = icon_px;
             self.icons.clear();
             self.kept_icons.clear();
+        }
+        // Files let go on the empty desktop: the items there before they came, to tell theirs.
+        if let Some(new) = shell_desk::take_landing() {
+            let before = self
+                .layout
+                .items
+                .iter()
+                .map(|i| i.parsing.to_lowercase())
+                .collect();
+            self.landing = Some((new, before));
         }
         self.layout = layout;
         let names: HashSet<&str> = self
@@ -936,14 +953,34 @@ impl Desk {
         move |(x, y)| (x.clamp(0, right), y.clamp(0, bottom))
     }
 
+    /// The move (`dx`, `dy`) of items whose top left corners are `ats`, made no longer than keeps
+    /// the whole group on the desktop: near an edge it stops there as one, its items apart as
+    /// they were (each kept inside on its own, they would pile up along the edge).
+    fn keep_group_inside(&self, ats: &[(i32, i32)], (dx, dy): (i32, i32)) -> (i32, i32) {
+        let inside = self.keep_inside();
+        let (Some(left), Some(top), Some(right), Some(bottom)) = (
+            ats.iter().map(|a| a.0).min(),
+            ats.iter().map(|a| a.1).min(),
+            ats.iter().map(|a| a.0).max(),
+            ats.iter().map(|a| a.1).max(),
+        ) else {
+            return (dx, dy);
+        };
+        let (max_x, max_y) = inside((i32::MAX, i32::MAX));
+        let shift = |low: i32, high: i32, by: i32, max: i32| {
+            // Keep the far edge in, then the near one (a group wider than the desktop keeps its
+            // start in view).
+            let by = by.min(max.saturating_sub(high));
+            by.max(-low)
+        };
+        (shift(left, right, dx, max_x), shift(top, bottom, dy, max_y))
+    }
+
     /// Files from another program let go on the empty desktop: as their items come, they move
     /// where the pointer let them go, one under another and then in the next column, as the
     /// shell would have put them in its next free places otherwise.
     fn place_landing(&mut self, cx: &mut Context<Self>) {
-        if let Some(new) = shell_desk::take_landing() {
-            self.landing = Some(new);
-        }
-        let Some(landing) = self.landing.as_mut() else {
+        let Some((landing, before)) = self.landing.as_mut() else {
             return;
         };
         if landing.when.elapsed() >= shell_desk::LANDING_WAIT {
@@ -953,12 +990,15 @@ impl Desk {
         let file_name = |parsing: &str| {
             Path::new(parsing)
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
+                .map(|n| n.to_string_lossy().to_lowercase())
         };
         let mut come: Vec<String> = Vec::new();
         landing.names.retain(|name| {
+            let name = name.to_lowercase();
             let item = self.layout.items.iter().find(|i| {
-                !i.parsing.starts_with("::") && file_name(&i.parsing).as_ref() == Some(name)
+                !i.parsing.starts_with("::")
+                    && !before.contains(&i.parsing.to_lowercase())
+                    && file_name(&i.parsing).as_deref() == Some(name.as_str())
             });
             match item {
                 Some(item) => {
@@ -969,6 +1009,7 @@ impl Desk {
             }
         });
         let (at, placed_before) = (landing.at, landing.placed);
+        let all = placed_before + come.len() + landing.names.len();
         landing.placed += come.len();
         if landing.names.is_empty() {
             self.landing = None;
@@ -976,12 +1017,23 @@ impl Desk {
         if come.is_empty() {
             return;
         }
-        let inside = self.keep_inside();
         let (cell_w, cell_h) = self.layout.spacing;
         let (cell_w, cell_h) = (cell_w.max(1), cell_h.max(1));
-        // The pointer over the middle of the first icon, near its top.
-        let first = ((at.0 - cell_w / 2).max(0), (at.1 - cell_h / 3).max(0));
+        let icon = i32::try_from(self.icon_px).unwrap_or(48).max(1);
         let per_column = 8;
+        // The pointer over the middle of the first icon (an item's place is its icon's corner),
+        // the whole block of them on the desktop.
+        let columns = i32::try_from(all.div_ceil(8)).unwrap_or(1).max(1);
+        let rows = i32::try_from(all.min(8)).unwrap_or(1).max(1);
+        let (max_x, max_y) = self.keep_inside()((i32::MAX, i32::MAX));
+        let first = (
+            (at.0 - icon / 2)
+                .min(max_x.saturating_sub((columns - 1) * cell_w))
+                .max(0),
+            (at.1 - icon / 2)
+                .min(max_y.saturating_sub((rows - 1) * cell_h))
+                .max(0),
+        );
         let places: Vec<(String, (i32, i32))> = come
             .into_iter()
             .enumerate()
@@ -991,7 +1043,7 @@ impl Desk {
                     first.0 + (k / per_column) * cell_w,
                     first.1 + (k % per_column) * cell_h,
                 );
-                (parsing, inside(at))
+                (parsing, at)
             })
             .collect();
         for item in &mut self.layout.items {
@@ -1319,10 +1371,11 @@ impl Desk {
         let shell = Arc::clone(&self.shell);
         let owner = self.me;
         let done = cx.background_executor().spawn(async move {
-            let Ok(Some((files, _))) = shell.clipboard_files() else {
+            let Ok(Some((files, seq))) = shell.clipboard_files() else {
                 return false;
             };
-            let op = if files.cut {
+            let cut = files.cut;
+            let op = if cut {
                 crate::shell::FileOp::Move {
                     sources: files.paths,
                     dest,
@@ -1333,7 +1386,13 @@ impl Desk {
                     dest,
                 }
             };
-            shell.file_op(&op, owner).is_ok()
+            let moved = shell.file_op(&op, owner).is_ok();
+            // Cut files are pasted once, as in File Explorer: the clipboard lets them go (unless
+            // something else was put on it meanwhile).
+            if moved && cut {
+                shell.clear_clipboard_if(seq);
+            }
+            moved
         });
         cx.spawn(async move |this, cx| {
             if done.await {

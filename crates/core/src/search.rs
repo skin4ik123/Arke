@@ -470,8 +470,9 @@ fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, u
     let mut buf = Vec::new();
     let (mut exact, similar): (Vec<_>, Vec<_>) = hits.into_iter().partition(|hit| {
         if path {
+            let rel = crate::filter::plain_yo(&hit.rel);
             pattern
-                .score(nucleo::Utf32Str::new(&hit.rel, &mut buf), &mut matcher)
+                .score(nucleo::Utf32Str::new(&rel, &mut buf), &mut matcher)
                 .is_some()
         } else {
             // A name with every term in its pinyin is an exact match too (#217).
@@ -631,7 +632,8 @@ fn push_hit(injector: &Injector<Arc<SearchHit>>, progress: &Progress, hit: Searc
     }
     injector.push(hit, |hit, cols| {
         cols[COL_NAME] = hit.entry.name.as_ref().into();
-        cols[COL_PATH] = hit.rel.as_ref().into();
+        // Ё as Е in a path query too (the query is written so, `reparse`).
+        cols[COL_PATH] = crate::filter::plain_yo(&hit.rel).as_ref().into();
     });
 }
 
@@ -1130,6 +1132,19 @@ mod tests {
         assert_eq!(r.matched, 2, "each hit once");
         let g = svc.set_query("берёз", Clock::default());
         assert_eq!(rels(&settle(&rx, g)), ["берёза.png"]);
+        // A path query too.
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\q", vec![dir("Ёлки")]);
+        fs.insert_dir(r"C:\q\Ёлки", vec![file("план.txt")]);
+        let (sink, rx) = collect();
+        let svc = SearchService::new(fs, sink);
+        let g = svc.start(
+            PathBuf::from(r"C:\q"),
+            false,
+            r"елки\план",
+            Clock::default(),
+        );
+        assert_eq!(rels(&settle(&rx, g)), [r"Ёлки\план.txt"]);
     }
 
     /// #396: an exact search lists the names as typed; a similar one lists them first and the

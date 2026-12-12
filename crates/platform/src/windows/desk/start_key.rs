@@ -85,6 +85,11 @@ fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
                 (Keys { last: time, ..keys }, Verdict::Pass)
             }
         }
+        // The other Windows key long after the last down of the one held: that one's key-up was
+        // lost; a press of its own.
+        (true, true, Some(_)) if time.wrapping_sub(keys.last) > NEW_PRESS_MS => {
+            (fresh, Verdict::Pass)
+        }
         // The other Windows key too, or any other key while a Windows key is down: a shortcut,
         // not the key alone.
         (_, true, Some(_)) => (
@@ -287,6 +292,14 @@ mod tests {
             (VK_LWIN, false, 20_100),
         ]);
         assert_eq!(verdicts.last(), Some(&Verdict::Launch(VK_LWIN)));
+        // The other Windows key after the lock: the same.
+        let verdicts = run_timed(&[
+            (VK_LWIN, true, 0),
+            (0x4C, true, 50),
+            (VK_RWIN, true, 20_000),
+            (VK_RWIN, false, 20_100),
+        ]);
+        assert_eq!(verdicts.last(), Some(&Verdict::Launch(VK_RWIN)));
     }
 
     #[test]

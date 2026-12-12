@@ -337,9 +337,7 @@ mod com {
             let data = data.ok()?.clone();
             // Dropped somewhere else than it last was over: that item's target takes it.
             self.follow(keys, at, effect);
-            if self.over(at).is_none() {
-                note_landing(self.window, &data, at);
-            }
+            let on_empty = self.over(at).is_none();
             let target = self.state.borrow_mut().take().and_then(|d| d.target);
             if let Some(target) = target {
                 // SAFETY: a COM call on the target the drag is over; `effect` is the caller's.
@@ -348,6 +346,11 @@ mod com {
                 none(effect);
             }
             let shown = answer(effect);
+            // Taken by the desktop folder (not refused, nor cancelled at its question): its items
+            // are to stand where they were let go.
+            if on_empty && shown != DROPEFFECT_NONE {
+                note_landing(self.window, &data, at);
+            }
             self.picture(at, |helper, point| {
                 // SAFETY: a COM call with values valid for it.
                 let _ = unsafe { helper.Drop(&data, point, shown) };

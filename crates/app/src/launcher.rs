@@ -308,7 +308,11 @@ impl Launcher {
         // Another window clicked: the launcher goes, as Start does.
         let closes = cx.observe_window_activation(window, |_, window, cx| {
             if !window.is_window_active() {
-                cx.set_global(LeftOnClick(Some(Instant::now())));
+                // Gone for a press on the taskbar (Start's own, say), not for Alt+Tab or a
+                // window that took the focus by itself.
+                if shell_desk::pointer_on_taskbar() {
+                    cx.set_global(LeftOnClick(Some(Instant::now())));
+                }
                 close(window, cx);
             }
         });
@@ -387,12 +391,19 @@ impl Launcher {
         };
         // Until the new answer comes, only the files found before that the text still names
         // stay (typing on narrows them; a changed word drops them).
-        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        // Words with wildcards, filters (`ext:pdf`) and the other layout's finds aren't judged
+        // here: only plain words, Ё as Е.
+        let fold = |text: &str| text.to_lowercase().replace('ё', "е");
+        let words: Vec<String> = query
+            .split_whitespace()
+            .filter(|w| !w.contains(['*', '?', ':']))
+            .map(fold)
+            .collect();
         self.found_files.retain(|hit| {
             let name = hit
                 .path
                 .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().to_lowercase());
+                .map_or_else(String::new, |n| fold(&n.to_string_lossy()));
             words.iter().all(|word| name.contains(word.as_str()))
         });
         let Some(task) = search.read(cx).search(query, MAX_FILES, false, cx) else {
@@ -425,6 +436,14 @@ impl Launcher {
         if shape != self.rows_shape {
             self.rows_list.reset(self.rows.len());
             self.rows_shape = shape;
+            // Laid out anew (files found came in, say): the lit row stays in view.
+            if let Some(&row) = self
+                .lit
+                .and_then(|lit| self.choosable().get(lit).copied())
+                .as_ref()
+            {
+                self.rows_list.scroll_to_reveal_item(row);
+            }
         }
         // The icons, the tiles' and then the first rows' first: they show as they are read, a
         // few at a time.

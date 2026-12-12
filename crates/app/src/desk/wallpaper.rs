@@ -179,10 +179,14 @@ fn size_of_side(side: i32) -> u32 {
 fn scaled_picture(path: &Path, room: (u32, u32), fit: WallpaperFit) -> Option<Arc<RenderImage>> {
     // By what the file holds: Windows' own copy of the wallpaper (`TranscodedWallpaper`) has
     // no extension.
+    // No size limit: a photo of a hundred megapixels is read once and made small at once.
     let read = image::ImageReader::open(path)
         .and_then(image::ImageReader::with_guessed_format)
         .map_err(image::ImageError::IoError)
-        .and_then(image::ImageReader::decode);
+        .and_then(|mut reader| {
+            reader.no_limits();
+            reader.decode()
+        });
     let picture = match read {
         Ok(picture) => picture,
         Err(err) => {

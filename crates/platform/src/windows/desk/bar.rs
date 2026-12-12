@@ -302,6 +302,12 @@ pub fn let_native_go() {
     LET_GO.store(true, Ordering::SeqCst);
 }
 
+/// [`hold_native_hidden`] keeps Windows' taskbars hidden again (they were hidden anew after
+/// [`let_native_go`]).
+pub fn hold_native_again() {
+    LET_GO.store(false, Ordering::SeqCst);
+}
+
 /// A window was shown: hidden again when it is one of Windows' taskbars.
 ///
 /// # Safety

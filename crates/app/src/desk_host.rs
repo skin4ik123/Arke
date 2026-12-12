@@ -160,10 +160,13 @@ fn tend(slot: &mut Slot, parts: Parts, running: &mut Parts, ended: &mut u32) -> 
         return look;
     }
     let want = parts.any();
-    // Other parts, or none: the process ends (and starts again with the other parts).
+    // Other parts, or none: the process ends, and starts again with the other parts on the next
+    // look, once Windows' taskbar was given back (giving it back after the new one started would
+    // undo what the new one did).
     if (!want || *running != parts) && kill(slot) {
         look.give_back = true;
         *ended = 0;
+        return look;
     }
     if *running != parts && slot.child.is_none() {
         // New parts start over, also after giving up.

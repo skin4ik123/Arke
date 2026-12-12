@@ -454,7 +454,9 @@ fn hover_layer(group: &SharedString, fading: Option<u64>) -> AnyElement {
                 ("desk-hover-fade", usize::try_from(serial).unwrap_or(0)),
                 gpui::Animation::new(crate::motion::HOVER_FADE),
                 move |el, t| {
-                    crate::motion::note_frame();
+                    if t < 1. {
+                        crate::motion::note_frame();
+                    }
                     el.bg(theme::blend(fill, Rgba { a: 0., ..fill }, t))
                         .border_color(theme::blend(edge, Rgba { a: 0., ..edge }, t))
                 },

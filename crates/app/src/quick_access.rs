@@ -35,6 +35,8 @@ pub(crate) fn is_favorite(settings: &Settings, path: &std::path::Path, places: &
 /// A folder is added when Windows has it pinned, the last sync did not know about it (all of them
 /// on the first sync) and it is not a favorite yet. Nothing is ever removed.
 pub(crate) fn sync(settings: &mut Settings, windows_pinned: &[PathBuf], places: &[Place]) -> bool {
+    // Favorites as a list (turned on since the known folders were read): settled now.
+    let settled = settings.settle_favorites_list(places);
     // The first sync for someone who already arranged their favorites (upgrading from before
     // the sync): Windows' current pins are only noted, not added all at once; ones pinned later
     // still come in.
@@ -43,13 +45,13 @@ pub(crate) fn sync(settings: &mut Settings, windows_pinned: &[PathBuf], places: 
         settings.quick_access_seen = Some(windows_pinned.to_vec());
         return true;
     }
+    let mut changed = settled;
     let seen: HashSet<String> = settings
         .quick_access_seen
         .iter()
         .flatten()
         .map(|p| key(p))
         .collect();
-    let mut changed = false;
     for path in windows_pinned {
         if seen.contains(&key(path)) || is_favorite(settings, path, places) {
             continue;

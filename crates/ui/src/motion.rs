@@ -155,7 +155,8 @@ thread_local! {
     static PACE: std::cell::RefCell<Pace> = std::cell::RefCell::new(Pace::default());
 }
 
-/// Notes an animated frame (called from the animators as they draw): see the module's Pacing.
+/// Notes an animated frame (called from the animators as they draw, while the animation runs:
+/// GPUI draws a finished one at its end on every later frame too): see the module's Pacing.
 pub fn note_frame() {
     note_frame_at(Instant::now());
 }
@@ -284,7 +285,9 @@ pub fn slide_in<E: Styled>(el: E, t: f32, dx: f32, dy: f32) -> E {
     if !enabled() {
         return el;
     }
-    note_frame();
+    if t < 1. {
+        note_frame();
+    }
     el.opacity(t.clamp(0., 1.))
         .left(px(dx * (1. - t)))
         .top(px(dy * (1. - t)))
@@ -295,7 +298,9 @@ pub fn fade_in<E: Styled>(el: E, t: f32) -> E {
     if !enabled() {
         return el;
     }
-    note_frame();
+    if t < 1. {
+        note_frame();
+    }
     el.opacity(t.clamp(0., 1.))
 }
 
@@ -317,7 +322,9 @@ pub fn slide_out<E: Styled>(el: E, t: f32, dx: f32, dy: f32) -> E {
     if !enabled() {
         return el;
     }
-    note_frame();
+    if t < 1. {
+        note_frame();
+    }
     let moved = ease_in(t);
     el.opacity((1. - t).clamp(0., 1.))
         .left(px(dx * moved))

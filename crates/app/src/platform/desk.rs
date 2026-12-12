@@ -7,8 +7,8 @@ pub(crate) use arke_platform::windows::desk::apps::{
     recent_documents, run_program, start_apps,
 };
 pub(crate) use arke_platform::windows::desk::bar::{
-    Edge, Strip, hide_native, hold_native_hidden, let_native_go, native_thickness, remove_strips,
-    restore_native, wait_for_native_strip_gone,
+    Edge, Strip, hide_native, hold_native_again, hold_native_hidden, let_native_go,
+    native_thickness, remove_strips, restore_native, wait_for_native_strip_gone,
 };
 pub(crate) use arke_platform::windows::desk::clock::{
     ClockFace, Month, clock_face, month, this_month,
@@ -21,7 +21,8 @@ pub(crate) use arke_platform::windows::desk::pins::{
 };
 pub(crate) use arke_platform::windows::desk::previews::{Preview, fit as fit_preview};
 pub(crate) use arke_platform::windows::desk::screens::{
-    Half, Screen, keep_bar_on_top, place_bar, screen_at_pointer, screen_of_window, screens, snap,
+    Half, Screen, keep_bar_on_top, place_bar, pointer_on_taskbar, screen_at_pointer,
+    screen_of_window, screens, snap,
 };
 pub(crate) use arke_platform::windows::desk::start_key::watch_start_key;
 pub(crate) use arke_platform::windows::desk::status::{Medium, Reach, Status, status};

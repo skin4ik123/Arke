@@ -131,6 +131,7 @@ pub(super) fn favorites_list(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
         switch("favorites-list", p.s.favorites_list, |st| {
             st.favorites_list = !st.favorites_list;
             st.settle_favorites_list(&[]);
+            st.unsettle_favorites_list();
         }),
     )
 }

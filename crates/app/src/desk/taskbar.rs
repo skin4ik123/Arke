@@ -181,7 +181,9 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
             // would move the icons in the band between.
             if taskbars.native_hidden && !was_hidden {
                 shell_desk::wait_for_native_strip_gone(NATIVE_GONE_WAIT);
-                // Kept hidden from now on (once; also when the first hide didn't take).
+                // Kept hidden from now on (once; also when the first hide didn't take, and again
+                // after it was given back for want of a bar).
+                shell_desk::hold_native_again();
                 shell_desk::hold_native_hidden();
             }
         }
@@ -215,6 +217,8 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
         && taskbars.native_hidden
         && let Some(state) = &state
     {
+        // Not hidden again by the hook that keeps it hidden.
+        shell_desk::let_native_go();
         shell_desk::restore_native(state);
         taskbars.native_hidden = false;
     }

@@ -517,8 +517,6 @@ fn windows_tray() -> Option<HWND> {
     }
 }
 
-/// Whether `hwnd` is the taskbar's own `Shell_TrayWnd` (for [`super::bar`], which hides Windows'
-/// taskbars and must leave it alone).
 /// Closes this process's notification area window, so `SHAppBarMessage` and `Shell_NotifyIcon`
 /// reach Windows' own again: Windows' taskbar is being given back as this process ends. Waits a
 /// moment for the window to go. Harmless when there is none.
@@ -542,6 +540,8 @@ pub fn step_aside() {
     }
 }
 
+/// Whether `hwnd` is the taskbar's own `Shell_TrayWnd` (for [`super::bar`], which hides Windows'
+/// taskbars and must leave it alone).
 pub(crate) fn is_own(hwnd: HWND) -> bool {
     // SAFETY: plain Win32 call; any window answers.
     !unsafe { GetPropW(hwnd, OWN_MARK) }.is_invalid()
