@@ -858,18 +858,28 @@ pub fn wildcard_match(glob: &str, name: &str) -> bool {
     if glob == "*" || glob == "*.*" {
         return true;
     }
+    // Most names and patterns are ASCII: matched as bytes, with nothing allocated (this runs
+    // for every item a filter looks at).
+    if glob.is_ascii() && name.is_ascii() {
+        return match_units(glob.as_bytes(), name.as_bytes(), b'*', b'?');
+    }
     let glob: Vec<char> = glob.chars().collect();
     let name: Vec<char> = name.chars().collect();
-    // Greedy with backtracking to the last `*`: linear for the usual patterns.
+    match_units(&glob, &name, '*', '?')
+}
+
+/// [`wildcard_match`] over units (bytes or chars): greedy with backtracking to the last `star`,
+/// linear for the usual patterns.
+fn match_units<T: Copy + PartialEq>(glob: &[T], name: &[T], star_unit: T, any: T) -> bool {
     let (mut g, mut n) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while n < name.len() {
         match glob.get(g) {
-            Some('*') => {
+            Some(&c) if c == star_unit => {
                 star = Some((g, n));
                 g += 1;
             }
-            Some(&c) if c == '?' || c == name[n] => {
+            Some(&c) if c == any || c == name[n] => {
                 g += 1;
                 n += 1;
             }
@@ -883,7 +893,7 @@ pub fn wildcard_match(glob: &str, name: &str) -> bool {
             },
         }
     }
-    glob[g..].iter().all(|&c| c == '*')
+    glob[g..].iter().all(|&c| c == star_unit)
 }
 
 /// Name text for fuzzy matching ([`NameMatch::Any`] and [`NameMatch::Similar`]): plain ASCII
