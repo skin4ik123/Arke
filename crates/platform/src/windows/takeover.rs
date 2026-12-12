@@ -66,7 +66,8 @@ use windows::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows::Win32::Foundation::{
-    FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, NTSTATUS, UNICODE_STRING, WPARAM,
+    FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, NTSTATUS, UNICODE_STRING, WAIT_FAILED,
+    WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY};
@@ -84,7 +85,7 @@ use windows::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, PROCESS_BASIC_INFORMATION, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     QueryFullProcessImageNameW, RegisterWaitForSingleObject, TerminateProcess, UnregisterWaitEx,
-    WT_EXECUTEONLYONCE,
+    WT_EXECUTEONLYONCE, WaitForSingleObject,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -1105,10 +1106,17 @@ fn open_kept(pid: u32) -> Option<Process> {
 }
 
 /// Registers a wait on `handle` that posts [`WM_PROCESS_EXITED`] with `serial` to `thread` once,
-/// when it is signaled (a process: when it ends).
+/// when it is signaled (a process: when it ends). `None` for one that can't be waited for.
 fn watch_exit(handle: &Process, thread: u32, serial: u32) -> Option<ExitWait> {
     // The thread and the serial travel as the context value; nothing is allocated or shared.
     let context = usize::try_from((u64::from(thread) << 32) | u64::from(serial)).ok()?;
+    // Tried first: the thread pool doesn't refuse a handle that can't be waited for, it raises
+    // 0xC000070A, which ended Arke (#1410). Asking for `SYNCHRONIZE` doesn't settle it either:
+    // security software may take it out of a handle that opened fine.
+    // SAFETY: an open handle and no waiting; a process that can't be waited for gives WAIT_FAILED.
+    if unsafe { WaitForSingleObject(*handle.0, 0) } == WAIT_FAILED {
+        return None;
+    }
     let mut wait = HANDLE::default();
     // SAFETY: `wait` is a valid out pointer; `handle` stays open until the wait is unregistered
     // (`Kept` drops the wait first). The callback only reads the context value and posts.
@@ -2362,6 +2370,17 @@ mod tests {
         // The wait goes before the handle it waited on.
         drop(wait);
         drop(event);
+    }
+
+    /// #1410: a program that lets Arke look but not wait is noted without a wait. Asking the thread
+    /// pool to wait on such a handle ended Arke (`0xC000070A`), and with it "open folders in Arke"
+    /// and Win+E.
+    #[test]
+    fn a_process_that_cannot_be_waited_for_is_noted_without_a_wait() {
+        assert!(watch_exit(&own_process(), 0, 7).is_none());
+        // Arke may wait for itself: that handle is made for it.
+        let waitable = open_kept(std::process::id()).expect("this process can be opened");
+        assert!(watch_exit(&waitable, 0, 7).is_some());
     }
 
     /// On a thread without the early path (or with it off) nothing is awaited.
