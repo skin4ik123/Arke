@@ -7,10 +7,13 @@ pub(crate) use arke_platform::windows::desk::apps::{
     recent_documents, run_program, start_apps,
 };
 pub(crate) use arke_platform::windows::desk::bar::{
-    Edge, Strip, hide_native, hold_native_hidden, let_native_go, restore_native,
+    Edge, Strip, hide_native, hold_native_hidden, let_native_go, native_thickness, remove_strips,
+    restore_native, wait_for_native_strip_gone,
 };
 pub(crate) use arke_platform::windows::desk::clock::{ClockFace, clock_face};
-pub(crate) use arke_platform::windows::desk::pins::{Pin, pin, pins, pins_stamp, unpin};
+pub(crate) use arke_platform::windows::desk::pins::{
+    Pin, pin, pins, pins_stamp, shortcut_target, unpin,
+};
 pub(crate) use arke_platform::windows::desk::previews::{Preview, fit as fit_preview};
 pub(crate) use arke_platform::windows::desk::screens::{
     Half, Screen, keep_bar_on_top, place_bar, screen_at_pointer, screen_of_window, screens, snap,
@@ -38,4 +41,11 @@ pub(crate) use arke_platform::windows::icons::{bare_icon, file_icon};
 /// Where how Windows' taskbar was is kept while Arke's is shown (`platform::desk::bar`).
 pub(crate) fn native_taskbar_state() -> Option<std::path::PathBuf> {
     crate::platform::paths::local_dir().map(|dir| dir.join("native-taskbar.state"))
+}
+
+/// Where the windows of Arke's taskbars that keep a strip of their screens are written down (one
+/// handle a line), so whatever gives Windows' taskbar back gives their strips back first, even
+/// when their process was ended (`desk_host::give_taskbar_back`).
+pub(crate) fn taskbar_strips() -> Option<std::path::PathBuf> {
+    crate::platform::paths::local_dir().map(|dir| dir.join("taskbar.strips"))
 }

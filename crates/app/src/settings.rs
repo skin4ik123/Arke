@@ -1363,11 +1363,6 @@ const NET_PLACES_MAX: usize = 6;
 const NET_PLACES_REMOVED_MAX: usize = 100;
 
 impl Settings {
-    /// Whether File Explorer opens in Prostor: folders open in it, and so do Win+E and File
-    /// Explorer started from the taskbar or Start (the launcher and the taskbar follow this).
-    pub(crate) const fn opens_file_explorer(&self) -> bool {
-        self.open_folders_in_arke && self.win_e_opens_arke
-    }
     /// Default sort from settings.
     pub(crate) fn default_sort(&self) -> SortSpec {
         SortSpec::by(

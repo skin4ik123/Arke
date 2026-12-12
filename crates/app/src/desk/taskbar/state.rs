@@ -269,11 +269,7 @@ impl Tasks {
     }
 
     fn regroup(&mut self, cx: &mut Context<Self>) {
-        let ours = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .opens_file_explorer();
-        self.groups = groups(&self.pins, &self.windows, ours);
+        self.groups = groups(&self.pins, &self.windows, true);
         self.read_icons(cx);
         cx.notify();
     }

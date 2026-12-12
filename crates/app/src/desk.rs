@@ -30,6 +30,8 @@ use gpui::{
 };
 use gpui_platform::application;
 
+use arke_core::takeover::Target;
+
 use crate::assets::Assets;
 use crate::platform::desk::{self as shell_desk, DeskChange, DeskLayout, Wallpaper, WallpaperFit};
 use crate::platform::types::WindowRef;
@@ -158,6 +160,102 @@ fn end_with_host(host: u32) -> bool {
         log::info!("desktop: Prostor ended; Windows' taskbar is back");
         std::process::exit(0);
     })
+}
+
+/// How long the shell is given to lay its desktop out again after the work area changed, before
+/// [`put_items_back`] looks.
+const ITEMS_SETTLE: Duration = Duration::from_millis(800);
+
+/// After Windows' taskbar came back: the shell's desktop items any change of the work area moved
+/// go back where Prostor's desktop last showed them (its cache), unless the icons' spacing changed
+/// since (positions wouldn't carry over). Blocks for a moment: a background thread's work.
+pub(crate) fn put_items_back() {
+    std::thread::sleep(ITEMS_SETTLE);
+    let Some(kept) = cache::path().and_then(|path| cache::read(&path)) else {
+        return;
+    };
+    let Some(now) = shell_desk::layout() else {
+        return;
+    };
+    if now.spacing != kept.layout.spacing {
+        return;
+    }
+    let moved: Vec<(String, (i32, i32))> = kept
+        .layout
+        .items
+        .iter()
+        .filter(|was| {
+            now.items
+                .iter()
+                .any(|item| item.parsing == was.parsing && item.at != was.at)
+        })
+        .map(|was| (was.parsing.clone(), was.at))
+        .collect();
+    if !moved.is_empty() {
+        log::info!("desktop: {} icons put back where they were", moved.len());
+        shell_desk::place_items(&moved);
+    }
+}
+
+/// The user's own folder (the desktop's item with the account's name).
+const USER_FILES: &str = "::{59031A47-3F72-44A7-89C5-5595FE6B30EE}";
+
+/// What Prostor shows for the desktop's item `parsing` (of the kind `kind`), if it shows it: a
+/// folder or a shortcut to one, This PC, the Recycle Bin, the user's own folder. Files, programs,
+/// Control Panel, the network and other shell places are `None`: the shell opens them. A
+/// shortcut is read for its target (a background thread's work).
+fn prostor_target(parsing: &str, kind: shell_desk::ItemKind) -> Option<Target> {
+    use arke_core::takeover::{Route, route_argument};
+    use shell_desk::ItemKind;
+    let route = |text: &str| match route_argument(text) {
+        Route::Arke(target) => Some(target),
+        Route::Explorer(_) => None,
+    };
+    match kind {
+        ItemKind::RecycleBin => Some(Target::RecycleBin),
+        ItemKind::Folder => route(parsing),
+        _ if parsing.eq_ignore_ascii_case(USER_FILES) => {
+            std::env::var_os("USERPROFILE").map(|home| Target::Folder(PathBuf::from(home)))
+        }
+        _ if parsing.starts_with("::") => route(parsing),
+        _ if Path::new(parsing)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) =>
+        {
+            let target = shell_desk::shortcut_target(Path::new(parsing))?;
+            target
+                .is_dir()
+                .then(|| route(&target.to_string_lossy()))
+                .flatten()
+        }
+        _ => None,
+    }
+}
+
+/// Asks the resident Prostor to show `target`; whether it took it.
+fn open_in_prostor(target: Target) -> bool {
+    use crate::instance::{CLIENT_TIMEOUT, OpenRequest, Page, Request, SendOutcome, send};
+    let (path, page) = match target {
+        Target::Folder(path) => (Some(path), None),
+        Target::Home => (None, Some(Page::Home)),
+        Target::RecycleBin => (None, Some(Page::RecycleBin)),
+    };
+    let launched_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+    let request = Request::Open(OpenRequest {
+        path,
+        bench: None,
+        bench_out: None,
+        launched_unix_ms,
+        page,
+        new_window: false,
+    });
+    let outcome = send(&request, CLIENT_TIMEOUT);
+    if outcome != SendOutcome::Delivered {
+        log::warn!("desktop: Prostor didn't take a folder ({outcome:?}); the shell opens it");
+    }
+    outcome == SendOutcome::Delivered
 }
 
 /// How often the settings file is looked at for a changed look (Arke's other processes write it).
@@ -785,23 +883,30 @@ impl Desk {
         self.focus.is_focused(window) && self.me.is_some_and(shell_desk::has_keyboard)
     }
 
-    /// Opens the selected items, as the shell's desktop does, off the UI thread (a program's
-    /// start can take a while).
+    /// Opens the selected items, off the UI thread (a program's start can take a while): what
+    /// Prostor shows (folders, shortcuts to them, This PC, the Recycle Bin) in Prostor, the rest
+    /// as the shell's desktop opens it.
     fn open_selected(&self, cx: &mut Context<Self>) {
         let order = self.order();
-        let chosen: Vec<String> = self
+        let chosen: Vec<(String, shell_desk::ItemKind)> = self
             .pick
             .in_order(&order)
             .into_iter()
-            .map(str::to_owned)
+            .filter_map(|parsing| {
+                let item = self.layout.items.iter().find(|i| i.parsing == parsing)?;
+                Some((item.parsing.clone(), item.kind))
+            })
             .collect();
         if chosen.is_empty() {
             return;
         }
+        // The window that opens comes forward: this process had the click.
+        shell_desk::let_others_forward();
         cx.background_executor()
             .spawn(async move {
-                for parsing in chosen {
-                    if !shell_desk::open(&parsing) {
+                for (parsing, kind) in chosen {
+                    let shown = prostor_target(&parsing, kind).is_some_and(open_in_prostor);
+                    if !shown && !shell_desk::open(&parsing) {
                         log::warn!("desktop: couldn't open an item");
                     }
                 }

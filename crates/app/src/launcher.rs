@@ -54,15 +54,6 @@ fn is_file_explorer(target: &str) -> bool {
         .is_some_and(|id| id.eq_ignore_ascii_case("Microsoft.Windows.Explorer"))
 }
 
-/// Whether `target` opens in Prostor: File Explorer's entry while File Explorer opens in it.
-fn opens_in_prostor(target: &str, cx: &mut App) -> bool {
-    is_file_explorer(target)
-        && crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .opens_file_explorer()
-}
-
 /// How many of each kind a search lists.
 const MAX_PROGRAMS: usize = 6;
 const MAX_TASKS: usize = 5;
@@ -806,9 +797,9 @@ impl Launcher {
                 .update(cx, |catalog, cx| catalog.teach(&typed, &target, cx));
         }
         match action {
-            // File Explorer opens in Prostor, as Win+E does (#1281): Windows may start File
-            // Explorer itself from its Start entry, past the folder handler.
-            Action::Open(target) if !admin && opens_in_prostor(&target, cx) => {
+            // File Explorer is Prostor in Prostor's launcher: Windows may start File Explorer
+            // itself from its Start entry, past the folder handler (#1281).
+            Action::Open(target) if !admin && is_file_explorer(&target) => {
                 self.open_prostor(&target, window, cx);
             }
             Action::Open(target) => {

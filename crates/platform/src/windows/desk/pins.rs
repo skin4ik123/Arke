@@ -291,6 +291,12 @@ fn name_of(link: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
+/// The file or folder the shortcut `link` starts, if it starts one. Background thread.
+pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
+    let _com = Com::init().ok()?;
+    link_target(link)
+}
+
 /// The file the shortcut `link` starts, if it starts one. COM is initialized on this thread.
 pub(crate) fn link_target(link: &Path) -> Option<PathBuf> {
     // SAFETY: COM is initialized (the caller's word); ShellLink is Windows' own component.

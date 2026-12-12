@@ -156,7 +156,13 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
         if (again || !taskbars.native_hidden)
             && let Some(state) = &state
         {
+            let was_hidden = taskbars.native_hidden;
             taskbars.native_hidden = shell_desk::hide_native(state);
+            // Arke's strips only once Windows' has given its own up: never both at once, which
+            // would move the icons in the band between.
+            if taskbars.native_hidden && !was_hidden {
+                shell_desk::wait_for_native_strip_gone(NATIVE_GONE_WAIT);
+            }
         }
     }
     let (tasks, old) = {
@@ -191,7 +197,48 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
         shell_desk::restore_native(state);
         taskbars.native_hidden = false;
     }
+    note_strips(&bars, cx);
     taskbars.bars = bars;
+}
+
+/// How long the bars wait at most for Windows' taskbar to give its strip up.
+const NATIVE_GONE_WAIT: Duration = Duration::from_secs(2);
+
+/// Writes down the bars' windows (`platform::desk::taskbar_strips`), so their strips are given
+/// back whatever ends this process.
+fn note_strips(bars: &[(isize, WindowHandle<Bar>)], cx: &mut App) {
+    let Some(file) = shell_desk::taskbar_strips() else {
+        return;
+    };
+    let windows: Vec<String> = bars
+        .iter()
+        .filter_map(|(_, handle)| handle.read_with(cx, |bar, _| bar.me).ok().flatten())
+        .map(|me| me.raw().to_string())
+        .collect();
+    let written = if windows.is_empty() {
+        std::fs::remove_file(&file).or_else(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(err)
+            }
+        })
+    } else {
+        std::fs::write(&file, windows.join("\n"))
+    };
+    if let Err(err) = written {
+        log::warn!("taskbar: the bars' strips couldn't be written down: {err}");
+    }
+}
+
+/// The strip a bar keeps, in physical pixels at `scale`: as thick as Windows' taskbar (read at
+/// the primary screen's `primary_scale`), so the work area stays as Windows had it; [`BAR_H`]
+/// when Windows' can't be read.
+fn bar_thickness(native: Option<i32>, primary_scale: f32, scale: f32) -> i32 {
+    let logical = native.map_or(BAR_H, |px| {
+        (px as f32 / primary_scale.max(1.)).clamp(32., 72.)
+    });
+    (logical * scale).round() as i32
 }
 
 /// A window of Prostor's, as its own shortcut opens one: this exe started without arguments
@@ -448,7 +495,11 @@ impl Bar {
             return;
         };
         let scale = window.scale_factor();
-        let thickness = (BAR_H * scale).round() as i32;
+        let primary_scale = shell_desk::screens()
+            .iter()
+            .find(|s| s.primary)
+            .map_or(scale, |s| s.scale);
+        let thickness = bar_thickness(shell_desk::native_thickness(), primary_scale, scale);
         // A strip already kept moves (no gap for maximized windows to grow into meanwhile).
         let kept = if let Some(strip) = &self.strip {
             strip.place(Edge::Bottom, self.screen.whole, thickness)
@@ -556,10 +607,6 @@ impl Bar {
     /// Starts the button's app again: its pin's shortcut, else its Store app or its program.
     fn launch(&mut self, key: &GroupKey, cx: &mut Context<Self>) {
         self.close_list(cx);
-        let ours_for_explorer = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .opens_file_explorer();
         let target = {
             let tasks = self.tasks.read(cx);
             tasks
@@ -568,9 +615,10 @@ impl Bar {
                 .find(|g| &g.key == key)
                 .and_then(|group| {
                     if let Some(pin) = group.pin.and_then(|ix| tasks.pins.get(ix)) {
-                        // File Explorer opens in Prostor, as Win+E does: Windows may start File
-                        // Explorer itself from its pin, past the folder handler (#1281).
-                        if ours_for_explorer && groups::is_file_explorer(pin) {
+                        // File Explorer is Prostor on Prostor's taskbar, whatever opens other
+                        // programs' folders: Windows may start File Explorer itself from its pin,
+                        // past the folder handler (#1281).
+                        if groups::is_file_explorer(pin) {
                             return None;
                         }
                         return Some(pin.link.to_string_lossy().into_owned());
@@ -584,7 +632,7 @@ impl Bar {
                 })
         };
         let Some(target) = target else {
-            if ours_for_explorer && self.is_file_explorer(key, cx) {
+            if self.is_file_explorer(key, cx) {
                 open_prostor(cx);
             }
             return;
@@ -1885,5 +1933,23 @@ impl Render for Bar {
             .child(Self::clock(&face, utc, cx))
             .child(Self::notifications(cx))
             .child(Self::desktop_edge(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bar_is_as_thick_as_windows_taskbar_on_every_screen() {
+        // Windows 10's taskbar at 100 % and at 125 %.
+        assert_eq!(bar_thickness(Some(40), 1.0, 1.0), 40);
+        assert_eq!(bar_thickness(Some(50), 1.25, 1.25), 50);
+        // A second screen at 100 % beside a primary one at 125 %.
+        assert_eq!(bar_thickness(Some(50), 1.25, 1.0), 40);
+        // Windows' unreadable: Prostor's own height.
+        assert_eq!(bar_thickness(None, 1.0, 1.5), 72);
+        // A taskbar made very thin or very thick by hand stays usable.
+        assert_eq!(bar_thickness(Some(10), 1.0, 1.0), 32);
     }
 }
