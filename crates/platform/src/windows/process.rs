@@ -494,6 +494,25 @@ pub fn when_process_ends(pid: u32, then: impl FnOnce() + Send + 'static) -> bool
     true
 }
 
+/// Waits up to `wait` until no other process of this session holds the mutex `name`, then holds
+/// it for the rest of this process's life (Windows lets it go when the process ends, however it
+/// ends). False when another still held it after `wait`.
+pub fn one_at_a_time(name: &str, wait: std::time::Duration) -> bool {
+    use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    let name = arke_core::wide(format!("Local\\{name}"));
+    // SAFETY: `name` is NUL-terminated and outlives the call.
+    let Ok(mutex) = (unsafe { CreateMutexW(None, false, windows::core::PCWSTR(name.as_ptr())) })
+    else {
+        return false;
+    };
+    let millis = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX);
+    // SAFETY: `mutex` was just opened with full access.
+    let waited = unsafe { WaitForSingleObject(mutex, millis) };
+    // The handle stays open (and the mutex held) until the process ends.
+    waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED
+}
+
 /// This thread at background priority: CPU, disk and memory.
 pub fn set_thread_background_priority() -> Result<(), impl std::fmt::Display> {
     use windows::Win32::System::Threading::{

@@ -125,6 +125,12 @@ pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
         log::warn!("desktop: the process that started it is gone already");
         return std::process::ExitCode::FAILURE;
     }
+    // One desktop at a time: one still ending (giving Windows' taskbar back after its Prostor
+    // ended) finishes before this one hides it again.
+    if !crate::platform::sys::one_at_a_time("Prostor.Desk", std::time::Duration::from_secs(15)) {
+        log::warn!("desktop: another one is still running");
+        return std::process::ExitCode::FAILURE;
+    }
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     // Started with Windows, the shell may not have made its desktop yet.
