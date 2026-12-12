@@ -37,6 +37,8 @@ pub(crate) struct Catalog {
     /// The role whose history this is ("" without roles).
     role: String,
     reading: Option<Task<()>>,
+    /// The writes of the history and the short names, in the order asked for.
+    writes: Writes,
 }
 
 /// The catalog, kept for the resident Arke's whole life.
@@ -59,6 +61,7 @@ impl Catalog {
             history: Frecency::default(),
             taught: HashMap::new(),
             history_read: false,
+            writes: Writes::default(),
             role: String::new(),
             reading: None,
         });
@@ -205,10 +208,11 @@ impl Catalog {
             .iter()
             .map(|(text, target)| format!("{text}\t{target}"))
             .collect();
+        let write = self.writes.next();
         cx.background_executor()
             .spawn(async move {
                 if let Some(file) = taught_file(&role)
-                    && let Err(err) = std::fs::write(&file, lines.join("\n"))
+                    && let Err(err) = write.put(&file, &lines.join("\n"))
                 {
                     log::warn!("launcher's short names not written: {err}");
                 }
@@ -228,18 +232,58 @@ impl Catalog {
             .visits()
             .map(|v| format!("{}\t{}\t{}", v.weight, v.last, v.path.display()))
             .collect();
+        let write = self.writes.next();
         cx.background_executor()
             .spawn(async move {
                 if let Some(file) = history_file(&role) {
                     if let Some(dir) = file.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }
-                    if let Err(err) = std::fs::write(&file, lines.join("\n")) {
+                    if let Err(err) = write.put(&file, &lines.join("\n")) {
                         log::warn!("launcher history not written: {err}");
                     }
                 }
             })
             .detach();
+    }
+}
+
+/// The launcher's files written whole (through a file beside, so a crash leaves the old one) and
+/// in the order asked for: an older write that comes after a newer one of a file is skipped.
+#[derive(Default)]
+struct Writes {
+    asked: u64,
+    done: Arc<parking_lot::Mutex<HashMap<PathBuf, u64>>>,
+}
+
+/// One write, numbered in the order asked for.
+struct Write {
+    number: u64,
+    done: Arc<parking_lot::Mutex<HashMap<PathBuf, u64>>>,
+}
+
+impl Writes {
+    fn next(&mut self) -> Write {
+        self.asked += 1;
+        Write {
+            number: self.asked,
+            done: Arc::clone(&self.done),
+        }
+    }
+}
+
+impl Write {
+    /// Writes `text` to `file`, unless a later write of it was done already.
+    fn put(&self, file: &Path, text: &str) -> std::io::Result<()> {
+        let mut done = self.done.lock();
+        if done.get(file).is_some_and(|&last| last > self.number) {
+            return Ok(());
+        }
+        // Held while it is written: the writes of a file go one at a time.
+        arke_core::fs::replace_file(file, &file.with_extension("tmp"), text)?;
+        done.insert(file.to_path_buf(), self.number);
+        drop(done);
+        Ok(())
     }
 }
 
