@@ -781,8 +781,24 @@ impl Bar {
                 shell_desk::let_others_forward();
                 cx.background_executor()
                     .spawn(async move {
-                        let sent = crate::instance::send(&request, crate::instance::CLIENT_TIMEOUT);
-                        if sent != crate::instance::SendOutcome::Delivered {
+                        use crate::instance::{CLIENT_TIMEOUT, SendOutcome, send};
+                        let mut sent = send(&request, CLIENT_TIMEOUT);
+                        // Its settings with no Prostor running: it is started, then asked again
+                        // once it answers.
+                        if sent == SendOutcome::NoServer
+                            && request == Request::Settings
+                            && let Ok(exe) = std::env::current_exe()
+                            && std::process::Command::new(exe).spawn().is_ok()
+                        {
+                            for _ in 0..20 {
+                                std::thread::sleep(std::time::Duration::from_millis(500));
+                                sent = send(&request, CLIENT_TIMEOUT);
+                                if sent != SendOutcome::NoServer {
+                                    break;
+                                }
+                            }
+                        }
+                        if sent != SendOutcome::Delivered {
                             log::warn!("taskbar: Prostor didn't hear {request:?} ({sent:?})");
                         }
                     })
