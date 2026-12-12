@@ -455,6 +455,11 @@ fn follow_changes(current: Current, desktop: bool, bars: Option<taskbar::Shared>
     .detach();
 }
 
+/// How many times in a row a failed read of the shell's layout is tried again, and after how
+/// long: two minutes of a shell still starting.
+const READ_TRIES: u32 = 60;
+const READ_AGAIN: Duration = Duration::from_secs(2);
+
 /// How long changes are gathered before the desktop acts on them (a copy of many files is one
 /// read of the desktop).
 const CHANGE_PAUSE: Duration = Duration::from_millis(150);
@@ -538,6 +543,8 @@ struct Desk {
     renaming: Option<rename::Renaming>,
     /// The desktop takes the keys back on its next frame (the box that had them went).
     refocus: bool,
+    /// Reads of the shell's layout in a row that found nothing.
+    failed_reads: u32,
     /// Where the left button went down on an item, for a drag's move.
     press_at: Option<Point<Pixels>>,
     /// A drag of the desktop's items is with Windows drag and drop now (over another program).
@@ -651,6 +658,7 @@ impl Desk {
             menu: None,
             renaming: None,
             refocus: false,
+            failed_reads: 0,
             press_at: None,
             handed_out: false,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
@@ -862,9 +870,24 @@ impl Desk {
         // A newer read replaces one still under way (a copy of many files is one read).
         self.reading = Some(cx.spawn(async move |this, cx| {
             let Some((layout, view, stamps)) = read.await else {
+                // The shell not ready yet (a slow logon): read again in a moment, for a while,
+                // rather than waiting for a change that may not come.
+                let again = this
+                    .update(cx, |this, _| {
+                        this.failed_reads += 1;
+                        this.failed_reads <= READ_TRIES
+                    })
+                    .unwrap_or(false);
+                if again {
+                    cx.background_executor().timer(READ_AGAIN).await;
+                    let _ = this.update(cx, Self::reload);
+                }
                 return;
             };
-            let _ = this.update(cx, |this, cx| this.take_layout(layout, view, stamps, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.failed_reads = 0;
+                this.take_layout(layout, view, stamps, cx);
+            });
         }));
     }
 

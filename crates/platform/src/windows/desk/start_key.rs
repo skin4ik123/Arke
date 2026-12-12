@@ -39,8 +39,10 @@ const VK_MASK: u16 = 0xE8;
 /// The message the hook posts its thread to send the keys, once it has returned.
 const WM_MASK: u32 = WM_APP + 7;
 
-/// How often the hook is installed again.
-const REINSTALL_MS: u32 = 5 * 60 * 1000;
+/// How often the hook is installed again: Windows takes a hook away without a word when it once
+/// answered too slowly (a busy computer), and the Windows key would open Windows' own Start
+/// until then.
+const REINSTALL_MS: u32 = 30 * 1000;
 
 /// What the hook knows of the keys: a Windows key is down, and nothing else came since.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
