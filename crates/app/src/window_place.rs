@@ -72,7 +72,7 @@ pub(crate) fn clear_of_open_windows(bounds: WindowBounds, cx: &mut App) -> Windo
         .displays()
         .into_iter()
         .find(|d| d.bounds().contains(&wanted.origin))
-        .or_else(|| main_display(cx));
+        .or_else(|| cx.primary_display());
     let Some(area) = screen.map(|d| d.visible_bounds()) else {
         return bounds;
     };
