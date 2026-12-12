@@ -2775,6 +2775,17 @@ props.windows_properties:
   ru: "Свойства Windows…"
   fr: "Propriétés Windows…"
   ko: "Windows 속성…"
+col.filter:
+  en: "Filter by %{column}"
+  zh-TW: "依%{column}篩選"
+  zh-CN: "按%{column}筛选"
+  de: Nach %{column} filtern
+  es: Filtrar por %{column}
+  pt-BR: Filtrar por %{column}
+  ja: "%{column}で絞り込む"
+  ru: "Фильтр: %{column}"
+  fr: "Filtrer par %{column}"
+  ko: "%{column}(으)로 필터링"
 props.security:
   en: Security…
   zh-TW: 安全性…

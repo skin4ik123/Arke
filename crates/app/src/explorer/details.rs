@@ -418,9 +418,11 @@ impl Explorer {
             .gap(theme::s_4())
             .when(key.is_some(), |d| d.text_color(theme::text()))
             .when(primary, |d| d.font_weight(theme::FW_STRONG))
+            .group(SharedString::from(format!("details-header-{}", col.key())))
             .child(div().min_w_0().truncate().child(label.clone()))
             .children(arrow)
             .children(place)
+            .children(self.header_filter(col, cx))
             .when_some(sort_column, |d, column| {
                 d.cursor_pointer()
                     .hover(|s| s.text_color(theme::text()))
@@ -463,6 +465,76 @@ impl Explorer {
             cell
         };
         self.resizable(cell, col, cx).into_any_element()
+    }
+
+    /// The filter arrow of the Type, Size and Date modified headers, as in File Explorer: shown
+    /// while the pointer is on the header, and always while that filter is set. It opens the
+    /// folder's filter for the column (the search panel's Type, Size or Date dropdown).
+    fn header_filter(&self, col: Col, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let facet = match col {
+            Col::Type | Col::Extension => arke_core::index_query::Facet::Type,
+            Col::Size => arke_core::index_query::Facet::Size,
+            Col::Modified => arke_core::index_query::Facet::Date,
+            _ => return None,
+        };
+        if self.search.mode && self.scope() != super::scope::Scope::Here {
+            return None;
+        }
+        let set = self.facet_value(facet).is_some();
+        let group = SharedString::from(format!("details-header-{}", col.key()));
+        let name = super::filters::facet_name(facet).into_owned();
+        Some(
+            div()
+                .id(("details-header-filter", col as usize))
+                .debug_selector(move || format!("details-header-filter-{}", col.key()))
+                .a11y(
+                    gpui::Role::Button,
+                    t!("col.filter", column = name.as_str()).into_owned(),
+                )
+                .flex_none()
+                .ml_auto()
+                .p(theme::s_2())
+                .rounded(theme::r_4())
+                .when(!set, |d| {
+                    d.invisible().group_hover(group, gpui::Styled::visible)
+                })
+                .hover(|s| s.bg(theme::wash()))
+                .tooltip_below(t!("col.filter", column = name.as_str()).into_owned())
+                .child(
+                    svg()
+                        .path(Icon::ChevronRight.path())
+                        .size(theme::icon_sm())
+                        .text_color(if set {
+                            theme::signal()
+                        } else {
+                            theme::text_muted()
+                        })
+                        .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                            std::f32::consts::FRAC_PI_2,
+                        ))),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.filter_from_header(facet, window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// A header's filter arrow: this folder's search panel opens with that filter's menu.
+    fn filter_from_header(
+        &mut self,
+        facet: arke_core::index_query::Facet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scope() != super::scope::Scope::Here {
+            self.set_scope(super::scope::Scope::Here, cx);
+        }
+        self.panel.dismissed = false;
+        if self.panel.menu != Some(facet) {
+            self.toggle_filter_menu(facet, false, window, cx);
+        }
     }
 
     /// A header was dropped on `target`: move `moved` there and save the order (app-wide).
