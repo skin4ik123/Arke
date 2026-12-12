@@ -1556,53 +1556,85 @@ impl Bar {
                 .mx(theme::s_8())
                 .bg(theme::line())
                 .into_any_element(),
-            Row::Item {
-                label,
-                glyph,
-                image,
-                bold,
-                lit,
-                act,
-                closes,
-            } => {
-                let act = act.clone();
-                let mut r = MenuRow::new(("taskbar-list-row", ix), label.clone())
-                    .marks(marks)
-                    .bold(*bold)
-                    .highlighted(*lit || keyed)
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        let act = match &act {
-                            // A notification area icon's program opens its window or menu by
-                            // the pointer.
-                            Act::Tray(id, how, _) => Act::Tray(
-                                *id,
-                                *how,
-                                crate::popup::to_screen(window, window.mouse_position()),
-                            ),
-                            other => other.clone(),
-                        };
-                        this.run(act, cx);
-                    }));
-                r = match (image, glyph) {
-                    (Some(image), _) => {
-                        r.icon_element(img(Arc::clone(image)).size(theme::icon()).flex_none())
-                    }
-                    (None, Some(glyph)) => r.icon(*glyph),
-                    (None, None) => r,
-                };
-                let closes = *closes;
-                r.into_div()
-                    .when_some(closes, |d, window| {
-                        d.on_mouse_up(
-                            MouseButton::Middle,
-                            cx.listener(move |this, _, _, cx| {
-                                this.run(Act::Close(vec![window]), cx);
-                            }),
-                        )
-                    })
-                    .into_any_element()
-            }
+            Row::Item { .. } => Self::item_row(row, ix, marks, keyed, cx),
         }
+    }
+
+    /// A list's row that does something: its click, and the right click of a notification area
+    /// icon's row, the middle click of a window's.
+    fn item_row(
+        row: &Row,
+        ix: usize,
+        marks: bool,
+        keyed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Row::Item {
+            label,
+            glyph,
+            image,
+            bold,
+            lit,
+            act,
+            closes,
+        } = row
+        else {
+            return div().into_any_element();
+        };
+        let act_of_row = act.clone();
+        let act = act.clone();
+        let mut r = MenuRow::new(("taskbar-list-row", ix), label.clone())
+            .marks(marks)
+            .bold(*bold)
+            .highlighted(*lit || keyed)
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                let act = match &act {
+                    // A notification area icon's program opens its window or menu by
+                    // the pointer.
+                    Act::Tray(id, how, _) => Act::Tray(
+                        *id,
+                        *how,
+                        crate::popup::to_screen(window, window.mouse_position()),
+                    ),
+                    other => other.clone(),
+                };
+                this.run(act, cx);
+            }));
+        r = match (image, glyph) {
+            (Some(image), _) => {
+                r.icon_element(img(Arc::clone(image)).size(theme::icon()).flex_none())
+            }
+            (None, Some(glyph)) => r.icon(*glyph),
+            (None, None) => r,
+        };
+        let closes = *closes;
+        // A notification area icon listed under "^" has its program's menu on a right
+        // click too, as on the bar.
+        let tray = match act_of_row {
+            Act::Tray(id, ..) => Some(id),
+            _ => None,
+        };
+        r.into_div()
+            .when_some(tray, |d, id| {
+                d.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
+                            let at = crate::popup::to_screen(window, window.mouse_position());
+                            this.run(Act::Tray(id, TrayClick::Right, at), cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+            })
+            .when_some(closes, |d, window| {
+                d.on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, _, cx| {
+                        this.run(Act::Close(vec![window]), cx);
+                    }),
+                )
+            })
+            .into_any_element()
     }
 
     // ---- Drawing ----
