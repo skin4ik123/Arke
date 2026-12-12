@@ -1474,9 +1474,16 @@ impl Bar {
             .w(px(TILE_W))
             .child(crate::brand::taskbar_mark(px(TILE_ICON)))
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(cx)))
+            // Windows opens a menu when the right button comes up: opened on the press, the
+            // release (over the bar, or over the menu just drawn there) closed it again now and
+            // then. The press only stays here.
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
                     this.run(Act::Panel(Panel::StartButtonMenu), cx);
                     cx.stop_propagation();
                 }),
@@ -1610,9 +1617,16 @@ impl Bar {
                 MouseButton::Middle,
                 cx.listener(move |this, _, _, cx| this.launch(&middle_key, cx)),
             )
+            // Windows opens a menu when the right button comes up: opened on the press, the
+            // release (over the bar, or over the menu just drawn there) closed it again now and
+            // then. The press only stays here.
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseUpEvent, window, cx| {
                     this.open_group_menu(&menu_key, event.position, window, cx);
                     cx.stop_propagation();
                 }),
@@ -1776,9 +1790,16 @@ impl Bar {
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                 this.open_calendar(window, cx);
             }))
+            // Windows opens a menu when the right button comes up: opened on the press, the
+            // release (over the bar, or over the menu just drawn there) closed it again now and
+            // then. The press only stays here.
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                     this.open_clock_menu(event.position, window, cx);
                     cx.stop_propagation();
                 }),
@@ -2118,9 +2139,10 @@ impl Render for Bar {
             .ui_font()
             .text_size(theme::fs_13())
             .text_color(theme::text())
-            .on_mouse_down(
+            // On the release, as Windows opens menus (see the buttons').
+            .on_mouse_up(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                     this.open_bar_menu(event.position, window, cx);
                 }),
             )
