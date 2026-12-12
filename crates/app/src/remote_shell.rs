@@ -1618,6 +1618,12 @@ impl Shell for RemoteShell {
         }
         self.inner.show_properties(paths, owner)
     }
+    fn show_security(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.show_security(path, owner)
+    }
     fn shortcut_target(&self, path: &Path) -> Option<(PathBuf, bool)> {
         if remote(path).is_some() {
             return None;

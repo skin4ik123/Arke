@@ -69,6 +69,16 @@ pub(super) enum Act {
     Refresh,
     /// Open a Settings page.
     Settings(&'static str),
+    /// New › Folder, put down where the menu was opened.
+    NewFolder,
+    /// New › the file type with this number in the list read (`desk/create.rs`).
+    NewFile(usize),
+    /// New › Text document, before the types were read or when none is registered for `.txt`.
+    NewText,
+    /// New › Shortcut (Windows' wizard names it).
+    NewShortcut,
+    /// Undo the desktop's last operation (Ctrl+Z).
+    Undo,
 }
 
 /// A row's mark.
@@ -280,7 +290,10 @@ impl Desk {
                         .with_shortcut("Alt+Enter"),
                 ],
             ),
-            Target::Empty => (None, self.empty_rows(&[])),
+            Target::Empty => {
+                self.read_new_types(cx);
+                (None, self.empty_rows(&[]))
+            }
         };
         self.menu = Some(Menu {
             serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -374,7 +387,17 @@ impl Desk {
         // Rename only where Windows' own menu offers it (not for This PC's items, say).
         let mut strip = Strip::default();
         let mut properties = None;
-        let windows = windows_rows(&read.entries, true, &mut strip, &mut properties);
+        // On the empty space the desktop's own New replaces Windows' (its new item is put down
+        // where the menu opened and renamed here).
+        let entries: Vec<ShellMenuEntry> = if items {
+            read.entries
+        } else {
+            read.entries
+                .into_iter()
+                .filter(|e| !is_windows_new(e))
+                .collect()
+        };
+        let windows = windows_rows(&entries, true, &mut strip, &mut properties);
         let rows = if items {
             let mut rows = windows;
             if let Some(properties) = properties {
@@ -481,7 +504,14 @@ impl Desk {
             Row::item(t!("menu.refresh").into(), Icon::Refresh, Act::Refresh).with_shortcut("F5"),
             Row::Line,
         ];
+        if self.history.can_undo() {
+            rows.push(
+                Row::item(t!("menu.undo").into(), Icon::Undo, Act::Undo).with_shortcut("Ctrl+Z"),
+            );
+        }
         rows.extend(windows.iter().cloned());
+        rows.push(Row::Line);
+        rows.push(self.new_rows());
         rows.push(Row::Line);
         rows.push(Row::item(
             t!("desk.display_settings").into(),
@@ -494,6 +524,56 @@ impl Desk {
             Act::Settings("ms-settings:personalization"),
         ));
         tidy(rows)
+    }
+
+    /// New: Folder, Shortcut, then the file types programs register (the text document always),
+    /// as the file list's New lists them.
+    fn new_rows(&self) -> Row {
+        let mut rows = vec![
+            Row::item(
+                t!("menu.new_sub_folder").into(),
+                Icon::FolderPlus,
+                Act::NewFolder,
+            )
+            .with_shortcut("Ctrl+Shift+N"),
+        ];
+        let kinds = self.new_kinds.as_ref();
+        if kinds.is_some_and(|k| k.shortcut.is_some()) {
+            rows.push(Row::item(
+                t!("menu.new_shortcut").into(),
+                Icon::Link,
+                Act::NewShortcut,
+            ));
+        }
+        rows.push(Row::Line);
+        let types = kinds.map_or(&[][..], |k| &k.types[..]);
+        if !types.iter().any(|(kind, _)| kind.ext == ".txt") {
+            rows.push(Row::item(
+                t!("menu.new_text_file").into(),
+                Icon::FtText,
+                Act::NewText,
+            ));
+        }
+        for (ix, (kind, image)) in types.iter().enumerate() {
+            rows.push(Row::Item {
+                label: kind.label.clone().into(),
+                glyph: image.is_none().then_some(Icon::PageLine),
+                image: image.clone(),
+                shortcut: None,
+                bold: false,
+                mark: Mark::None,
+                enabled: true,
+                act: Act::NewFile(ix),
+            });
+        }
+        Row::Sub {
+            label: t!("menu.new").into(),
+            glyph: Some(Icon::Plus),
+            image: None,
+            enabled: true,
+            rows: tidy(rows),
+            lazy: None,
+        }
     }
 
     /// Closes the menu; Windows' menu is released when nothing was chosen from it.
@@ -554,6 +634,41 @@ impl Desk {
             }
             Act::Sort(by, up) => Self::change_view(cx, move || shell_desk::sort_by(by, up)),
             Act::Refresh => self.reload(cx),
+            Act::NewFolder => {
+                self.create_new(super::create::NewThing::Folder, Some(menu.client_at), cx);
+            }
+            Act::NewFile(ix) => {
+                if let Some(kind) = self
+                    .new_kinds
+                    .as_ref()
+                    .and_then(|k| k.types.get(ix))
+                    .map(|(kind, _)| kind.clone())
+                {
+                    self.create_new(
+                        super::create::NewThing::File(kind),
+                        Some(menu.client_at),
+                        cx,
+                    );
+                }
+            }
+            Act::NewText => {
+                let text = super::create::text_document();
+                self.create_new(
+                    super::create::NewThing::File(text),
+                    Some(menu.client_at),
+                    cx,
+                );
+            }
+            Act::NewShortcut => {
+                if let Some(kind) = self.new_kinds.as_ref().and_then(|k| k.shortcut.clone()) {
+                    self.create_new(
+                        super::create::NewThing::File(kind),
+                        Some(menu.client_at),
+                        cx,
+                    );
+                }
+            }
+            Act::Undo => self.undo_last(cx),
             Act::Settings(uri) => {
                 cx.background_executor()
                     .spawn(async move {
@@ -568,7 +683,10 @@ impl Desk {
     }
 
     /// Changes the shell's desktop view off the UI thread, then reads the desktop again.
-    fn change_view(cx: &mut Context<Self>, change: impl FnOnce() -> bool + Send + 'static) {
+    pub(super) fn change_view(
+        cx: &mut Context<Self>,
+        change: impl FnOnce() -> bool + Send + 'static,
+    ) {
         let done = cx.background_executor().spawn(async move { change() });
         cx.spawn(async move |this, cx| {
             if done.await {
@@ -1167,6 +1285,22 @@ fn measured(
             .size_full(),
         )
         .into_any_element()
+}
+
+/// Whether `entry` is Windows' own New (its Folder row's verb tells, or, while it isn't filled
+/// yet, its name): the desktop has its own.
+fn is_windows_new(entry: &ShellMenuEntry) -> bool {
+    let ShellMenuEntry::Submenu {
+        label, children, ..
+    } = entry
+    else {
+        return false;
+    };
+    let by_verb = children.iter().any(|c| {
+        matches!(c, ShellMenuEntry::Item { verb: Some(verb), .. } if verb.eq_ignore_ascii_case("NewFolder"))
+    });
+    let plain = |s: &str| s.replace('&', "").trim().to_lowercase();
+    by_verb || (children.is_empty() && plain(label) == plain(&t!("menu.new")))
 }
 
 /// Windows' menu entries as rows. On the top level, the commands the icon buttons do (cut, copy,

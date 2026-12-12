@@ -7,7 +7,9 @@
 //! 11's shells, a child of Explorer's desktop view shows it as a top-level window does.
 
 mod cache;
+mod create;
 mod dnd;
+mod history;
 mod items;
 mod menu;
 mod pick;
@@ -602,6 +604,17 @@ struct Desk {
     rename_press: Option<String>,
     /// That wait.
     rename_wait: Option<gpui::Task<()>>,
+    /// What Ctrl+Z and Ctrl+Y undo and redo (`desk/history.rs`).
+    history: history::History,
+    /// The file types under New (`desk/create.rs`), once read; since when they are being read.
+    new_kinds: Option<create::NewKinds>,
+    new_kinds_since: Option<Instant>,
+    /// A new item made here, renamed once it is on the desktop: its path in lowercase, and when.
+    rename_new: Option<(String, Instant)>,
+    /// The item to rename on the next frame (it came).
+    rename_soon: Option<String>,
+    /// When Ctrl+mouse wheel last changed the icons' size.
+    wheel_at: Option<Instant>,
     marquee: Option<Marquee>,
     /// How Windows wants things shown, and the diagnostics.
     shown: Shown,
@@ -661,6 +674,12 @@ impl Desk {
             release_selects: None,
             rename_press: None,
             rename_wait: None,
+            history: history::History::default(),
+            new_kinds: None,
+            new_kinds_since: None,
+            rename_new: None,
+            rename_soon: None,
+            wheel_at: None,
             marquee: None,
             shown: Shown {
                 translucent_marquee: shell_desk::translucent_marquee(),
@@ -985,6 +1004,7 @@ impl Desk {
         self.read_icons(stamps, &again, cx);
         self.save_soon(cx);
         self.place_landing(cx);
+        self.rename_if_new();
         cx.notify();
     }
 
@@ -1188,6 +1208,17 @@ impl Desk {
         }));
     }
 
+    /// What waits for a frame, which has the window: the keys back to the desktop (the box that
+    /// had them went), a new item's rename (it came).
+    fn before_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.refocus) {
+            window.focus(&self.focus, cx);
+        }
+        if let Some(name) = self.rename_soon.take() {
+            self.start_rename(&name, window, cx);
+        }
+    }
+
     /// Whether the desktop has the keyboard: GPUI's focus here and the system's on this window.
     fn has_keyboard(&self, window: &Window) -> bool {
         self.focus.is_focused(window) && self.me.is_some_and(shell_desk::has_keyboard)
@@ -1352,6 +1383,16 @@ impl Desk {
                 "c" | "insert" => self.clip_selected(false),
                 "x" => self.clip_selected(true),
                 "v" => self.paste_here(cx),
+                "z" => self.undo_last(cx),
+                "y" => self.redo_last(cx),
+                _ => return false,
+            }
+            return true;
+        }
+        if m.control && m.shift && !m.alt {
+            match key {
+                "n" => self.create_new(create::NewThing::Folder, None, cx),
+                "z" => self.redo_last(cx),
                 _ => return false,
             }
             return true;
@@ -1382,12 +1423,35 @@ impl Desk {
             return;
         }
         let owner = self.me;
-        let done = cx
-            .background_executor()
-            .spawn(async move { shell_desk::delete_items(&paths, permanent, owner) });
+        if permanent {
+            // Windows asks first, as on its desktop; nothing to undo.
+            let done = cx
+                .background_executor()
+                .spawn(async move { shell_desk::delete_items(&paths, true, owner) });
+            cx.spawn(async move |this, cx| {
+                done.await;
+                let _ = this.update(cx, Self::reload);
+            })
+            .detach();
+            return;
+        }
+        // To the Recycle Bin through the shell's engine, which asks as Windows' Recycle Bin is
+        // set to and tells where each item went, so Ctrl+Z puts them back.
+        let shell = Arc::clone(&self.shell);
+        let done = cx.background_executor().spawn(async move {
+            let op = crate::shell::FileOp::Delete {
+                paths,
+                recycle: true,
+            };
+            let (_, undo) = shell.file_op_undoable(&op, owner);
+            (op, undo)
+        });
         cx.spawn(async move |this, cx| {
-            done.await;
-            let _ = this.update(cx, Self::reload);
+            let (op, undo) = done.await;
+            let _ = this.update(cx, |this, cx| {
+                this.note_done(op, undo);
+                this.reload(cx);
+            });
         })
         .detach();
     }
@@ -1418,7 +1482,7 @@ impl Desk {
         let owner = self.me;
         let done = cx.background_executor().spawn(async move {
             let Ok(Some((files, seq))) = shell.clipboard_files() else {
-                return false;
+                return None;
             };
             let cut = files.cut;
             let op = if cut {
@@ -1432,17 +1496,20 @@ impl Desk {
                     dest,
                 }
             };
-            let moved = shell.file_op(&op, owner).is_ok();
+            let (result, undo) = shell.file_op_undoable(&op, owner);
             // Cut files are pasted once, as in File Explorer: the clipboard lets them go (unless
             // something else was put on it meanwhile).
-            if moved && cut {
+            if result.is_ok() && cut {
                 shell.clear_clipboard_if(seq);
             }
-            moved
+            Some((op, undo))
         });
         cx.spawn(async move |this, cx| {
-            if done.await {
-                let _ = this.update(cx, Self::reload);
+            if let Some((op, undo)) = done.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.note_done(op, undo);
+                    this.reload(cx);
+                });
             }
         })
         .detach();
@@ -1587,9 +1654,7 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.refocus) {
-            window.focus(&self.focus, cx);
-        }
+        self.before_frame(window, cx);
         self.sync_menu_popups(cx);
         let scale = window.scale_factor().max(0.5);
         self.scale = scale;
@@ -1659,6 +1724,7 @@ impl Render for Desk {
             .font_family(LABEL_FONT)
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_empty))
+            .on_scroll(cx.listener(Self::wheel))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

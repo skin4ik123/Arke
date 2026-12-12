@@ -1883,6 +1883,29 @@ impl Shell for WinShell {
         read_shortcut(path)
     }
 
+    fn show_security(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
+        use windows::Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties};
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        let owner = owner.map(|h| windows::Win32::Foundation::HWND(h.raw() as *mut _));
+        let page = crate::shell::security_page_name(crate::platform::sys::system_display_locale());
+        let path = windows::core::HSTRING::from(path.as_os_str());
+        // SAFETY: both strings are NUL-terminated and outlive the call; the shell opens the sheet
+        // on a thread of its own and returns.
+        let shown = unsafe {
+            SHObjectProperties(
+                owner,
+                SHOP_FILEPATH,
+                &path,
+                &windows::core::HSTRING::from(page),
+            )
+        };
+        if shown.as_bool() {
+            Ok(())
+        } else {
+            Err(ShellError::Unsupported)
+        }
+    }
+
     fn file_details(&self, path: &Path) -> crate::shell::FileDetails {
         use std::os::windows::fs::MetadataExt;
         debug_assert!(!arke_core::fs::is_ui_thread());

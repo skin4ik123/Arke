@@ -608,6 +608,24 @@ pub(crate) enum KnownFolder {
     Videos,
 }
 
+/// What Windows calls the Security page of Properties in the language it shows its own texts in
+/// (`locale`, one of Arke's, as `platform::sys::system_display_locale` gives it): the page is asked
+/// for by that name. English where Arke doesn't know the language.
+pub(crate) fn security_page_name(locale: Option<&str>) -> &'static str {
+    match locale {
+        Some("ru") => "Безопасность",
+        Some("de") => "Sicherheit",
+        Some("fr") => "Sécurité",
+        Some("es") => "Seguridad",
+        Some("pt-BR") => "Segurança",
+        Some("ja") => "セキュリティ",
+        Some("ko") => "보안",
+        Some("zh-CN") => "安全",
+        Some("zh-TW") => "安全性",
+        _ => "Security",
+    }
+}
+
 /// The operation that redoes `op` once its undo `undo` has run: it replays what actually completed
 /// (a move or recycle cancelled halfway redoes only the items it reached). `None` for operations
 /// that can't be redone (permanent delete).
@@ -791,6 +809,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
         owner: Option<WindowRef>,
     ) -> Result<(), ShellError> {
         run_menu_verb(self, paths, "properties", owner).map(|_| ())
+    }
+    /// Windows' Properties of `path` open at its Security page (who may read and change it).
+    /// Where that page can't be asked for, its Properties as they open. Background thread.
+    fn show_security(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
+        self.show_properties(&[path.to_path_buf()], owner)
     }
     /// Known folders and drive letters. Background thread; must not probe network drives.
     fn load_places(&self) -> Vec<Place>;

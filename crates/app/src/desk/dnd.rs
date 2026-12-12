@@ -254,7 +254,8 @@ impl Desk {
                     recycle: true,
                 },
                 (ItemKind::Program, _) => {
-                    return shell_desk::open_with_files(&target, &paths);
+                    shell_desk::open_with_files(&target, &paths);
+                    return None;
                 }
                 (_, true) => FileOp::Copy {
                     sources: paths,
@@ -265,11 +266,16 @@ impl Desk {
                     dest: target,
                 },
             };
-            shell.file_op(&op, owner).is_ok()
+            shell.file_op_undoable(&op, owner).1.map(|undo| (op, undo))
         });
         cx.spawn(async move |this, cx| {
-            done.await;
-            let _ = this.update(cx, Self::reload);
+            let done = done.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((op, undo)) = done {
+                    this.note_done(op, Some(undo));
+                }
+                this.reload(cx);
+            });
         })
         .detach();
     }

@@ -365,13 +365,27 @@ impl Properties {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(button(
-                        "props-native",
-                        t!("props.windows_properties"),
-                        cx.listener(|this, _: &ClickEvent, window, _| {
-                            this.windows_properties(window);
-                        }),
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(theme::s_8())
+                            .child(button(
+                                "props-native",
+                                t!("props.windows_properties"),
+                                cx.listener(|this, _: &ClickEvent, window, _| {
+                                    this.windows_properties(window);
+                                }),
+                            ))
+                            .when(self.targets.len() == 1, |d| {
+                                d.child(button(
+                                    "props-security",
+                                    t!("props.security"),
+                                    cx.listener(|this, _: &ClickEvent, window, _| {
+                                        this.windows_security(window);
+                                    }),
+                                ))
+                            }),
+                    )
                     .child(button(
                         "props-close",
                         t!("props.close"),

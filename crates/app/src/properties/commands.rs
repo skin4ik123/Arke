@@ -180,6 +180,20 @@ impl Properties {
         });
     }
 
+    /// Windows' Properties of the one item at their Security page (Windows' own permissions).
+    pub(super) fn windows_security(&self, window: &Window) {
+        let Some(path) = self.targets.first().map(|(p, _)| p.clone()) else {
+            return;
+        };
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.tx.clone();
+        let owner = Explorer::owner_from(window);
+        spawn_thread("properties-security", move || {
+            let result = shell.show_security(&path, owner).map_err(|e| e.to_string());
+            let _ = tx.send(Msg::Native(result));
+        });
+    }
+
     /// Shows `path` in Arke: its folder in the window used last, with the item selected.
     pub(crate) fn reveal(path: &Path, cx: &mut Context<Self>) {
         let (folder, select) = match (path.parent(), path.file_name()) {

@@ -71,6 +71,7 @@ impl Desk {
             return;
         }
         let parsing = renaming.parsing;
+        let before = parsing.clone();
         let owner = self.me;
         let done = cx
             .background_executor()
@@ -79,7 +80,12 @@ impl Desk {
             let result = done.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(renamed) => this.pick.select_only(&renamed),
+                    Ok(renamed) => {
+                        if let Some((op, undo)) = super::history::rename_record(&before, &renamed) {
+                            this.history.done(op, undo);
+                        }
+                        this.pick.select_only(&renamed);
+                    }
                     Err(err) => log::warn!("desktop: rename failed: {err}"),
                 }
                 this.reload(cx);
