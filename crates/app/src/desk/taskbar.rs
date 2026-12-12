@@ -503,6 +503,9 @@ pub(super) struct Bar {
     told_places: Vec<(TrayIconId, (i32, i32, i32, i32))>,
     /// Has the keyboard while a sticky list is open.
     focus: FocusHandle,
+    /// The width the buttons had on the last frame (logical pixels; 0 before the first): those
+    /// that don't fit are listed under "»".
+    tiles_room: Rc<std::cell::Cell<f32>>,
     _observe: [Subscription; 2],
 }
 
@@ -535,6 +538,7 @@ impl Bar {
             list: None,
             drawn: Rc::default(),
             tray_places: Rc::default(),
+            tiles_room: Rc::default(),
             told_places: Vec::new(),
             focus: cx.focus_handle(),
             _observe: [observe, follow_settings],
@@ -1801,6 +1805,105 @@ impl Bar {
             .active(|s| s.bg(theme::wash_strong()))
     }
 
+    /// The programs' buttons, as many as the room holds and "»" for the others; the room is
+    /// measured on each frame for the next.
+    fn buttons(&self, looks: Vec<TileLook>, cx: &mut Context<Self>) -> AnyElement {
+        // As many buttons as the room holds; the others under "»" at the end.
+        let room = self.tiles_room.get();
+        let fit = if room > 0. {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a small positive count of buttons"
+            )]
+            let fit = ((room + 2.) / (TILE_W + 2.)).floor().max(1.) as usize;
+            fit
+        } else {
+            usize::MAX
+        };
+        let mut looks = looks;
+        let hidden: Vec<TileLook> = if looks.len() > fit {
+            looks.split_off(fit - 1)
+        } else {
+            Vec::new()
+        };
+        let mut tiles: Vec<AnyElement> = looks
+            .into_iter()
+            .enumerate()
+            .map(|(ix, look)| self.tile(ix, look, cx))
+            .collect();
+        if !hidden.is_empty() {
+            tiles.push(self.more_tiles(hidden, cx));
+        }
+        let room_cell = Rc::clone(&self.tiles_room);
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(theme::s_2())
+            .overflow_hidden()
+            // The room the buttons have, for the next frame's count.
+            .child(
+                gpui::canvas(
+                    move |bounds, window, _| {
+                        let width = f32::from(bounds.size.width);
+                        if (room_cell.get() - width).abs() > 0.5 {
+                            room_cell.set(width);
+                            window.refresh();
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(tiles)
+            .into_any_element()
+    }
+
+    /// "»": the buttons that don't fit on the bar, listed (a click brings a program's last window
+    /// forward, or starts a pinned one).
+    fn more_tiles(&self, hidden: Vec<TileLook>, cx: &mut Context<Self>) -> AnyElement {
+        let rows: Vec<Row> = {
+            let tasks = self.tasks.read(cx);
+            hidden
+                .into_iter()
+                .filter_map(|look| {
+                    let group = tasks.groups.iter().find(|g| g.key == look.key)?;
+                    let act = tasks
+                        .windows_of(group)
+                        .last()
+                        .map_or_else(|| Act::Launch(look.key.clone()), |w| Act::Bring(w.window));
+                    Some(Row::Item {
+                        label: tasks.name_of(group).into(),
+                        glyph: look.image.is_none().then_some(Icon::Window),
+                        image: look.image,
+                        bold: false,
+                        lit: look.active,
+                        act,
+                        closes: None,
+                    })
+                })
+                .collect()
+        };
+        Self::tool("taskbar-more-tiles", cx)
+            .w(px(TILE_W))
+            .child(
+                gpui::svg()
+                    .path(Icon::ChevronRight.path())
+                    .size(theme::icon())
+                    .text_color(theme::text()),
+            )
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                let at = window.mouse_position();
+                this.open_list(None, rows.clone(), true, Some(at), window, cx);
+            }))
+            .into_any_element()
+    }
+
     /// An app's button: its icon, a short line under it while it has windows (long and in the
     /// accent while one is in front), a warm wash while one asks for attention.
     fn tile(&self, ix: usize, look: TileLook, cx: &mut Context<Self>) -> AnyElement {
@@ -2391,11 +2494,6 @@ impl Render for Bar {
             )
         };
         self.tell_tray_places();
-        let tiles: Vec<AnyElement> = looks
-            .into_iter()
-            .enumerate()
-            .map(|(ix, look)| self.tile(ix, look, cx))
-            .collect();
         div()
             .id("taskbar")
             .track_focus(&self.focus)
@@ -2420,14 +2518,7 @@ impl Render for Bar {
             )
             .child(Self::start(cx))
             .child(Self::search(cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_2())
-                    .children(tiles),
-            )
-            .child(div().flex_1())
+            .child(self.buttons(looks, cx))
             .children(low_disk.map(|(root, free, total)| Self::low_disk(root, free, total, cx)))
             .child(Self::halves(cx))
             .child(self.tray(tray, cx))
