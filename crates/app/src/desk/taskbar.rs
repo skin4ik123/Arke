@@ -348,12 +348,18 @@ enum Act {
     Tray(TrayIconId, TrayClick, (i32, i32)),
     /// Pin the button's app to the taskbar, or take its pin away.
     TogglePin(GroupKey),
+    /// Open a page of Windows' Settings (`ms-settings:`).
+    Settings(&'static str),
+    /// Put this text on the clipboard.
+    Copy(String),
 }
 
 /// A row of a list over the taskbar.
 #[derive(Clone)]
 enum Row {
     Line,
+    /// This month, today marked: the clock's calendar.
+    Calendar(shell_desk::Month),
     /// A window's live picture, under its title.
     Preview(WindowRef),
     Item {
@@ -690,6 +696,140 @@ impl Bar {
                     })
                     .detach();
             }
+            Act::Settings(page) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        if !shell_desk::open_uri(page) {
+                            log::warn!("taskbar: {page} didn't open");
+                        }
+                    })
+                    .detach();
+            }
+            Act::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+        }
+    }
+
+    /// A click on the clock: this month's calendar over it, the time in UTC and the way to
+    /// Windows' date and time settings. (Windows' own calendar opens from its taskbar's clock,
+    /// which is hidden.)
+    fn open_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let face = self.tasks.read(cx).clock.clone();
+        let mut rows = vec![Row::Calendar(shell_desk::this_month()), Row::Line];
+        rows.push(Row::Item {
+            label: format!("{}  {}", face.long_date, face.time).into(),
+            glyph: None,
+            image: None,
+            bold: true,
+            lit: false,
+            act: Act::Copy(format!("{} {}", face.long_date, face.time)),
+            closes: None,
+        });
+        rows.push(Row::Item {
+            label: format!("{} {}", t!("taskbar.utc"), face.utc).into(),
+            glyph: None,
+            image: None,
+            bold: false,
+            lit: false,
+            act: Act::Copy(format!("{} UTC", face.utc)),
+            closes: None,
+        });
+        rows.push(Row::Line);
+        rows.push(Self::date_time_settings());
+        self.open_list(None, rows, true, Some(window.mouse_position()), window, cx);
+    }
+
+    /// A right click on the clock: what is done with the date and the time.
+    fn open_clock_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let face = self.tasks.read(cx).clock.clone();
+        let rows = vec![
+            Self::date_time_settings(),
+            Row::Item {
+                label: t!("taskbar.copy_date_time").into(),
+                glyph: Some(Icon::Copy),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Copy(format!("{} {}", face.long_date, face.time)),
+                closes: None,
+            },
+            Row::Item {
+                label: t!("taskbar.copy_utc").into(),
+                glyph: Some(Icon::Copy),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Copy(format!("{} UTC", face.utc)),
+                closes: None,
+            },
+        ];
+        self.open_list(None, rows, true, Some(at), window, cx);
+    }
+
+    /// This month: its name, the days' names, the weeks, today marked.
+    fn calendar(month: &shell_desk::Month) -> AnyElement {
+        let cell = |text: String, today: bool| {
+            div()
+                .w(theme::s_32())
+                .h(theme::s_32())
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::R_FULL)
+                .when(today, |d| {
+                    d.bg(theme::signal())
+                        .text_color(theme::on_signal())
+                        .font_weight(theme::FW_STRONG)
+                })
+                .child(text)
+        };
+        let weeks = month
+            .cells
+            .chunks(7)
+            .filter(|week| week.iter().any(Option::is_some))
+            .map(|week| {
+                div().flex().children(week.iter().map(|day| match day {
+                    Some(n) => cell(n.to_string(), *n == month.today),
+                    None => cell(String::new(), false),
+                }))
+            });
+        div()
+            .px(theme::s_12())
+            .py(theme::s_8())
+            .flex()
+            .flex_col()
+            .gap(theme::s_2())
+            .text_size(theme::fs_13())
+            .child(
+                div()
+                    .pb(theme::s_4())
+                    .font_weight(theme::FW_STRONG)
+                    .child(month.title.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .text_color(theme::text_muted())
+                    .children(month.weekdays.iter().map(|w| cell(w.clone(), false))),
+            )
+            .children(weeks)
+            .into_any_element()
+    }
+
+    /// The row to Windows' date and time settings.
+    fn date_time_settings() -> Row {
+        Row::Item {
+            label: t!("taskbar.date_time_settings").into(),
+            glyph: Some(Icon::Settings),
+            image: None,
+            bold: false,
+            lit: false,
+            act: Act::Settings("ms-settings:dateandtime"),
+            closes: None,
         }
     }
 
@@ -1136,7 +1276,7 @@ impl Bar {
         }
         let marks = list.rows.iter().any(|r| match r {
             Row::Item { glyph, image, .. } => glyph.is_some() || image.is_some(),
-            Row::Line | Row::Preview(_) => false,
+            Row::Line | Row::Preview(_) | Row::Calendar(_) => false,
         });
         let previews = Rc::clone(&list.previews);
         let rows: Vec<AnyElement> = list
@@ -1235,6 +1375,7 @@ impl Bar {
                     }))
                     .into_any_element()
             }
+            Row::Calendar(month) => Self::calendar(month),
             Row::Line => div()
                 .h(px(1.))
                 .my(theme::s_4())
@@ -1598,9 +1739,16 @@ impl Bar {
                             .child(face.date.clone()),
                     ),
             )
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                this.run(Act::Panel(Panel::Calendar), cx);
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                this.open_calendar(window, cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_clock_menu(event.position, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .into_any_element()
     }
 

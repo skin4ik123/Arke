@@ -143,7 +143,8 @@ pub(crate) fn toggle(services: &Services, cx: &mut App) {
     }
 }
 
-/// Puts the launcher over the bottom of the screen the pointer is on, above the taskbar.
+/// Puts the launcher at the bottom left of the screen the pointer is on, above the taskbar and over
+/// its Start button.
 fn place(window: &Window) {
     let (Some(me), Some(screen)) = (
         crate::shell::window_ref(window),
@@ -156,7 +157,8 @@ fn place(window: &Window) {
     let (left, top, right, bottom) = screen.work;
     let width = at(WIDTH).min(right - left);
     let height = at(HEIGHT).min(bottom - top - at(GAP) * 2);
-    let x = left + (right - left - width) / 2;
+    // Over the Start button, which is at the bar's left end: the launcher opens from it.
+    let x = left + at(GAP);
     let y = bottom - height - at(GAP);
     shell_desk::place_bar(me, (x, y, x + width, y + height));
 }

@@ -3,7 +3,8 @@
 
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
-    DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx,
+    DATE_LONGDATE, DATE_SHORTDATE, DATE_YEARMONTH, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx,
+    GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK, LOCALE_SSHORTESTDAYNAME1,
     TIME_NOSECONDS,
 };
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
@@ -71,6 +72,82 @@ fn date_text(at: &SYSTEMTIME, flags: ENUM_DATE_FORMATS_FLAGS) -> String {
         .unwrap_or_else(|| format!("{:04}-{:02}-{:02}", at.wYear, at.wMonth, at.wDay))
 }
 
+/// This month as the clock's calendar shows it, in the user's language and week.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Month {
+    /// The month and the year ("December 2026"), as Windows writes them.
+    pub title: String,
+    /// The days' short names, in the week's order (the user's first day first).
+    pub weekdays: Vec<String>,
+    /// Six weeks of cells: the day of the month, or `None` before the 1st and after the last.
+    pub cells: Vec<Option<u32>>,
+    /// Today's day of the month.
+    pub today: u32,
+}
+
+/// This month, for the clock's calendar.
+pub fn this_month() -> Month {
+    // SAFETY: plain Win32 call that returns a SYSTEMTIME.
+    let today = unsafe { GetLocalTime() };
+    let day = u32::from(today.wDay);
+    // Monday 0 … Sunday 6, as the locale's numbers go (SYSTEMTIME counts from Sunday).
+    let today_weekday = (u32::from(today.wDayOfWeek) + 6) % 7;
+    let first_weekday = (today_weekday + 35 - (day - 1) % 35) % 7;
+    let week_start = locale_text(LOCALE_IFIRSTDAYOFWEEK)
+        .and_then(|t| t.trim().parse::<u32>().ok())
+        .filter(|&d| d < 7)
+        .unwrap_or(0);
+    let weekdays = (0..7)
+        .map(|i| {
+            let weekday = (week_start + i) % 7;
+            locale_text(LOCALE_SSHORTESTDAYNAME1 + weekday).unwrap_or_default()
+        })
+        .collect();
+    let first = SYSTEMTIME { wDay: 1, ..today };
+    Month {
+        title: date_text(&first, DATE_YEARMONTH),
+        weekdays,
+        cells: month_cells(
+            first_weekday,
+            days_in(u32::from(today.wYear), u32::from(today.wMonth)),
+            week_start,
+        ),
+        today: day,
+    }
+}
+
+/// Six weeks of a month whose 1st falls on `first_weekday` and that has `days` days, with weeks
+/// starting on `week_start` (both Monday 0 … Sunday 6).
+fn month_cells(first_weekday: u32, days: u32, week_start: u32) -> Vec<Option<u32>> {
+    let lead = (first_weekday + 7 - week_start) % 7;
+    (0..42)
+        .map(|cell| {
+            let day = cell + 1;
+            (day > lead && day - lead <= days).then(|| day - lead)
+        })
+        .collect()
+}
+
+/// How many days `month` (1–12) of `year` has.
+const fn days_in(year: u32, month: u32) -> u32 {
+    match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) => {
+            29
+        }
+        2 => 28,
+        _ => 31,
+    }
+}
+
+/// A value of the user's locale (`LOCALE_*`).
+fn locale_text(kind: u32) -> Option<String> {
+    let mut buffer = [0u16; 64];
+    // SAFETY: the user's locale; `buffer` outlives the call and its length is passed.
+    let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), kind, Some(&mut buffer)) };
+    text_of(&buffer, len)
+}
+
 /// The text a `Get*FormatEx` call wrote: `len` characters with the closing NUL.
 fn text_of(buffer: &[u16], len: i32) -> Option<String> {
     let len = usize::try_from(len).ok()?.checked_sub(1)?;
@@ -80,6 +157,22 @@ fn text_of(buffer: &[u16], len: i32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_month_is_laid_out_from_the_users_first_day() {
+        // December 2026 starts on a Tuesday (1).
+        let monday_first = month_cells(1, 31, 0);
+        assert_eq!(&monday_first[..3], &[None, Some(1), Some(2)]);
+        assert_eq!(monday_first.iter().flatten().count(), 31);
+        assert_eq!(monday_first[31], Some(31));
+        // Weeks from Sunday (6): Sunday, Monday, then the 1st.
+        let sunday_first = month_cells(1, 31, 6);
+        assert_eq!(&sunday_first[..3], &[None, None, Some(1)]);
+        assert_eq!(
+            (days_in(2028, 2), days_in(2100, 2), days_in(2000, 2)),
+            (29, 28, 29)
+        );
+    }
 
     #[test]
     fn the_closing_nul_is_left_out() {
