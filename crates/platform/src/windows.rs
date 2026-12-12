@@ -993,7 +993,10 @@ mod slow_tests {
     #[test]
     fn a_slow_computer_is_told_by_its_threads_or_its_processor_line() {
         assert!(is_slow(2, Some("Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz")));
-        assert!(is_slow(4, Some("Intel(R) Pentium(R) Gold G5400 CPU @ 3.70GHz")));
+        assert!(is_slow(
+            4,
+            Some("Intel(R) Pentium(R) Gold G5400 CPU @ 3.70GHz")
+        ));
         assert!(is_slow(4, Some("Intel(R) Celeron(R) N4020 CPU @ 1.10GHz")));
         assert!(!is_slow(8, Some("AMD Ryzen 5 5600G with Radeon Graphics")));
         assert!(!is_slow(4, None));
