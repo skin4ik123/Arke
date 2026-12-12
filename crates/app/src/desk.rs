@@ -737,6 +737,11 @@ impl Desk {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
+                // Read at a size the icons are no longer drawn at (View › Large icons came
+                // meanwhile): the read at the new size brings them.
+                if this.icon_px != side {
+                    return;
+                }
                 for (name, icon) in read {
                     if let Some(image) = crate::media::to_render_image(icon.pixels.clone()) {
                         this.icons.insert(name.clone(), image);
