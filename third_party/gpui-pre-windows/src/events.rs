@@ -1102,11 +1102,12 @@ impl WindowsWindowInner {
     /// Whether this window has to put its top border back by hand, which only
     /// windows that hide the system title bar need, and only on Windows 10.
     ///
-    /// Arke: never an anchored popup (a menu level). It is a `WS_POPUP` with no
-    /// frame, so there is no border to restore, and it is never activated, so it
-    /// would carry the inactive border at all times.
+    /// Arke: never a window with no frame (`WS_POPUP`: an anchored popup, a menu level, or a
+    /// `WindowKind::PopUp`): there is no border to restore, and the row left for it showed
+    /// what lies behind. An anchored popup is never activated either, so it would carry the
+    /// inactive border at all times.
     pub(crate) fn needs_win10_top_border(&self) -> bool {
-        self.hide_title_bar && !self.popup && is_windows_10()
+        self.hide_title_bar && !self.frameless && is_windows_10()
     }
 
     /// Show the inactive top border, or hide it and let DWM draw the active one.

@@ -457,6 +457,14 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `shaders_bytes.rs` that `GPUI_SHADERS_BYTES` names into `OUT_DIR` instead. That file holds the
   shaders fxc made in a Windows build of the same `shaders.hlsl`; `tools/shaders-from-exe.py`
   takes them out of such a build's exe. Builds on Windows are unchanged.
+- Frameless popup windows (`src/window.rs` the `WindowKind::PopUp` style, the `frameless` field;
+  `src/events.rs` `needs_win10_top_border`): a `WindowKind::PopUp` is made a `WS_POPUP`. Upstream
+  gave it a style of 0, which is `WS_OVERLAPPED`, and Windows gives every such window a caption
+  and a border: with the title bar hidden, `DefWindowProc` still insets the client area by the
+  invisible resize frame on the left, right and bottom (8 px at 100 %), so a window laid over a
+  whole strip of the screen (Prostor's taskbar and desktop) drew short of its edges, and the
+  Windows 10 top border row (below) was left see-through on it. Such a window, like an anchored
+  popup, has no frame, so it doesn't get that row either.
 
 ## accesskit_windows 0.34.0
 

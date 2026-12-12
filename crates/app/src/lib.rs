@@ -169,7 +169,7 @@ use crate::explorer::Services;
 use crate::follow_settings::{
     follow_autostart_setting, follow_drive_removals, follow_jump_list, follow_language_setting,
     follow_pin_identity, follow_start_menu_setting, follow_takeover_setting, follow_update_route,
-    follow_win_e_hook, start_type_names,
+    follow_win_e_hook, follow_windows_icons, start_type_names,
 };
 use crate::instance::{OpenRequest, Page, Request};
 use crate::open_request::{
@@ -525,6 +525,7 @@ fn app_main(mut args: Args) {
             cx,
         );
         follow_language_setting(&store, cx);
+        follow_windows_icons(&store, cx);
         follow_update_route(&store, cx);
         let remotes = remote_shell::start(&store, cx);
         let services = Services {

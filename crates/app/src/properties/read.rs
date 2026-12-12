@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arke_core::dirsize;
-use arke_core::filetype::{can_thumbnail, can_video_thumbnail, wants_system_icon, wants_type_icon};
+use arke_core::filetype::{can_thumbnail, can_video_thumbnail, shows_type_icon, wants_system_icon};
 use arke_core::{Entry, EntryKind};
 use gpui::RenderImage;
 
@@ -142,7 +142,7 @@ fn hero_of(services: &Services, row: &Row) -> (Option<Arc<RenderImage>>, bool, O
         services
             .shell
             .file_icon(&row.path, crate::media::SYSTEM_ICON_SIZE)
-    } else if wants_type_icon(entry) {
+    } else if shows_type_icon(entry) {
         services.shell.type_icon(entry.extension(), 0)
     } else {
         None

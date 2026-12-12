@@ -28,6 +28,9 @@ const LABEL_LINE: f32 = 16.;
 /// 1 px below the text).
 const BOX_TOP: f32 = 5.;
 const BOX_BOTTOM: f32 = 1.;
+/// How far (logical pixels, either way) the pointer may move between the press and the release
+/// of a slow second click for it still to rename.
+const RENAME_STILL: f32 = 4.;
 /// How wide the rename box is: centered on the icon, past the cell, as the shell's grows, but
 /// kept on the screen at its left edge.
 const RENAME_W: f32 = 170.;
@@ -92,6 +95,19 @@ impl Geometry {
             origin: point(left, top),
             size: size(self.cell.0, height),
         }
+    }
+
+    /// How big `image` is drawn: its pixels one to one on the screen, so an icon or a thumbnail
+    /// made at the icon's size stays sharp, and never past the icon's square, its proportions kept.
+    /// A page or a photo is not square: given the square's width, the image element would take
+    /// its height from the picture's proportions and run into the name below.
+    pub(super) fn drawn(&self, image: &RenderImage) -> gpui::Size<Pixels> {
+        let pixels = image.size(0);
+        let width = (u32::from(pixels.width).max(1) as f32) / self.scale;
+        let height = (u32::from(pixels.height).max(1) as f32) / self.scale;
+        let side = f32::from(self.icon);
+        let fit = (side / width).min(side / height).min(1.);
+        size(px(width * fit), px(height * fit))
     }
 
     /// The icon's center, for the arrow keys.
@@ -208,7 +224,13 @@ impl Desk {
                     .relative()
                     .size(geometry.icon)
                     .flex_none()
-                    .children(image.map(|image| img(image).size(geometry.icon)))
+                    .flex()
+                    .items_end()
+                    .justify_center()
+                    .children(image.map(|image| {
+                        let drawn = geometry.drawn(&image);
+                        img(image).w(drawn.width).h(drawn.height).flex_none()
+                    }))
                     .children(type_badge(item)),
             )
             .child(label_block(item, &look, rename_shift(bounds.origin.x, bounds.size.width)))
@@ -249,8 +271,8 @@ impl Desk {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                    this.release_item(&up_name, cx);
+                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                    this.release_item(&up_name, event, window, cx);
                 }),
             )
             .on_mouse_down(
@@ -282,11 +304,24 @@ impl Desk {
         if self.renaming.as_ref().is_some_and(|r| r.parsing == name) {
             return;
         }
+        // A second press, sooner or not, ends the wait for a rename.
+        self.rename_wait = None;
+        let m = event.modifiers;
+        // Not `first_mouse`: the desktop lies in the shell's window, which Windows asks about
+        // activation on every press. The keyboard already here says the press isn't the one
+        // bringing the desktop back.
+        self.rename_press = (event.click_count == 1
+            && !(m.control || m.shift || m.alt || m.platform)
+            && self.renaming.is_none()
+            && self.pick.len() == 1
+            && self.pick.is_selected(name)
+            && self.has_keyboard(window)
+            && self.on_name(name, event.position, window))
+        .then(|| name.to_owned());
         self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
         self.keys_used = false;
         self.press_at = Some(event.position);
-        let m = event.modifiers;
         let order: Vec<&str> = self
             .layout
             .items
@@ -312,12 +347,57 @@ impl Desk {
         cx.notify();
     }
 
-    /// Left release on an item pressed while selected: now it alone is.
-    fn release_item(&mut self, name: &str, cx: &mut Context<Self>) {
+    /// Left release on an item pressed while selected: now it alone is. A press on the name of
+    /// the item that alone was selected, let go where it was pressed, renames it unless a second
+    /// click comes within the double-click time (File Explorer's slow second click).
+    fn release_item(
+        &mut self,
+        name: &str,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.release_selects.take().is_some_and(|n| n == name) {
             self.pick.select_only(name);
             cx.notify();
         }
+        let still = self.press_at.is_some_and(|at| {
+            let moved = at - event.position;
+            moved.x.abs() <= px(RENAME_STILL) && moved.y.abs() <= px(RENAME_STILL)
+        });
+        if self.rename_press.take().is_none_or(|n| n != name) || !still {
+            return;
+        }
+        let name = name.to_owned();
+        let wait = crate::platform::sys::double_click_time();
+        self.rename_wait = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.rename_wait = None;
+                if this.renaming.is_none()
+                    && !cx.has_active_drag()
+                    && this.pick.len() == 1
+                    && this.pick.is_selected(&name)
+                    && this.has_keyboard(window)
+                {
+                    this.start_rename(&name, window, cx);
+                }
+            });
+        }));
+    }
+
+    /// Whether `at` is on `name`'s label, below its icon: a slow second click there renames, as
+    /// on Windows' desktop (on the icon it doesn't).
+    fn on_name(&self, name: &str, at: gpui::Point<Pixels>, window: &Window) -> bool {
+        let geometry = Geometry::new(&self.layout, window.scale_factor());
+        self.layout
+            .items
+            .iter()
+            .find(|i| i.parsing == name)
+            .is_some_and(|item| {
+                let icon = geometry.icon_rect(item);
+                at.y >= icon.origin.y + icon.size.height && geometry.bounds(item).contains(&at)
+            })
     }
 
     /// Right press on an item: it is selected unless it already is (the menu acts on the
@@ -329,6 +409,7 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.rename_wait = None;
         self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
         if !self.pick.is_selected(name) {

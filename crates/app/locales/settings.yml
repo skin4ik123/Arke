@@ -1885,6 +1885,28 @@ settings.network_thumbnails_desc:
   ru: "Медленнее, так как читаются с сервера"
   fr: "Plus lent, car elles sont lues depuis le serveur"
   ko: "서버에서 읽어 오므로 더 느립니다"
+settings.windows_icons:
+  en: "Windows file icons"
+  zh-TW: "使用 Windows 檔案圖示"
+  zh-CN: "使用 Windows 文件图标"
+  de: Dateisymbole von Windows
+  es: Iconos de archivo de Windows
+  pt-BR: Ícones de arquivo do Windows
+  ja: Windows のファイル アイコン
+  ru: "Значки файлов из Windows"
+  fr: "Icônes de fichier de Windows"
+  ko: "Windows 파일 아이콘"
+settings.windows_icons_desc:
+  en: "Each type with the icon of the program that opens it, as in File Explorer"
+  zh-TW: "每種類型顯示開啟它的程式圖示，與檔案總管相同"
+  zh-CN: "每种类型显示打开它的程序的图标，与文件资源管理器相同"
+  de: Jeder Typ mit dem Symbol des Programms, das ihn öffnet, wie im Datei-Explorer
+  es: Cada tipo con el icono del programa que lo abre, como en el Explorador de archivos
+  pt-BR: Cada tipo com o ícone do programa que o abre, como no Explorador de Arquivos
+  ja: エクスプローラーと同じく、種類ごとに開くプログラムのアイコンを表示
+  ru: "Для каждого типа — значок программы, которая его открывает, как в Проводнике"
+  fr: "Chaque type avec l’icône du programme qui l’ouvre, comme dans l’Explorateur de fichiers"
+  ko: "파일 탐색기처럼 각 형식에 해당 형식을 여는 프로그램의 아이콘 표시"
 settings.default_view:
   en: "Default view"
   zh-TW: "預設檢視"

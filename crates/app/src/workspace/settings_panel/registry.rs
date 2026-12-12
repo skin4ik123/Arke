@@ -734,6 +734,14 @@ pub(super) static ROWS: &[Row] = &[
     .sub()
     .holds(on_off!(network_thumbnails)),
     Row::new(
+        (P::Browsing, G::Shown, 65),
+        "windows-icons",
+        "settings.windows_icons",
+        files::windows_icons,
+    )
+    .words(&["file types"])
+    .holds(on_off!(windows_icons)),
+    Row::new(
         (P::Browsing, G::Shown, 70),
         "folder-sizes",
         "settings.folder_sizes",

@@ -41,10 +41,10 @@ use windows::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegOpe
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
-    CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, ILClone,
-    ILFindLastID, ILFree, ILRemoveLastID, IShellExtInit, IShellFolder, SHBindToParent,
-    SHGetDesktopFolder, SHParseDisplayName,
+    CMF_CANRENAME, CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
+    CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu, IContextMenu2,
+    IContextMenu3, ILClone, ILFindLastID, ILFree, ILRemoveLastID, IShellExtInit, IShellFolder,
+    SHBindToParent, SHGetDesktopFolder, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -934,9 +934,11 @@ fn fill_single(
 
 /// The `uFlags` of `QueryContextMenu`: what File Explorer passes always includes `CMF_EXPLORE`.
 /// A bare `CMF_NORMAL` (0) is what shell code passes for a double-click or a probe, and some
-/// extensions return at once on it, adding nothing (#439). `extended`: Shift was held.
+/// extensions return at once on it, adding nothing (#439). `CMF_CANRENAME` as File Explorer
+/// passes it: without it Windows leaves Rename out, and the desktop's menu takes its Rename
+/// button from there (the file list has its own and drops Windows'). `extended`: Shift was held.
 const fn query_flags(extended: bool) -> u32 {
-    let flags = CMF_NORMAL | CMF_EXPLORE;
+    let flags = CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME;
     if extended {
         flags | CMF_EXTENDEDVERBS
     } else {
@@ -1611,6 +1613,11 @@ mod tests {
         assert_ne!(query_flags(false), CMF_NORMAL);
         assert_ne!(query_flags(true), CMF_NORMAL);
         assert_ne!(query_flags(false) & CMF_EXPLORE, 0);
+        assert_ne!(
+            query_flags(false) & CMF_CANRENAME,
+            0,
+            "Windows offers Rename"
+        );
         assert_eq!(query_flags(false) & CMF_EXTENDEDVERBS, 0);
         assert_ne!(query_flags(true) & CMF_EXTENDEDVERBS, 0);
     }

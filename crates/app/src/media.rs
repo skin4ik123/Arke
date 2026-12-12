@@ -39,7 +39,7 @@ use arke_core::filetype::{
     FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail,
     can_device_thumbnail, can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail,
     can_pdf_thumbnail, can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file,
-    maybe_transport_stream, sniffed_kind, wants_system_icon, wants_type_icon,
+    maybe_transport_stream, shows_type_icon, sniffed_kind, wants_system_icon,
 };
 use arke_core::loader::Loader;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
@@ -344,7 +344,7 @@ impl MediaKey {
                 px,
             });
         }
-        if wants_type_icon(entry)
+        if shows_type_icon(entry)
             && !entry.is_cloud_placeholder()
             && icon_is_per_file(entry.extension())
         {
@@ -470,11 +470,11 @@ impl MediaKey {
         }
     }
 
-    /// Key for the icon Windows has for `entry`'s type ([`wants_type_icon`]): one per
+    /// Key for the icon Windows has for `entry`'s type ([`shows_type_icon`]): one per
     /// extension, shared by every file of that type. Reads no file, so also for folders where
     /// thumbnails and file icons aren't loaded (network shares).
     pub(crate) fn type_icon(entry: &Entry) -> Option<Self> {
-        (wants_type_icon(entry)
+        (shows_type_icon(entry)
             && (entry.is_cloud_placeholder() || !icon_is_per_file(entry.extension())))
         .then(|| Self {
             path: PathBuf::from(format!("{TYPE_ICON_PREFIX}{}", entry.extension())),

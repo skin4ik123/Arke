@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use parking_lot::Mutex;
@@ -131,6 +132,34 @@ pub fn wants_type_icon(entry: &Entry) -> bool {
         && !entry.extension().is_empty()
         && !wants_system_icon(entry)
         && kind_for_extension(entry.extension()) == FileKind::Other
+}
+
+/// "Windows file icons": files take the icon Windows has for their type even where the theme has
+/// one ([`shows_type_icon`]).
+static WINDOWS_TYPE_ICONS: AtomicBool = AtomicBool::new(false);
+
+/// Turns "Windows file icons" on or off: with it on, a Word document shows Word's icon, a PDF the
+/// PDF reader's, as in File Explorer, instead of the theme's drawing for the kind. The app sets it
+/// from the setting; views ask again for icons when it changes.
+pub fn set_windows_type_icons(on: bool) {
+    WINDOWS_TYPE_ICONS.store(on, Ordering::Relaxed);
+}
+
+/// Whether "Windows file icons" is on ([`set_windows_type_icons`]).
+pub fn windows_type_icons() -> bool {
+    WINDOWS_TYPE_ICONS.load(Ordering::Relaxed)
+}
+
+/// Whether `entry` is drawn with the icon Windows has for its type: types the theme has no icon
+/// for ([`wants_type_icon`]), and with "Windows file icons" on every file with an extension, apps,
+/// shortcuts and icon files aside (they carry their own, [`wants_system_icon`]). Thumbnails still
+/// come first where they are shown. Unlike [`wants_type_icon`] this never asks for thumbnails.
+pub fn shows_type_icon(entry: &Entry) -> bool {
+    wants_type_icon(entry)
+        || (windows_type_icons()
+            && entry.kind == EntryKind::File
+            && !entry.extension().is_empty()
+            && !wants_system_icon(entry))
 }
 
 /// Whether a type's registered `DefaultIcon` is the file itself (`%1`, possibly quoted): every
@@ -513,6 +542,33 @@ mod tests {
             None,
             0x40_0000
         )));
+    }
+
+    /// With "Windows file icons" every file with an extension takes Windows' icon for its type,
+    /// apps, shortcuts and icon files aside; it never makes a type ask for thumbnails. (Nothing
+    /// else in these tests reads the switch.)
+    #[test]
+    fn windows_icons_for_every_type() {
+        let doc = file("Report.docx", 1000);
+        let cad = file("plan.dwg", 1000);
+        set_windows_type_icons(false);
+        assert!(!shows_type_icon(&doc), "the theme's icon by default");
+        assert!(shows_type_icon(&cad), "types the theme doesn't know");
+        set_windows_type_icons(true);
+        assert!(shows_type_icon(&doc));
+        assert!(shows_type_icon(&file("notes.txt", 0)));
+        assert!(shows_type_icon(&file("photo.jpg", 1000)));
+        assert!(!shows_type_icon(&file("setup.exe", 1000)), "its own icon");
+        assert!(!shows_type_icon(&file("Makefile", 1000)), "no type");
+        assert!(!shows_type_icon(&Entry::new(
+            "a.zip",
+            EntryKind::Dir,
+            0,
+            None,
+            0
+        )));
+        assert!(!can_handler_thumbnail(&doc) && !wants_type_icon(&doc));
+        set_windows_type_icons(false);
     }
 
     /// Office documents ask Windows for a thumbnail; not empty ones, cloud placeholders or PDFs

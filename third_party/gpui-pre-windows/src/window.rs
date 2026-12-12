@@ -134,6 +134,9 @@ pub(crate) struct WindowsWindowInner {
     /// Arke: a `WindowKind::AnchoredPopup` (a menu level). It is owned by its parent window,
     /// never activated, and never takes focus.
     pub(crate) popup: bool,
+    /// Arke: a window with no frame (`WS_POPUP`): an anchored popup or a `WindowKind::PopUp`.
+    /// It has no top border to put back on Windows 10 (`needs_win10_top_border`).
+    pub(crate) frameless: bool,
     /// Arke: mouse input goes to the window below this popup (see `set_popup_mouse_passthrough`).
     pub(crate) mouse_passthrough: Cell<bool>,
     /// Arke: the part of this popup that takes the mouse, in client pixels; elsewhere it goes to
@@ -345,6 +348,7 @@ impl WindowsWindowInner {
             system_settings: WindowsSystemSettings::new(),
             parent_hwnd: context.parent_hwnd,
             popup: context.popup,
+            frameless: context.frameless,
             mouse_passthrough: Cell::new(false),
             hit_area: Cell::new(None),
         }))
@@ -502,6 +506,7 @@ struct WindowCreateContext {
     vsync_wake: Arc<VSyncWake>,
     parent_hwnd: Option<HWND>,
     popup: bool,
+    frameless: bool,
 }
 
 impl WindowsWindow {
@@ -581,7 +586,11 @@ impl WindowsWindow {
             // programs; no taskbar button or Alt+Tab entry; never activated.
             (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP)
         } else if params.kind == WindowKind::PopUp {
-            (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0x0))
+            // Arke: `WS_POPUP`, with no frame. A style of 0 is `WS_OVERLAPPED`, which Windows
+            // always gives a caption and a border: the client area came out inset by the
+            // invisible resize frame on the left, right and bottom (8 px at 100 %), so a taskbar
+            // laid along the screen's bottom edge floated above it, shorter than its strip.
+            (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP)
         } else {
             let mut dwstyle = WS_SYSMENU;
 
@@ -646,6 +655,7 @@ impl WindowsWindow {
             vsync_wake,
             parent_hwnd,
             popup: popup.is_some(),
+            frameless: popup.is_some() || params.kind == WindowKind::PopUp,
         };
         // A popup is made at its place, so it gets that monitor's DPI from the start.
         let (x, y, width, height) = match popup {

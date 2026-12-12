@@ -1,6 +1,6 @@
 ﻿; Prostor's installer (from Arke's) (Inno Setup 6.7.4 or later; 6.6 brought dark mode).
 ;
-;   iscc /DAppVersion=0.1.5 /DArch=x64 /DSourceExe=..\prostor.exe /O..\dist installer\prostor.iss
+;   iscc /DAppVersion=0.1.6 /DArch=x64 /DSourceExe=..\prostor.exe /O..\dist installer\prostor.iss
 ;
 ; `cargo xtask build` runs this when Inno Setup is installed. It installs for the current user by
 ; default (%LOCALAPPDATA%\Programs\Prostor, no administrator approval); the first dialog also offers
@@ -157,10 +157,15 @@ Filename: "{app}\prostor.exe"; Parameters: "--from-setup"; Description: "{cm:Lau
 Filename: "{app}\prostor.exe"; Parameters: "--after-update 0"; Check: LaunchAfterUpdate; Flags: nowait runasoriginaluser
 ; Updated while Arke ran in the background with no window open: back in the background.
 Filename: "{app}\prostor.exe"; Parameters: "--from-setup --background"; Check: LaunchInBackground; Flags: nowait runasoriginaluser
+; Updated silently by hand (no /LAUNCH) while it ran: started again in the background, or the
+; desktop and taskbar would be Windows' until the next sign-in.
+Filename: "{app}\prostor.exe"; Parameters: "--from-setup --background"; Check: RestartAfterUpdate; Flags: nowait runasoriginaluser
 
 [Code]
 var
   KeepSettings: Boolean;
+  { Prostor ran when the update closed it. }
+  WasRunning: Boolean;
 
 function HasParam(Name: String): Boolean;
 begin
@@ -179,6 +184,12 @@ begin
   Result := WizardSilent and HasParam('/LAUNCH') and HasParam('/BACKGROUND');
 end;
 
+{ A silent update without /LAUNCH closed a running Prostor: start it again in the background. }
+function RestartAfterUpdate: Boolean;
+begin
+  Result := WasRunning and WizardSilent and not HasParam('/LAUNCH');
+end;
+
 { Without the Ready page, the page before it starts the install: say so on its button. }
 procedure CurPageChanged(CurPageID: Integer);
 begin
@@ -194,6 +205,8 @@ begin
   Result := '';
   if FileExists(ExpandConstant('{app}\prostor.exe')) then
   begin
+    { Whether it runs, asked before it quits (find exits with 0 when the name is listed). }
+    WasRunning := Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq prostor.exe" /NH | find /I "prostor.exe"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
     { Returns once Arke is gone (up to 10 s); whatever is left is closed by Windows. }
     Exec(ExpandConstant('{app}\prostor.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;

@@ -73,6 +73,14 @@ on_off_row!(
     "show-extensions",
     show_extensions
 );
+on_off_row!(
+    windows_icons,
+    Icon::FtDoc,
+    t!("settings.windows_icons"),
+    Some(t!("settings.windows_icons_desc")),
+    "windows-icons",
+    windows_icons
+);
 on_off_line!(
     network_thumbnails,
     t!("settings.network_thumbnails"),

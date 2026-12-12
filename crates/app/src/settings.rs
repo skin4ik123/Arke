@@ -982,6 +982,9 @@ pub(crate) struct Settings {
     pub(crate) show_thumbnails: bool,
     /// Thumbnails on network locations too. Reads images from the server, off by default.
     pub(crate) network_thumbnails: bool,
+    /// Files show the icon Windows has for their type (Word's for a document, the PDF reader's for
+    /// a PDF), as in File Explorer, instead of the theme's drawing for the kind (Prostor's look).
+    pub(crate) windows_icons: bool,
     /// Default sort for new tabs; changes also apply to tabs that have not picked their own sort.
     pub(crate) sort_by: SortBy,
     pub(crate) sort_descending: bool,
@@ -1220,6 +1223,7 @@ impl Default for Settings {
             quick_access_seen: None,
             recycle_pinned: true,
             favorites_list: false,
+            windows_icons: false,
             prostor_layout: 0,
             recent: Vec::new(),
             tab_layout: TabLayout::default(),
@@ -1989,7 +1993,7 @@ impl Settings {
     /// Prostor's window as Windows 11's File Explorer lays it out, applied once to settings
     /// that haven't had it (a first start, or settings from before it): the tabs in the title
     /// bar, Back, Forward and Refresh before the path, a new tab opening Home, the pinned folders
-    /// as a list. Whatever is changed after stays: it isn't applied again.
+    /// as a list, files with Windows' icons. Whatever is changed after stays: it isn't applied again.
     pub(crate) fn prostor_layout_once(&mut self) {
         if self.prostor_layout >= PROSTOR_LAYOUT {
             return;
@@ -2007,6 +2011,10 @@ impl Settings {
         // list that filled in while it showed). Pinned ones stay on top.
         if self.prostor_layout < 2 {
             self.expand_more_options = false;
+        }
+        // 3: files with Windows' icons for their types, as File Explorer shows them.
+        if self.prostor_layout < 3 {
+            self.windows_icons = true;
         }
         self.prostor_layout = PROSTOR_LAYOUT;
     }
@@ -2100,7 +2108,7 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
 const SETTINGS_VERSION: u32 = 2;
 
 /// The version of Prostor's own window layout ([`Settings::prostor_layout_once`]).
-const PROSTOR_LAYOUT: u32 = 2;
+const PROSTOR_LAYOUT: u32 = 3;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
@@ -3828,8 +3836,9 @@ mod tests {
             !fresh.expand_more_options,
             "Windows' items under Show more options"
         );
+        assert!(fresh.windows_icons);
         assert_eq!(fresh.prostor_layout, PROSTOR_LAYOUT);
-        // Settings that had the first layout get the menu's change only.
+        // Settings that had the first layout get the later steps only.
         let mut first = Settings {
             prostor_layout: 1,
             expand_more_options: true,
@@ -3838,7 +3847,12 @@ mod tests {
         };
         first.prostor_layout_once();
         assert!(!first.expand_more_options);
+        assert!(first.windows_icons);
         assert_eq!(first.tab_layout, TabLayout::Vertical);
+        // Windows' icons turned off after they came stay off.
+        first.windows_icons = false;
+        first.prostor_layout_once();
+        assert!(!first.windows_icons);
         let mut older = Settings::default();
         older.prostor_layout_once();
         assert_eq!(older.tab_strip_place, TabStripPlace::TitleBar);

@@ -118,6 +118,10 @@ const KEYBOARD_CHECK: Duration = Duration::from_millis(300);
 /// Starts Arke's desktop and taskbar, as `words` (after [`ARG`]) name them, and runs them until
 /// the process is ended.
 pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
+    // Into the same log as the resident Arke (every Arke process writes there): without it what
+    // the desktop and taskbar say went nowhere, a crash's panic line too.
+    crate::crashlog::init();
+    log::info!("desktop: started ({})", words.join(" "));
     let parts = Parts::from_words(words);
     if let Some(host) = host_of(words)
         && !end_with_host(host)
@@ -592,6 +596,12 @@ struct Desk {
     keys_used: bool,
     /// A press on an item that was selected: its release selects it alone, unless it dragged.
     release_selects: Option<String>,
+    /// A press on the name of the item that alone was selected, with the desktop's keyboard
+    /// already here: its release, if nothing moved, waits for a second click and else renames
+    /// it (File Explorer's slow second click).
+    rename_press: Option<String>,
+    /// That wait.
+    rename_wait: Option<gpui::Task<()>>,
     marquee: Option<Marquee>,
     /// How Windows wants things shown, and the diagnostics.
     shown: Shown,
@@ -649,6 +659,8 @@ impl Desk {
             pick: Pick::default(),
             keys_used: false,
             release_selects: None,
+            rename_press: None,
+            rename_wait: None,
             marquee: None,
             shown: Shown {
                 translucent_marquee: shell_desk::translucent_marquee(),
@@ -1244,6 +1256,7 @@ impl Desk {
     /// starts.
     fn press_empty(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        self.rename_wait = None;
         self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
         self.keys_used = false;

@@ -382,6 +382,17 @@ pub(crate) fn follow_language_setting(store: &gpui::Entity<settings::SettingsSto
     apply_language(&store.read(cx).settings.language.locale(), cx);
 }
 
+/// "Windows file icons": the list's files take the icon Windows has for their type
+/// (`arke_core::filetype::shows_type_icon`). Set before windows draw, and again when it changes:
+/// the views observe the settings too, so they redraw and ask for the new icons.
+pub(crate) fn follow_windows_icons(store: &gpui::Entity<settings::SettingsStore>, cx: &mut App) {
+    cx.observe(store, |store, cx| {
+        arke_core::filetype::set_windows_type_icons(store.read(cx).settings.windows_icons);
+    })
+    .detach();
+    arke_core::filetype::set_windows_type_icons(store.read(cx).settings.windows_icons);
+}
+
 /// Starts looking up Windows' names for file types (all of them, when Arke speaks Windows' language); windows
 /// repaint (and re-sort by type) when names arrive.
 pub(crate) fn start_type_names(cx: &mut App) {
