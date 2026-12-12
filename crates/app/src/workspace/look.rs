@@ -67,6 +67,8 @@ pub(crate) fn apply_look(look: &crate::settings::Settings, cx: &mut App) {
     theme::set_scale(look.ui_scale);
     theme::set_sidebar_base(look.sidebar_width);
     theme::set_density(look.density);
+    crate::motion::set_choice(look.animations);
+    cx.set_reduce_motion(!crate::motion::enabled());
     theme::set_backdrop(look.background_image.clone().map(|path| {
         (
             path,

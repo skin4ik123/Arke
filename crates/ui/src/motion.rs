@@ -45,7 +45,7 @@
 //! `App::set_reduce_motion`, so every `with_animation` draws its final state at once, and no ghosts
 //! are made.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -76,7 +76,34 @@ pub const SLIDE_LG: f32 = 12.;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
-/// Records the Windows animation setting ("Animation effects"), read by the app.
+/// The animation setting (Settings › Appearance › Animations).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Animations {
+    /// As Windows' "Animation effects" says, and off on a slow computer, where they stutter.
+    #[default]
+    Auto,
+    /// Always.
+    On,
+    /// Never: everything shows at once.
+    Off,
+}
+
+/// The [`Animations`] chosen: 0 auto, 1 on, 2 off.
+static CHOICE: AtomicU8 = AtomicU8::new(0);
+
+/// Records the animation setting.
+pub fn set_choice(choice: Animations) {
+    let value = match choice {
+        Animations::Auto => 0,
+        Animations::On => 1,
+        Animations::Off => 2,
+    };
+    CHOICE.store(value, Ordering::Relaxed);
+}
+
+/// Records what [`Animations::Auto`] gives: Windows' animation setting ("Animation effects"),
+/// off on a slow computer. Read by the app.
 pub fn set_system_setting(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }
@@ -100,7 +127,11 @@ pub fn enabled() -> bool {
     }
     #[cfg(not(any(test, feature = "test-support")))]
     {
-        ENABLED.load(Ordering::Relaxed)
+        match CHOICE.load(Ordering::Relaxed) {
+            1 => true,
+            2 => false,
+            _ => ENABLED.load(Ordering::Relaxed),
+        }
     }
 }
 

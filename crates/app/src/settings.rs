@@ -864,6 +864,8 @@ pub(crate) struct Settings {
     /// What closing the last tab does (#253, #255).
     pub(crate) last_tab: LastTabAction,
     pub(crate) density: Density,
+    /// Animations: as Windows says and the computer allows (Auto), always or never.
+    pub(crate) animations: crate::motion::Animations,
     /// Preview pane on the right.
     pub(crate) preview_pane: bool,
     /// External preview program: Space hands the item to this command line instead of opening
@@ -1217,6 +1219,7 @@ impl Default for Settings {
             new_tab: NewTabAction::default(),
             last_tab: LastTabAction::default(),
             density: Density::default(),
+            animations: crate::motion::Animations::default(),
             preview_pane: false,
             external_preview: String::new(),
             external_preview_switch: String::new(),

@@ -207,6 +207,32 @@ pub fn run_elevated(exe: &Path, args: &str) -> Result<u32, ElevateError> {
     ok.then_some(code).ok_or(ElevateError::TimedOut)
 }
 
+/// Whether this is a slow computer, where animations stutter: two processor threads or fewer, or a
+/// low-end processor line (Celeron, Pentium, Atom, Athlon, Sempron). Read once.
+pub fn slow_computer() -> bool {
+    static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SLOW.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let name = read_reg_string(
+            windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            "ProcessorNameString",
+        );
+        is_slow(threads, name.as_deref())
+    })
+}
+
+/// [`slow_computer`] for `threads` processor threads and the processor named `name`.
+fn is_slow(threads: usize, name: Option<&str>) -> bool {
+    let low_end = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        ["celeron", "pentium", "atom", "athlon", "sempron"]
+            .iter()
+            .any(|line| name.contains(line))
+    };
+    threads <= 2 || name.is_some_and(low_end)
+}
+
 /// Whether Windows animation effects are on (Settings > Accessibility > Visual effects).
 /// Assumes on if the query fails. Reads one system parameter, fine on the UI thread.
 pub fn animations_enabled() -> bool {
@@ -957,5 +983,19 @@ mod locale_tests {
         for en in ["en-US", "", "zhx", "dex", "jav", "frx", "rus", "kok-IN"] {
             assert_eq!(locale_for(en), "en", "{en}");
         }
+    }
+}
+
+#[cfg(test)]
+mod slow_tests {
+    use super::is_slow;
+
+    #[test]
+    fn a_slow_computer_is_told_by_its_threads_or_its_processor_line() {
+        assert!(is_slow(2, Some("Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz")));
+        assert!(is_slow(4, Some("Intel(R) Pentium(R) Gold G5400 CPU @ 3.70GHz")));
+        assert!(is_slow(4, Some("Intel(R) Celeron(R) N4020 CPU @ 1.10GHz")));
+        assert!(!is_slow(8, Some("AMD Ryzen 5 5600G with Radeon Graphics")));
+        assert!(!is_slow(4, None));
     }
 }

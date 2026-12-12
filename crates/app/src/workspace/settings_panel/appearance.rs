@@ -231,6 +231,28 @@ pub(super) fn density(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElemen
     )
 }
 
+pub(super) fn animations_options() -> [(crate::motion::Animations, Cow<'static, str>); 3] {
+    use crate::motion::Animations;
+    [
+        (Animations::Auto, t!("animations.auto")),
+        (Animations::On, t!("animations.on")),
+        (Animations::Off, t!("animations.off")),
+    ]
+}
+
+pub(super) fn animations(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row(
+        t!("settings.animations"),
+        choice(
+            "animations",
+            &animations_options(),
+            p.s.animations,
+            |st, v| st.animations = v,
+            p.ui,
+        ),
+    )
+}
+
 /// The background image card's thumbnail.
 pub(super) struct BackdropThumb {
     path: PathBuf,
