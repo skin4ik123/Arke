@@ -263,8 +263,11 @@ pub(crate) struct Launcher {
     /// Past the first frame, which is drawn before Windows shows the window: the launcher rises
     /// into place from the next one, the first one seen.
     shown: bool,
-    /// The rows' scroll, to keep the lit row in view.
-    scroll: gpui::ScrollHandle,
+    /// The rows as drawn: only those in view (`gpui::list`), the lit one kept in view.
+    rows_list: gpui::ListState,
+    /// The view, the text and the number of rows the list was laid out for: another one starts
+    /// it over at the top; icons coming in only draw it again where it is.
+    rows_shape: (View, String, usize),
     /// Files and folders found for the text, and the search under way.
     found_files: Vec<arke_core::index::IndexHit>,
     files_state: FilesState,
@@ -322,7 +325,8 @@ impl Launcher {
             armed_at: Instant::now(),
             enter_down: false,
             shown: false,
-            scroll: gpui::ScrollHandle::new(),
+            rows_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(200.)),
+            rows_shape: (View::Home, String::new(), usize::MAX),
             found_files: Vec::new(),
             files_state: FilesState::Off,
             searching: None,
@@ -417,6 +421,11 @@ impl Launcher {
         };
         let count = self.choosable().len();
         self.lit = self.lit.map(|lit| lit.min(count.saturating_sub(1)));
+        let shape = (self.view, query, self.rows.len());
+        if shape != self.rows_shape {
+            self.rows_list.reset(self.rows.len());
+            self.rows_shape = shape;
+        }
         // The icons, the tiles' and then the first rows' first: they show as they are read, a
         // few at a time.
         let tiles: Vec<String> = if self.view == View::Home {
@@ -824,7 +833,7 @@ impl Launcher {
         let next = usize::try_from(next).unwrap_or(0);
         self.lit = Some(next);
         if let Some(&row) = choosable.get(next) {
-            self.scroll.scroll_to_item(row);
+            self.rows_list.scroll_to_reveal_item(row);
         }
         cx.notify();
     }
@@ -1468,14 +1477,18 @@ impl Render for Launcher {
         if !typing.is_focused(window) {
             window.focus(&typing, cx);
         }
-        let lit_row = self.lit.and_then(|lit| self.choosable().get(lit).copied());
-        let rows: Vec<AnyElement> = self
-            .rows
-            .clone()
-            .iter()
-            .enumerate()
-            .map(|(ix, row)| Self::row(ix, row, lit_row, cx))
-            .collect();
+        // Only the rows in view are drawn (All programs has hundreds).
+        let rows = gpui::list(
+            self.rows_list.clone(),
+            cx.processor(|this, ix: usize, _, cx| {
+                let lit_row = this.lit.and_then(|lit| this.choosable().get(lit).copied());
+                match this.rows.get(ix).cloned() {
+                    Some(row) => Self::row(ix, &row, lit_row, cx),
+                    None => div().into_any_element(),
+                }
+            }),
+        )
+        .size_full();
         let top = self.over_rows(cx);
         let empty = self.view == View::Search && self.choosable().is_empty();
         div()
@@ -1524,10 +1537,8 @@ impl Render for Launcher {
             .child(
                 div()
                     .id("launcher-rows")
-                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .pb(theme::s_8())
                     .when(empty, |d| {
                         d.child(
@@ -1538,7 +1549,7 @@ impl Render for Launcher {
                                 .child(t!("launcher.no_match").to_string()),
                         )
                     })
-                    .children(rows),
+                    .when(!empty, |d| d.child(rows)),
             )
             .child(Self::footer(cx))
             .when(first && crate::motion::enabled(), |d| d.opacity(0.))
