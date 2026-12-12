@@ -557,8 +557,13 @@ impl Bar {
 
     // ---- What the buttons do ----
 
-    fn press(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.pressed_active = self.tasks.read(cx).active;
+    /// What was in front when a button was pressed, from Windows itself: the window a click
+    /// minimizes when it is that one. (The taskbar's own record misses a click on Prostor's
+    /// desktop, which is this process's: a window behind it counted as in front, and its button's
+    /// click minimized it instead of bringing it back.)
+    fn press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.pressed_active = shell_desk::foreground()
+            .filter(|&w| shell_desk::process_of_window(w) != std::process::id());
     }
 
     /// A click on a button: its app started when it has no window, its window brought forward or
@@ -697,8 +702,29 @@ impl Bar {
     /// "Side by side": the window in front on the left half of its screen, the one before it on
     /// the right half.
     fn side_by_side(&mut self, cx: &mut Context<Self>) {
-        let recent: Vec<WindowRef> = self.tasks.read(cx).recent.clone();
-        let mut recent = recent.into_iter();
+        // The two windows used last that are the taskbar's (a launcher or a tool window that was
+        // in front is no window to lay out), then the others on the taskbar, not minimized.
+        let picked: Vec<WindowRef> = {
+            let tasks = self.tasks.read(cx);
+            let usable = |w: &WindowRef| {
+                tasks
+                    .windows
+                    .iter()
+                    .any(|t| t.window == *w && !shell_desk::is_minimized(t.window))
+            };
+            let mut picked: Vec<WindowRef> = tasks.recent.iter().copied().filter(usable).collect();
+            for t in &tasks.windows {
+                if picked.len() >= 2 {
+                    break;
+                }
+                if !picked.contains(&t.window) && usable(&t.window) {
+                    picked.push(t.window);
+                }
+            }
+            picked.truncate(2);
+            picked
+        };
+        let mut recent = picked.into_iter();
         if let Some(front) = recent.next() {
             shell_desk::snap(front, Half::Left);
             if let Some(behind) = recent.next() {

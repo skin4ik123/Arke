@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use arke_core::thumbs::Thumbnail;
 use gpui::{Context, RenderImage, Task};
 
 use super::groups::{Group, GroupKey, groups};
@@ -511,6 +512,7 @@ impl Tasks {
                         this.status = status;
                         cx.notify();
                     }
+                    this.follow_tone(cx);
                 }) else {
                     break;
                 };
@@ -524,6 +526,37 @@ impl Tasks {
 pub(super) struct TrayEntry {
     pub(super) icon: TrayIcon,
     pub(super) image: Option<Arc<RenderImage>>,
+    /// The picture was made for a dark bar.
+    dark: bool,
+}
+
+/// A single-toned icon made for a bar of the other tone (Windows 10's own white icons, Safely
+/// Remove Hardware's, on a light bar) all but disappears: drawn with its lightness turned over,
+/// its shading kept. Icons with colours, and those that show already, stay as they are.
+fn legible(mut icon: Thumbnail, dark_bar: bool) -> Thumbnail {
+    let pixels = icon.rgba.as_chunks::<4>().0;
+    let toneless = |p: &[u8; 4]| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) <= 40;
+    let lightness =
+        |p: &[u8; 4]| (u32::from(p[0]) * 54 + u32::from(p[1]) * 183 + u32::from(p[2]) * 19) >> 8;
+    let seen: Vec<&[u8; 4]> = pixels.iter().filter(|p| p[3] >= 64).collect();
+    if seen.is_empty() || seen.iter().filter(|p| toneless(p)).count() * 10 < seen.len() * 9 {
+        return icon;
+    }
+    let mean =
+        seen.iter().map(|p| lightness(p)).sum::<u32>() / u32::try_from(seen.len()).unwrap_or(1);
+    let clashes = if dark_bar { mean < 80 } else { mean > 175 };
+    if !clashes {
+        return icon;
+    }
+    for p in icon.rgba.as_chunks_mut::<4>().0 {
+        if toneless(p) {
+            let turned = u8::try_from(255 - lightness(p).min(255)).unwrap_or(0);
+            p[0] = turned;
+            p[1] = turned;
+            p[2] = turned;
+        }
+    }
+    icon
 }
 
 impl Tasks {
@@ -547,8 +580,10 @@ impl Tasks {
         }));
     }
 
-    /// Takes the icons now; a picture that didn't change is kept as it was drawn.
+    /// Takes the icons now; a picture that didn't change is kept as it was drawn (for the same
+    /// light or dark bar: [`legible`]).
     fn take_tray(&mut self, icons: Vec<TrayIcon>, cx: &mut Context<Self>) {
+        let dark = crate::theme::is_dark();
         let mut before: HashMap<TrayIconId, TrayEntry> = self
             .tray
             .drain(..)
@@ -558,13 +593,29 @@ impl Tasks {
             .into_iter()
             .map(|icon| {
                 let image = match before.remove(&icon.id) {
-                    Some(old) if old.icon.pixels == icon.pixels => old.image,
-                    _ => icon.pixels.clone().and_then(crate::media::to_render_image),
+                    Some(old) if old.icon.pixels == icon.pixels && old.dark == dark => old.image,
+                    _ => icon
+                        .pixels
+                        .clone()
+                        .map(|pixels| legible(pixels, dark))
+                        .and_then(crate::media::to_render_image),
                 };
-                TrayEntry { icon, image }
+                TrayEntry { icon, image, dark }
             })
             .collect();
         cx.notify();
+    }
+
+    /// The icons drawn again when the bar turned light or dark (their tone follows it).
+    fn follow_tone(&mut self, cx: &mut Context<Self>) {
+        if self
+            .tray
+            .first()
+            .is_some_and(|e| e.dark != crate::theme::is_dark())
+        {
+            let icons = self.tray.iter().map(|e| e.icon.clone()).collect();
+            self.take_tray(icons, cx);
+        }
     }
 }
 
@@ -583,7 +634,29 @@ fn is_low(free: u64, total: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_low;
+    use super::{Thumbnail, is_low, legible};
+
+    fn icon(rgba: [u8; 4]) -> Thumbnail {
+        Thumbnail {
+            width: 2,
+            height: 1,
+            rgba: [rgba, [0, 0, 0, 0]].concat(),
+        }
+    }
+
+    #[test]
+    fn a_white_icon_turns_dark_on_a_light_bar_and_back() {
+        let white = icon([250, 250, 250, 255]);
+        let on_light = legible(white.clone(), false);
+        assert!(on_light.rgba[0] < 20, "dark now: {:?}", &on_light.rgba[..4]);
+        assert_eq!(on_light.rgba[3], 255, "its shape kept");
+        assert_eq!(legible(white.clone(), true), white, "fine on a dark bar");
+        let black = icon([10, 10, 10, 255]);
+        assert!(legible(black, true).rgba[0] > 230);
+        // Colours stay, whatever the bar.
+        let red = icon([220, 30, 30, 255]);
+        assert_eq!(legible(red.clone(), false), red);
+    }
 
     #[test]
     fn a_drive_is_short_of_room_under_ten_gigabytes_or_ten_percent() {

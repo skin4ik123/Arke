@@ -430,7 +430,10 @@ pub fn let_others_forward() {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
-/// A taskbar button's click on its window: forward, restored when minimized.
+/// A taskbar button's click on its window: forward, restored when minimized. When Windows refuses
+/// the taskbar's process the foreground (its window doesn't take the focus, so Windows may not
+/// count the click as its), an Alt press and release from it gives the right, as for
+/// [`take_foreground`].
 pub fn bring_forward(window: WindowRef) {
     let hwnd = to_hwnd(window);
     // SAFETY: plain Win32 calls; a window gone since fails them harmlessly.
@@ -438,7 +441,14 @@ pub fn bring_forward(window: WindowRef) {
         // SAFETY: as above.
         let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
     }
-    // SAFETY: as above. Allowed: the taskbar's process just got the click.
+    // SAFETY: as above.
+    if unsafe { SetForegroundWindow(hwnd) }.as_bool() && unsafe { GetForegroundWindow() } == hwnd {
+        return;
+    }
+    let alt = [key(VK_MENU, false), key(VK_MENU, true)];
+    // SAFETY: keyboard INPUTs, their size passed.
+    let _ = unsafe { SendInput(&alt, i32::try_from(size_of::<INPUT>()).unwrap_or(0)) };
+    // SAFETY: as above.
     let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 

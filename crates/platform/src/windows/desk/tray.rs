@@ -171,13 +171,40 @@ const fn sign_extend(handle: u32) -> isize {
     handle.cast_signed() as isize
 }
 
+/// A GUID as the 128-bit number [`parse`] reads from its 16 bytes (Windows' layout: the first
+/// three fields little-endian, then the bytes as they are).
+const fn guid(data1: u32, data2: u16, data3: u16, data4: [u8; 8]) -> u128 {
+    let a = data1.to_le_bytes();
+    let b = data2.to_le_bytes();
+    let c = data3.to_le_bytes();
+    u128::from_le_bytes([
+        a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], data4[0], data4[1], data4[2], data4[3],
+        data4[4], data4[5], data4[6], data4[7],
+    ])
+}
+
+/// The last eight bytes of Windows' own notification area icons' GUIDs.
+const SYSTEM_ICON: [u8; 8] = [0x82, 0xc1, 0xe4, 0x1c, 0xb6, 0x7d, 0x5b, 0x9c];
+
+/// Windows' own sound and network icons, which Explorer adds to the notification area: Arke's
+/// taskbar has buttons of its own for both, so these would show twice. (Safely Remove Hardware,
+/// power, the microphone and the others stay.)
+const DRAWN_BY_ARKE: [u128; 2] = [
+    guid(0x7820_ae73, 0x23e3, 0x4229, SYSTEM_ICON),
+    guid(0x7820_ae74, 0x23e3, 0x4229, SYSTEM_ICON),
+];
+
 /// Applies `notice` to `icons`, reading an icon's pixels with `pixels`. Whether it was done, as
 /// Windows answers the program (an icon added twice, or one that isn't there, is refused).
+/// Windows' own icons Arke draws itself ([`DRAWN_BY_ARKE`]) are taken and not listed.
 fn apply(
     icons: &mut Vec<TrayIcon>,
     notice: &Notice,
     pixels: &dyn Fn(u32) -> Option<Thumbnail>,
 ) -> bool {
+    if notice.guid.is_some_and(|g| DRAWN_BY_ARKE.contains(&g)) {
+        return true;
+    }
     let id = notice.id();
     let at = icons.iter().position(|icon| icon.id == id);
     match (notice.message, at) {
@@ -719,6 +746,33 @@ mod tests {
         assert!(apply(&mut icons, &delete, &pixels));
         assert!(icons.is_empty());
         assert!(!apply(&mut icons, &delete, &pixels));
+    }
+
+    /// Windows' own sound and network icons are Arke's buttons already: taken, not listed. Its
+    /// Safely Remove Hardware icon is listed.
+    #[test]
+    fn windows_sound_and_network_icons_show_once() {
+        let pixels = |_: u32| None;
+        let mut icons = Vec::new();
+        let with_guid = |guid: &[u8; 16]| {
+            let mut bytes = notice_bytes(NIM_ADD.0, NIF_GUID.0 | NIF_TIP.0, "System");
+            bytes[944..960].copy_from_slice(guid);
+            parse(&bytes).unwrap()
+        };
+        // {7820AE73-23E3-4229-82C1-E41CB67D5B9C} as Windows lays it out: the volume.
+        let volume = [
+            0x73, 0xae, 0x20, 0x78, 0xe3, 0x23, 0x29, 0x42, 0x82, 0xc1, 0xe4, 0x1c, 0xb6, 0x7d,
+            0x5b, 0x9c,
+        ];
+        assert!(apply(&mut icons, &with_guid(&volume), &pixels));
+        let mut network = volume;
+        network[0] = 0x74;
+        assert!(apply(&mut icons, &with_guid(&network), &pixels));
+        assert!(icons.is_empty());
+        let mut hardware = volume;
+        hardware[0] = 0x78;
+        assert!(apply(&mut icons, &with_guid(&hardware), &pixels));
+        assert_eq!(icons.len(), 1);
     }
 
     #[test]
