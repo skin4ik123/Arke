@@ -29,7 +29,7 @@ jobs:
         shell: bash
         # Prostor's own version, apart from Arke's (Settings › About, the installer).
         env:
-          ARKE_VERSION: "0.1.1"
+          ARKE_VERSION: "0.1.2"
         run: cargo build --locked --release -p arke-app --bin prostor
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -57,7 +57,7 @@ jobs:
         shell: powershell
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
-          & $iscc /DAppVersion=0.1.1 /DArch=x64 "/DSourceExe=$PWD\prostor.exe" "/O$PWD\dist" installer\prostor.iss
+          & $iscc /DAppVersion=0.1.2 /DArch=x64 "/DSourceExe=$PWD\prostor.exe" "/O$PWD\dist" installer\prostor.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

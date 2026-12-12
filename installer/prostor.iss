@@ -1,6 +1,6 @@
 ﻿; Prostor's installer (from Arke's) (Inno Setup 6.7.4 or later; 6.6 brought dark mode).
 ;
-;   iscc /DAppVersion=0.1.1 /DArch=x64 /DSourceExe=..\prostor.exe /O..\dist installer\prostor.iss
+;   iscc /DAppVersion=0.1.2 /DArch=x64 /DSourceExe=..\prostor.exe /O..\dist installer\prostor.iss
 ;
 ; `cargo xtask build` runs this when Inno Setup is installed. It installs for the current user by
 ; default (%LOCALAPPDATA%\Programs\Prostor, no administrator approval); the first dialog also offers
