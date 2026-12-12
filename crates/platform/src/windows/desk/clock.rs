@@ -87,12 +87,15 @@ pub struct Month {
 
 /// This month, for the clock's calendar.
 pub fn this_month() -> Month {
+    month(0)
+}
+
+/// The month `offset` months from this one (back when negative), for the clock's calendar: today
+/// is marked in this month only.
+pub fn month(offset: i32) -> Month {
     // SAFETY: plain Win32 call that returns a SYSTEMTIME.
     let today = unsafe { GetLocalTime() };
-    let day = u32::from(today.wDay);
-    // Monday 0 … Sunday 6, as the locale's numbers go (SYSTEMTIME counts from Sunday).
-    let today_weekday = (u32::from(today.wDayOfWeek) + 6) % 7;
-    let first_weekday = (today_weekday + 35 - (day - 1) % 35) % 7;
+    let (year, month) = shifted(u32::from(today.wYear), u32::from(today.wMonth), offset);
     let week_start = locale_text(LOCALE_IFIRSTDAYOFWEEK)
         .and_then(|t| t.trim().parse::<u32>().ok())
         .filter(|&d| d < 7)
@@ -103,17 +106,39 @@ pub fn this_month() -> Month {
             locale_text(LOCALE_SSHORTESTDAYNAME1 + weekday).unwrap_or_default()
         })
         .collect();
-    let first = SYSTEMTIME { wDay: 1, ..today };
+    let first = SYSTEMTIME {
+        wYear: u16::try_from(year).unwrap_or(today.wYear),
+        wMonth: u16::try_from(month).unwrap_or(today.wMonth),
+        wDay: 1,
+        ..today
+    };
     Month {
         title: date_text(&first, DATE_YEARMONTH),
         weekdays,
-        cells: month_cells(
-            first_weekday,
-            days_in(u32::from(today.wYear), u32::from(today.wMonth)),
-            week_start,
-        ),
-        today: day,
+        cells: month_cells(weekday_of(year, month, 1), days_in(year, month), week_start),
+        today: if offset == 0 {
+            u32::from(today.wDay)
+        } else {
+            0
+        },
     }
+}
+
+/// The year and month `offset` months from `month` (1–12) of `year`.
+fn shifted(year: u32, month: u32, offset: i32) -> (u32, u32) {
+    let index = i64::from(year) * 12 + i64::from(month) - 1 + i64::from(offset);
+    let year = u32::try_from(index.div_euclid(12)).unwrap_or(year);
+    let month = u32::try_from(index.rem_euclid(12)).map_or(month, |m| m + 1);
+    (year, month)
+}
+
+/// The day of the week of `day` of `month` (1–12) of `year`: Monday 0 … Sunday 6.
+fn weekday_of(year: u32, month: u32, day: u32) -> u32 {
+    const SHIFT: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let year = if month < 3 { year - 1 } else { year };
+    let sunday_first =
+        (year + year / 4 - year / 100 + year / 400 + SHIFT[(month - 1) as usize] + day) % 7;
+    (sunday_first + 6) % 7
 }
 
 /// Six weeks of a month whose 1st falls on `first_weekday` and that has `days` days, with weeks
@@ -172,6 +197,17 @@ mod tests {
             (days_in(2028, 2), days_in(2100, 2), days_in(2000, 2)),
             (29, 28, 29)
         );
+    }
+
+    #[test]
+    fn months_go_back_and_on_across_years() {
+        assert_eq!(shifted(2026, 12, 1), (2027, 1));
+        assert_eq!(shifted(2026, 1, -1), (2025, 12));
+        assert_eq!(shifted(2026, 6, -18), (2024, 12));
+        // 1 December 2026 is a Tuesday, 1 January 2027 a Friday, 29 February 2028 a Tuesday.
+        assert_eq!(weekday_of(2026, 12, 1), 1);
+        assert_eq!(weekday_of(2027, 1, 1), 4);
+        assert_eq!(weekday_of(2028, 2, 29), 1);
     }
 
     #[test]

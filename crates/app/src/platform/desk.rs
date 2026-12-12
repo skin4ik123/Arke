@@ -10,7 +10,9 @@ pub(crate) use arke_platform::windows::desk::bar::{
     Edge, Strip, hide_native, hold_native_hidden, let_native_go, native_thickness, remove_strips,
     restore_native, wait_for_native_strip_gone,
 };
-pub(crate) use arke_platform::windows::desk::clock::{ClockFace, Month, clock_face, this_month};
+pub(crate) use arke_platform::windows::desk::clock::{
+    ClockFace, Month, clock_face, month, this_month,
+};
 pub(crate) use arke_platform::windows::desk::drop::set_drop_spots;
 pub(crate) use arke_platform::windows::desk::pins::{
     Pin, pin, pins, pins_stamp, shortcut_target, unpin,

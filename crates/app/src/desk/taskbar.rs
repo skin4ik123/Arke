@@ -395,8 +395,8 @@ enum Act {
 #[derive(Clone)]
 enum Row {
     Line,
-    /// This month, today marked: the clock's calendar.
-    Calendar(shell_desk::Month),
+    /// A month, today marked in this one: the clock's calendar, `offset` months from this one.
+    Calendar(shell_desk::Month, i32),
     /// A window's live picture, under its title.
     Preview(WindowRef),
     Item {
@@ -787,7 +787,7 @@ impl Bar {
     /// which is hidden.)
     fn open_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let face = self.tasks.read(cx).clock.clone();
-        let mut rows = vec![Row::Calendar(shell_desk::this_month()), Row::Line];
+        let mut rows = vec![Row::Calendar(shell_desk::this_month(), 0), Row::Line];
         rows.push(Row::Item {
             label: format!("{}  {}", face.long_date, face.time).into(),
             glyph: None,
@@ -843,8 +843,43 @@ impl Bar {
         self.open_list(None, rows, true, Some(at), window, cx);
     }
 
-    /// This month: its name, the days' names, the weeks, today marked.
-    fn calendar(month: &shell_desk::Month) -> AnyElement {
+    /// The clock's calendar `by` months on (back when negative).
+    fn turn_calendar(&mut self, by: i32, cx: &mut Context<Self>) {
+        let Some(list) = self.list.as_mut() else {
+            return;
+        };
+        for row in &mut list.rows {
+            if let Row::Calendar(month, offset) = row {
+                *offset += by;
+                *month = shell_desk::month(*offset);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A month: its name with the buttons to the month before and after, the days' names, the
+    /// weeks, today marked.
+    fn calendar(month: &shell_desk::Month, offset: i32, cx: &mut Context<Self>) -> AnyElement {
+        let turn = |id: &'static str, glyph: Icon, by: i32, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .w(theme::s_32())
+                .h(theme::s_32())
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::r_8())
+                .hover(|d| d.bg(theme::row_hover()))
+                .child(
+                    gpui::svg()
+                        .path(glyph.path())
+                        .size(theme::icon())
+                        .text_color(theme::text()),
+                )
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    this.turn_calendar(by, cx);
+                }))
+        };
         let cell = |text: String, today: bool| {
             div()
                 .w(theme::s_32())
@@ -880,8 +915,32 @@ impl Bar {
             .child(
                 div()
                     .pb(theme::s_4())
-                    .font_weight(theme::FW_STRONG)
-                    .child(month.title.clone()),
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(theme::FW_STRONG)
+                            .child(month.title.clone()),
+                    )
+                    .children((offset != 0).then(|| {
+                        // Back to this month.
+                        div()
+                            .id("calendar-today")
+                            .px(theme::s_8())
+                            .h(theme::s_32())
+                            .flex()
+                            .items_center()
+                            .rounded(theme::r_8())
+                            .text_color(theme::signal())
+                            .hover(|d| d.bg(theme::row_hover()))
+                            .child(t!("taskbar.today").to_string())
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.turn_calendar(-offset, cx);
+                            }))
+                    }))
+                    .child(turn("calendar-back", Icon::ArrowLeft, -1, cx))
+                    .child(turn("calendar-on", Icon::ArrowRight, 1, cx)),
             )
             .child(
                 div()
@@ -1447,7 +1506,7 @@ impl Bar {
         }
         let marks = list.rows.iter().any(|r| match r {
             Row::Item { glyph, image, .. } => glyph.is_some() || image.is_some(),
-            Row::Line | Row::Preview(_) | Row::Calendar(_) => false,
+            Row::Line | Row::Preview(_) | Row::Calendar(..) => false,
         });
         let previews = Rc::clone(&list.previews);
         let rows: Vec<AnyElement> = list
@@ -1549,7 +1608,7 @@ impl Bar {
                     }))
                     .into_any_element()
             }
-            Row::Calendar(month) => Self::calendar(month),
+            Row::Calendar(month, offset) => Self::calendar(month, *offset, cx),
             Row::Line => div()
                 .h(px(1.))
                 .my(theme::s_4())

@@ -2730,6 +2730,17 @@ taskbar.quit_prostor:
   ru: "Выйти из Простора"
   fr: "Quitter Prostor"
   ko: "Prostor 종료"
+taskbar.today:
+  en: "Today"
+  zh-TW: "今天"
+  zh-CN: "今天"
+  de: "Heute"
+  es: "Hoy"
+  pt-BR: "Hoje"
+  ja: "今日"
+  ru: "Сегодня"
+  fr: "Aujourd’hui"
+  ko: "오늘"
 taskbar.quit_confirm:
   en: "Click again to quit Prostor"
   zh-TW: "再按一次以結束 Prostor"
