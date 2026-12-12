@@ -138,8 +138,9 @@ fn listen_at(name: Vec<u16>) -> Option<Listener> {
 /// opened), or the reply to an API request.
 pub(crate) fn serve<R: Into<Reply>>(
     listener: Listener,
-    handler: impl Fn(Request) -> R + Send + 'static,
+    handler: impl Fn(Request) -> R + Send + Sync + 'static,
 ) {
+    let handler = std::sync::Arc::new(handler);
     let spawned = std::thread::Builder::new()
         .name("arke-instance".into())
         .spawn(move || {
@@ -162,18 +163,28 @@ pub(crate) fn serve<R: Into<Reply>>(
                     log::error!("cannot create next pipe instance, stopping resident service");
                     return;
                 };
-                handle_connection(&current, &handler);
-                // Logged only: the next connection goes to the next instance either way, and this
-                // one is closed below.
-                // SAFETY: current.0 is a valid, connected pipe HANDLE.
-                if let Err(err) = unsafe { FlushFileBuffers(*current.0) } {
-                    log::debug!("resident pipe flush failed: {err}");
+                // Each connection on a thread of its own: one that connects and sends nothing
+                // (a sender killed halfway, a stuck program) holds only its own thread, not the
+                // Start button, the folders handed over and the other requests behind it.
+                let connection = std::mem::replace(&mut current, next);
+                let handler = std::sync::Arc::clone(&handler);
+                let spawned = std::thread::Builder::new()
+                    .name("arke-instance-connection".into())
+                    .spawn(move || {
+                        handle_connection(&connection, &*handler);
+                        // Logged only: the connection is closed as its handle drops.
+                        // SAFETY: connection.0 is a valid, connected pipe HANDLE.
+                        if let Err(err) = unsafe { FlushFileBuffers(*connection.0) } {
+                            log::debug!("resident pipe flush failed: {err}");
+                        }
+                        // SAFETY: connection.0 is a valid, connected pipe HANDLE.
+                        if let Err(err) = unsafe { DisconnectNamedPipe(*connection.0) } {
+                            log::debug!("resident pipe disconnect failed: {err}");
+                        }
+                    });
+                if let Err(err) = spawned {
+                    log::warn!("resident pipe: a connection's thread didn't start: {err}");
                 }
-                // SAFETY: current.0 is a valid, connected pipe HANDLE.
-                if let Err(err) = unsafe { DisconnectNamedPipe(*current.0) } {
-                    log::debug!("resident pipe disconnect failed: {err}");
-                }
-                current = next;
             }
         });
     if let Err(err) = spawned {
