@@ -291,6 +291,11 @@ fn explorer_tokens(args: &str) -> Option<Vec<String>> {
 /// names Arke knows.
 fn explorer_location(object: &str) -> Option<String> {
     let lower = object.to_ascii_lowercase();
+    // Some programs reveal a file by its URI (`/select,file:///D:/a%20b/x.md`, #1255): the path it
+    // names, read as any path.
+    if lower.starts_with("file:") {
+        return explorer_location(&file_uri_path(object)?);
+    }
     if let Some(rest) = lower.strip_prefix("shell:") {
         return match rest {
             "recyclebinfolder" => Some(RECYCLE_BIN.to_owned()),
@@ -334,6 +339,29 @@ fn explorer_location(object: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_owned())
+}
+
+/// The Windows path a `file:` URI names: `file:///C:/a%20b` is `C:\a b`, `file://server/share/x`
+/// is `\\server\share\x`. `None` for anything else, or text that doesn't decode to a path.
+fn file_uri_path(uri: &str) -> Option<String> {
+    let rest = uri
+        .get(..5)?
+        .eq_ignore_ascii_case("file:")
+        .then(|| &uri[5..])?;
+    let decoded = percent_encoding::percent_decode_str(rest)
+        .decode_utf8()
+        .ok()?
+        .replace('/', "\\");
+    if decoded.contains('\0') {
+        return None;
+    }
+    // `\\\C:\...` (`file:///C:/...`) is a local path; `\\server\...` a share; `C:\...` (`file:C:/`) as is.
+    let path = match decoded.strip_prefix("\\\\") {
+        Some(after) if after.starts_with('\\') => after.trim_start_matches('\\').to_owned(),
+        Some(after) if after.get(1..2) == Some(":") => after.to_owned(),
+        _ => decoded,
+    };
+    Some(path)
 }
 
 /// What a path is, as far as the caller looked.
@@ -1187,7 +1215,8 @@ mod tests {
             r"C:\a\..\b",
             "C:/dir",
             "shell:Downloads",
-            "file:///C:/dir",
+            "file://",
+            "file:///C:/a/../b",
             r"C:\a C:\b",
             r"/root,C:\a,C:\b",
             r"/select,C:\a\x,/select,C:\b\y",
@@ -1233,6 +1262,25 @@ mod tests {
 
     #[test]
     fn parses_other_spellings_explorer_accepts() {
+        // A file's URI, as some programs reveal it (#1255): escapes decoded, any letters.
+        assert_eq!(
+            parse_explorer_args(
+                "/select, file:///D:/My%20Projects/%E6%97%A5%E5%B8%B8/a%2Cb%3D1.md"
+            ),
+            launch(r"D:\My Projects\日常", Some("a,b=1.md"))
+        );
+        assert_eq!(
+            parse_explorer_args("/select,file:///D:/Задачи/отчёт.md"),
+            launch(r"D:\Задачи", Some("отчёт.md"))
+        );
+        assert_eq!(
+            parse_explorer_args("FILE:///C:/dir/"),
+            launch(r"C:\dir", None)
+        );
+        assert_eq!(
+            parse_explorer_args("/select,file://nas/share/x.txt"),
+            launch(r"\\nas\share", Some("x.txt"))
+        );
         assert_eq!(
             parse_explorer_args(r#"/select,"C:\a,b\x,y.txt""#),
             launch(r"C:\a,b", Some("x,y.txt")),
