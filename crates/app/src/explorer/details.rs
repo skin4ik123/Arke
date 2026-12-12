@@ -492,7 +492,8 @@ impl Explorer {
                     t!("col.filter", column = name.as_str()).into_owned(),
                 )
                 .flex_none()
-                .ml_auto()
+                // Size keeps its heading at the right, the arrow after it.
+                .when(col != Col::Size, |d| d.ml_auto())
                 .p(theme::s_2())
                 .rounded(theme::r_4())
                 .when(!set, |d| {

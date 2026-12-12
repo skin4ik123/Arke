@@ -274,6 +274,18 @@ pub fn empty_recycle_bin() -> bool {
     .is_ok()
 }
 
+/// Empties the Recycle Bin of every drive as Windows' desktop does it: Windows asks first, over
+/// `owner`, and shows its progress. Whether it was emptied. Background thread.
+pub fn empty_recycle_bin_asking(owner: Option<crate::types::WindowRef>) -> bool {
+    use windows::Win32::UI::Shell::SHEmptyRecycleBinW;
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    let owner = owner.map(|w| windows::Win32::Foundation::HWND(w.raw() as *mut _));
+    // SAFETY: plain shell call: every drive's bin, the owner window ours (or none).
+    unsafe { SHEmptyRecycleBinW(owner, windows::core::PCWSTR::null(), 0) }.is_ok()
+}
+
 /// Starts Windows' `program` by its file name (found where Windows finds programs: System32,
 /// App Paths) with `arguments`. Whether it started.
 pub fn run_program(program: &str, arguments: &str) -> bool {

@@ -160,6 +160,14 @@ impl Desk {
             };
             let (result, undo) = shell.file_op_undoable(&op, owner);
             let made = result.is_ok();
+            // The engine records no undo for a new item: taking it back is recycling it.
+            let undo = undo.or_else(|| {
+                let (FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name }) = &op
+                else {
+                    return None;
+                };
+                made.then(|| Undo::Remove(vec![parent.join(name)]))
+            });
             if made
                 && let (Some(fill), FileOp::NewFile { parent, name }) = (fill.as_ref(), &op)
                 && !matches!(fill, NewFill::Empty)

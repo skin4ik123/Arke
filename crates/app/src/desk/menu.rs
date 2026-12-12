@@ -79,6 +79,22 @@ pub(super) enum Act {
     NewShortcut,
     /// Undo the desktop's last operation (Ctrl+Z).
     Undo,
+    /// The items on the clipboard to be moved (Ctrl+X).
+    Cut,
+    /// The items on the clipboard to be copied (Ctrl+C).
+    Copy,
+    /// The items to the Recycle Bin (Delete).
+    Delete,
+    /// Paste the clipboard's files here (Ctrl+V).
+    Paste,
+    /// Windows' "Open with" dialog for the file.
+    ChooseApp,
+    /// The items' paths on the clipboard, each in quotes, as Windows' "Copy as path".
+    CopyPath,
+    /// Empty the Recycle Bin (Windows asks first).
+    EmptyBin,
+    /// A row that does nothing (Windows' entries still being read).
+    Nothing,
 }
 
 /// A row's mark.
@@ -219,7 +235,11 @@ pub(super) struct Menu {
     pointer_moved: bool,
     /// While Windows' entries are read: the menu isn't shown yet, so it appears once, whole,
     /// rather than first without them and then again with them. Ends it after [`WHOLE_WAIT`].
+    /// Only the whole classic menu (Shift) waits.
     waiting: Option<Task<()>>,
+    /// The row of "Show more options" (Windows' and the programs' entries, read meanwhile);
+    /// `None` in the classic menu, which has them all in it.
+    more: Option<usize>,
 }
 
 /// The longest a menu waits for Windows' entries before it is shown without them.
@@ -268,33 +288,22 @@ impl Desk {
             (f32::from(position.x) * scale).round() as i32,
             (f32::from(position.y) * scale).round() as i32,
         );
-        let (strip, rows) = match &target {
-            Target::Items(_) => (
-                Some(Strip {
-                    rename: Some(Act::Rename),
-                    ..Strip::default()
-                }),
-                vec![
-                    Row::Item {
-                        label: t!("menu.open").into(),
-                        glyph: Some(Icon::Open),
-                        image: None,
-                        shortcut: Some("Enter".into()),
-                        bold: true,
-                        mark: Mark::None,
-                        enabled: true,
-                        act: Act::Open,
-                    },
-                    Row::Line,
-                    Row::item(t!("menu.properties").into(), Icon::Info, Act::Properties)
-                        .with_shortcut("Alt+Enter"),
-                ],
-            ),
+        // As in Windows 11: the desktop's own commands at once, Windows' and the programs'
+        // under "Show more options" (read meanwhile); with Shift the classic menu, all of it,
+        // shown once it is read.
+        let classic = extended;
+        let (strip, mut rows) = match &target {
+            Target::Items(names) => (Some(Self::own_strip(names)), self.own_item_rows(names)),
             Target::Empty => {
                 self.read_new_types(cx);
-                (None, self.empty_rows(&[]))
+                (None, self.empty_rows(&[], !classic))
             }
         };
+        let more = (!classic).then(|| {
+            rows.push(Row::Line);
+            rows.push(more_options(vec![loading_row()]));
+            rows.len() - 1
+        });
         self.menu = Some(Menu {
             serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             target: target.clone(),
@@ -314,19 +323,22 @@ impl Desk {
             pending: None,
             pointer_moved: false,
             waiting: None,
+            more,
         });
-        // Shown without Windows' entries if they take too long.
-        let timer = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WHOLE_WAIT).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(menu) = this.menu.as_mut() {
-                    menu.waiting = None;
-                    cx.notify();
-                }
+        // The classic menu: shown without Windows' entries if they take too long.
+        if classic {
+            let timer = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(WHOLE_WAIT).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(menu) = this.menu.as_mut() {
+                        menu.waiting = None;
+                        cx.notify();
+                    }
+                });
             });
-        });
-        if let Some(menu) = self.menu.as_mut() {
-            menu.waiting = Some(timer);
+            if let Some(menu) = self.menu.as_mut() {
+                menu.waiting = Some(timer);
+            }
         }
         self.read_windows_menu(target, extended, cx);
         cx.notify();
@@ -375,11 +387,11 @@ impl Desk {
             }
             return;
         };
-        let Some(items) = self
+        let Some((items, more)) = self
             .menu
             .as_ref()
             .filter(|m| m.serial == serial)
-            .map(|m| matches!(m.target, Target::Items(_)))
+            .map(|m| (matches!(m.target, Target::Items(_)), m.more))
         else {
             self.shell.release_shell_menu(read.session);
             return;
@@ -397,6 +409,23 @@ impl Desk {
                 .filter(|e| !is_windows_new(e))
                 .collect()
         };
+        // Under "Show more options": all of Windows' menu as it is.
+        if let Some(at) = more {
+            let all = windows_rows(&entries, false, &mut Strip::default(), &mut None);
+            if let Some(menu) = self.menu.as_mut() {
+                menu.waiting = None;
+                menu.session = Some(read.session);
+                if let Some(Row::Sub { rows, .. }) = menu.rows.get_mut(at) {
+                    *rows = if all.is_empty() {
+                        vec![nothing_row()]
+                    } else {
+                        all
+                    };
+                }
+            }
+            cx.notify();
+            return;
+        }
         let windows = windows_rows(&entries, true, &mut strip, &mut properties);
         let rows = if items {
             let mut rows = windows;
@@ -406,7 +435,7 @@ impl Desk {
             }
             tidy(rows)
         } else {
-            self.empty_rows(&windows)
+            self.empty_rows(&windows, false)
         };
         if let Some(menu) = self.menu.as_mut() {
             menu.waiting = None;
@@ -423,7 +452,8 @@ impl Desk {
 
     /// The empty space's rows: View, Sort by, Refresh, then Windows' entries (`windows`: Paste,
     /// New, the extensions' commands), then Display settings and Personalize.
-    fn empty_rows(&self, windows: &[Row]) -> Vec<Row> {
+    /// View: the icon sizes and the layout switches, the current ones marked.
+    fn view_row(&self) -> Row {
         let state = self.view_state.unwrap_or_default();
         let size = |label: SharedString, px: i32| {
             Row::marked(
@@ -443,7 +473,7 @@ impl Desk {
                 Act::Switch(switch, !on),
             )
         };
-        let view = Row::Sub {
+        Row::Sub {
             label: t!("menu.view").into(),
             glyph: Some(Icon::ViewGrid),
             image: None,
@@ -471,7 +501,12 @@ impl Desk {
                 ),
             ],
             lazy: None,
-        };
+        }
+    }
+
+    /// Sort by: the shell's columns, the current one marked.
+    fn sort_row(&self) -> Row {
+        let state = self.view_state.unwrap_or_default();
         let by = |label: SharedString, by: SortBy| {
             let current = state.sort.filter(|(s, _)| *s == by);
             Row::marked(
@@ -485,7 +520,7 @@ impl Desk {
                 Act::Sort(by, current.is_none_or(|(_, up)| !up)),
             )
         };
-        let sort = Row::Sub {
+        Row::Sub {
             label: t!("desk.sort_by").into(),
             glyph: Some(Icon::Sort),
             image: None,
@@ -497,13 +532,22 @@ impl Desk {
                 by(t!("desk.sort_modified").into(), SortBy::Modified),
             ],
             lazy: None,
-        };
+        }
+    }
+
+    fn empty_rows(&self, windows: &[Row], own_paste: bool) -> Vec<Row> {
         let mut rows = vec![
-            view,
-            sort,
+            self.view_row(),
+            self.sort_row(),
             Row::item(t!("menu.refresh").into(), Icon::Refresh, Act::Refresh).with_shortcut("F5"),
             Row::Line,
         ];
+        // Windows' Paste is among its entries in the classic menu; here the desktop's own.
+        if own_paste && self.shell.clipboard_has_files() {
+            rows.push(
+                Row::item(t!("menu.paste").into(), Icon::Paste, Act::Paste).with_shortcut("Ctrl+V"),
+            );
+        }
         if self.history.can_undo() {
             rows.push(
                 Row::item(t!("menu.undo").into(), Icon::Undo, Act::Undo).with_shortcut("Ctrl+Z"),
@@ -524,6 +568,73 @@ impl Desk {
             Act::Settings("ms-settings:personalization"),
         ));
         tidy(rows)
+    }
+
+    /// The icon buttons of the items' menu, the desktop's own: cut, copy and delete for files,
+    /// rename for any item (Windows' Share is under "Show more options").
+    fn own_strip(names: &[String]) -> Strip {
+        let files = !names.is_empty() && names.iter().all(|n| !n.starts_with("::"));
+        Strip {
+            cut: files.then_some(Act::Cut),
+            copy: files.then_some(Act::Copy),
+            rename: (!names.is_empty()).then_some(Act::Rename),
+            share: None,
+            delete: files.then_some(Act::Delete),
+        }
+    }
+
+    /// The items' menu, the desktop's own rows: Open, Open with (one file), Empty Recycle Bin
+    /// (the bin), Copy as path (files), Properties.
+    fn own_item_rows(&self, names: &[String]) -> Vec<Row> {
+        let files = !names.is_empty() && names.iter().all(|n| !n.starts_with("::"));
+        let one = (names.len() == 1).then(|| names[0].as_str());
+        let kind = one.and_then(|n| {
+            self.layout
+                .items
+                .iter()
+                .find(|i| i.parsing == n)
+                .map(|i| i.kind)
+        });
+        let one_file =
+            one.is_some_and(|n| !n.starts_with("::") && !std::path::Path::new(n).is_dir());
+        let mut rows = vec![Row::Item {
+            label: t!("menu.open").into(),
+            glyph: Some(Icon::Open),
+            image: None,
+            shortcut: Some("Enter".into()),
+            bold: true,
+            mark: Mark::None,
+            enabled: true,
+            act: Act::Open,
+        }];
+        if one_file {
+            rows.push(Row::item(
+                t!("menu.choose_app").into(),
+                Icon::OpenWith,
+                Act::ChooseApp,
+            ));
+        }
+        if kind == Some(crate::platform::desk::ItemKind::RecycleBin) {
+            rows.push(Row::item(
+                t!("launcher.empty_recycle_bin").into(),
+                Icon::Trash,
+                Act::EmptyBin,
+            ));
+        }
+        if files {
+            rows.push(Row::Line);
+            rows.push(Row::item(
+                t!("menu.copy_as_path").into(),
+                Icon::CopyPath,
+                Act::CopyPath,
+            ));
+        }
+        rows.push(Row::Line);
+        rows.push(
+            Row::item(t!("menu.properties").into(), Icon::Info, Act::Properties)
+                .with_shortcut("Alt+Enter"),
+        );
+        rows
     }
 
     /// New: Folder, Shortcut, then the file types programs register (the text document always),
@@ -634,41 +745,16 @@ impl Desk {
             }
             Act::Sort(by, up) => Self::change_view(cx, move || shell_desk::sort_by(by, up)),
             Act::Refresh => self.reload(cx),
-            Act::NewFolder => {
-                self.create_new(super::create::NewThing::Folder, Some(menu.client_at), cx);
-            }
-            Act::NewFile(ix) => {
-                if let Some(kind) = self
-                    .new_kinds
-                    .as_ref()
-                    .and_then(|k| k.types.get(ix))
-                    .map(|(kind, _)| kind.clone())
-                {
-                    self.create_new(
-                        super::create::NewThing::File(kind),
-                        Some(menu.client_at),
-                        cx,
-                    );
-                }
-            }
-            Act::NewText => {
-                let text = super::create::text_document();
-                self.create_new(
-                    super::create::NewThing::File(text),
-                    Some(menu.client_at),
-                    cx,
-                );
-            }
-            Act::NewShortcut => {
-                if let Some(kind) = self.new_kinds.as_ref().and_then(|k| k.shortcut.clone()) {
-                    self.create_new(
-                        super::create::NewThing::File(kind),
-                        Some(menu.client_at),
-                        cx,
-                    );
-                }
+            Act::NewFolder | Act::NewFile(_) | Act::NewText | Act::NewShortcut => {
+                self.make_new(&act, menu.client_at, cx);
             }
             Act::Undo => self.undo_last(cx),
+            Act::Cut => self.clip_selected(true),
+            Act::Copy => self.clip_selected(false),
+            Act::Delete => self.delete_selected(false, cx),
+            Act::Paste => self.paste_here(cx),
+            Act::ChooseApp | Act::CopyPath | Act::EmptyBin => self.item_act(&act, &names, cx),
+            Act::Nothing => {}
             Act::Settings(uri) => {
                 cx.background_executor()
                     .spawn(async move {
@@ -679,6 +765,67 @@ impl Desk {
         }
         if let Some(session) = menu.session {
             self.shell.release_shell_menu(session);
+        }
+    }
+
+    /// New › a row: what it makes, put down where the menu was opened (`at`).
+    fn make_new(&mut self, act: &Act, at: (i32, i32), cx: &mut Context<Self>) {
+        use super::create::NewThing;
+        let thing = match act {
+            Act::NewFolder => Some(NewThing::Folder),
+            Act::NewFile(ix) => self
+                .new_kinds
+                .as_ref()
+                .and_then(|k| k.types.get(*ix))
+                .map(|(kind, _)| NewThing::File(kind.clone())),
+            Act::NewText => Some(NewThing::File(super::create::text_document())),
+            Act::NewShortcut => self
+                .new_kinds
+                .as_ref()
+                .and_then(|k| k.shortcut.clone())
+                .map(NewThing::File),
+            _ => None,
+        };
+        if let Some(thing) = thing {
+            self.create_new(thing, Some(at), cx);
+        }
+    }
+
+    /// The items' own commands that ask Windows: Open with, Copy as path, Empty Recycle Bin.
+    fn item_act(&self, act: &Act, names: &[String], cx: &mut Context<Self>) {
+        let owner = self.me;
+        let shell = Arc::clone(&self.shell);
+        match act {
+            Act::ChooseApp => {
+                if let Some(path) = names.first().map(PathBuf::from) {
+                    cx.background_executor()
+                        .spawn(async move {
+                            if let Err(err) = shell.choose_app(&path, owner) {
+                                log::warn!("desktop: Open with didn't open: {err:?}");
+                            }
+                        })
+                        .detach();
+                }
+            }
+            Act::CopyPath => {
+                let text = copy_as_path(names);
+                crate::platform::spawn_thread("desk-copy-path", move || {
+                    if let Err(err) = shell.set_clipboard_text(&text) {
+                        log::warn!("desktop: the clipboard didn't take the paths: {err:?}");
+                    }
+                });
+            }
+            Act::EmptyBin => {
+                let done = cx
+                    .background_executor()
+                    .spawn(async move { shell_desk::empty_recycle_bin_asking(owner) });
+                cx.spawn(async move |this, cx| {
+                    done.await;
+                    let _ = this.update(cx, Self::reload);
+                })
+                .detach();
+            }
+            _ => {}
         }
     }
 
@@ -1287,6 +1434,55 @@ fn measured(
         .into_any_element()
 }
 
+/// "Show more options" with `rows` (Windows' entries, or a row saying they are being read).
+fn more_options(rows: Vec<Row>) -> Row {
+    Row::Sub {
+        label: t!("menu.more_options").into(),
+        glyph: Some(Icon::More),
+        image: None,
+        enabled: true,
+        rows,
+        lazy: None,
+    }
+}
+
+/// The row "Show more options" has while Windows' entries are read.
+fn loading_row() -> Row {
+    Row::Item {
+        label: t!("menu.loading").into(),
+        glyph: None,
+        image: None,
+        shortcut: None,
+        bold: false,
+        mark: Mark::None,
+        enabled: false,
+        act: Act::Nothing,
+    }
+}
+
+/// The row "Show more options" has when Windows has nothing more.
+fn nothing_row() -> Row {
+    Row::Item {
+        label: t!("menu.no_more_options").into(),
+        glyph: None,
+        image: None,
+        shortcut: None,
+        bold: false,
+        mark: Mark::None,
+        enabled: false,
+        act: Act::Nothing,
+    }
+}
+
+/// Windows' "Copy as path": each path in quotes, one per line.
+fn copy_as_path(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|n| format!("\"{n}\""))
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
 /// Whether `entry` is Windows' own New (its Folder row's verb tells, or, while it isn't filled
 /// yet, its name): the desktop has its own.
 fn is_windows_new(entry: &ShellMenuEntry) -> bool {
@@ -1351,6 +1547,7 @@ fn windows_rows(
                         _ => {}
                     }
                 }
+                let rename = verb.as_deref() == Some("rename");
                 let row = Row::Item {
                     label: label.clone().into(),
                     glyph: None,
@@ -1359,7 +1556,11 @@ fn windows_rows(
                     bold: *default,
                     mark: if *checked { Mark::Check } else { Mark::None },
                     enabled: *enabled,
-                    act: Act::Windows(*id),
+                    act: if rename {
+                        Act::Rename
+                    } else {
+                        Act::Windows(*id)
+                    },
                 };
                 if top && verb.as_deref() == Some("properties") {
                     *properties = Some(row);
