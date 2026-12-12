@@ -114,11 +114,12 @@ pub(crate) fn ext_lowercase<'a>(ext: &str, buf: &'a mut [u8; EXT_MAX]) -> &'a st
 }
 
 /// Only these ask the system for an icon (for apps, shortcuts and icon files the icon is the
-/// content).
+/// content). Internet shortcuts too: a `.url` carries its own (`IconFile=`, a game's or a site's,
+/// #1286).
 pub fn wants_system_icon(entry: &Entry) -> bool {
     entry.kind == EntryKind::File
         && !entry.is_cloud_placeholder()
-        && matches!(entry.extension(), "exe" | "lnk" | "ico")
+        && matches!(entry.extension(), "exe" | "lnk" | "url" | "ico")
 }
 
 /// Files of a type the theme has no icon for (CAD drawings, project files, anything not in
@@ -750,6 +751,7 @@ mod tests {
     fn system_icons_only_for_exe_lnk_ico() {
         assert!(wants_system_icon(&file("app.EXE", 1)));
         assert!(wants_system_icon(&file("Shortcut.lnk", 1)));
+        assert!(wants_system_icon(&file("Game.url", 1)));
         assert!(wants_system_icon(&file("a.ico", 1)));
         assert!(!wants_system_icon(&file("a.dll", 1)));
         assert!(!wants_system_icon(&file("a.png", 1)));
