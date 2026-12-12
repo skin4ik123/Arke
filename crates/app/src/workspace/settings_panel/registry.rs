@@ -1022,6 +1022,14 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["recycle bin", "favorites"])
     .holds(on_off!(recycle_pinned)),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 45),
+        "favorites-list",
+        "settings.favorites_list",
+        tabs_sidebar::favorites_list,
+    )
+    .words(&["favorites", "pinned", "quick access", "tiles", "list"])
+    .holds(on_off!(favorites_list)),
     // File operations.
     Row::new(
         (P::FileOps, G::Copy, 10),

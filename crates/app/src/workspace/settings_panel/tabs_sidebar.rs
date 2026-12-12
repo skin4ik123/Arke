@@ -121,6 +121,20 @@ pub(super) fn sidebar_follow(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
 
 /// The Recycle Bin at the end of the favorites; its page's pin button and the sidebar's menus
 /// change it too (#308).
+/// Pinned folders as a list, as Windows 11's Quick Access: the tiles move to the start of the
+/// list (the default ones once the known folders are read, `Settings::settle_favorites_list`).
+pub(super) fn favorites_list(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Pin,
+        t!("settings.favorites_list"),
+        None,
+        switch("favorites-list", p.s.favorites_list, |st| {
+            st.favorites_list = !st.favorites_list;
+            st.settle_favorites_list(&[]);
+        }),
+    )
+}
+
 pub(super) fn recycle_pinned(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
         Icon::Trash,

@@ -4277,6 +4277,17 @@ settings.recycle_pinned:
   ru: "Корзина в избранном"
   fr: "Corbeille dans les favoris"
   ko: "즐겨찾기에 휴지통 표시"
+settings.favorites_list:
+  en: "Pinned folders as a list, as in Windows 11"
+  zh-TW: "釘選的資料夾以清單顯示，如 Windows 11"
+  zh-CN: "固定的文件夹以列表显示，如 Windows 11"
+  de: "Angeheftete Ordner als Liste, wie in Windows 11"
+  es: "Carpetas ancladas en lista, como en Windows 11"
+  pt-BR: "Pastas fixadas em lista, como no Windows 11"
+  ja: "ピン留めしたフォルダーを Windows 11 のように一覧で表示"
+  ru: "Закреплённые папки списком, как в Windows 11"
+  fr: "Dossiers épinglés en liste, comme dans Windows 11"
+  ko: "Windows 11처럼 고정된 폴더를 목록으로 표시"
 settings.value_none:
   en: "None"
   zh-TW: "無"

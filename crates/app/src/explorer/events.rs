@@ -24,6 +24,14 @@ impl Explorer {
     pub(super) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         match event {
             AppEvent::Places(places) => {
+                // Prostor's favorites as a list: the default tiles (the known folders, known
+                // now) go to it.
+                let store = crate::settings::SettingsStore::global(cx);
+                if store.read(cx).settings.favorites_list {
+                    store.update(cx, |store, cx| {
+                        store.update(|s| _ = s.settle_favorites_list(&places), cx);
+                    });
+                }
                 // The first places of a window: Quick Access pins from File Explorer (#45).
                 crate::quick_access::refresh(&self.services.shell, places.clone(), cx);
                 self.places = places.into();

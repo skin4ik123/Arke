@@ -852,6 +852,13 @@ pub(crate) struct Settings {
     pub(crate) quick_access_seen: Option<Vec<PathBuf>>,
     /// Recycle Bin row at the end of the pinned list.
     pub(crate) recycle_pinned: bool,
+    /// Pinned folders all in the list, none on tiles, as Windows 11's Quick Access lists them
+    /// (Prostor's look). The known folders that would be the default tiles start the list
+    /// ([`Settings::settle_favorites_list`]), and a new pin goes to its end.
+    pub(crate) favorites_list: bool,
+    /// The version of Prostor's own window layout applied to these settings once
+    /// ([`Settings::prostor_layout_once`]); 0 for none yet.
+    pub(crate) prostor_layout: u32,
     /// Recent folders, newest first (for Ctrl+T).
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) tab_layout: TabLayout,
@@ -1212,6 +1219,8 @@ impl Default for Settings {
             favorites: None,
             quick_access_seen: None,
             recycle_pinned: true,
+            favorites_list: false,
+            prostor_layout: 0,
             recent: Vec::new(),
             tab_layout: TabLayout::default(),
             tab_strip_place: TabStripPlace::default(),
@@ -1492,6 +1501,11 @@ impl Settings {
     pub(crate) fn pin(&mut self, path: &Path, places: &[crate::shell::Place]) -> PinPlace {
         if self.is_pinned(path, places) {
             return PinPlace::Already;
+        }
+        if self.favorites_list {
+            self.settle_favorites_list(places);
+            self.pinned.push(path.to_path_buf());
+            return PinPlace::List;
         }
         let mut tiles = self.tiles(places);
         if tiles.len() < FAVORITES_MAX {
@@ -1909,7 +1923,8 @@ fn load(path: &Path) -> Option<Settings> {
 /// used, as before, but the file is copied aside first ([`keep_unreadable`]), since the next change
 /// saves the defaults over it. This runs once per start, so a start makes at most one copy.
 fn read_at_start(path: &Path) -> (Settings, bool) {
-    if let Some(settings) = load(path) {
+    if let Some(mut settings) = load(path) {
+        settings.prostor_layout_once();
         return (settings, false);
     }
     if !path.exists() {
@@ -1959,7 +1974,7 @@ impl Settings {
     /// and Settings › Integration turns each off. Settings read from a file keep what the user
     /// chose.
     pub(crate) fn fresh() -> Self {
-        Self {
+        let mut fresh = Self {
             own_desktop: true,
             own_taskbar: true,
             keep_running: true,
@@ -1967,7 +1982,49 @@ impl Settings {
             global_search: true,
             expand_more_options: true,
             ..Self::default()
+        };
+        fresh.prostor_layout_once();
+        fresh
+    }
+
+    /// Prostor's window as Windows 11's File Explorer lays it out, applied once to settings
+    /// that haven't had it (a first start, or settings from before it): the tabs in the title
+    /// bar, Back, Forward and Refresh before the path, a new tab opening Home, the pinned folders
+    /// as a list. Whatever is changed after stays: it isn't applied again.
+    pub(crate) fn prostor_layout_once(&mut self) {
+        if self.prostor_layout >= PROSTOR_LAYOUT {
+            return;
         }
+        self.prostor_layout = PROSTOR_LAYOUT;
+        self.tab_layout = TabLayout::Horizontal;
+        self.tab_strip_place = TabStripPlace::TitleBar;
+        self.new_tab = NewTabAction::Home;
+        self.nav_pane_bar = vec!["back".into(), "forward".into(), "refresh".into()];
+        self.nav_sidebar_top = vec!["edit_layout".into()];
+        self.favorites_list = true;
+    }
+
+    /// With [`Self::favorites_list`]: the favorites on tiles move to the start of the list (the
+    /// default ones, the known folders, when none were chosen), leaving no tiles. Whether the
+    /// settings changed.
+    pub(crate) fn settle_favorites_list(&mut self, places: &[crate::shell::Place]) -> bool {
+        if !self.favorites_list || self.favorites.as_ref().is_some_and(Vec::is_empty) {
+            return false;
+        }
+        let tiles = self.tiles(places);
+        if tiles.is_empty() && self.favorites.is_none() {
+            // The known folders aren't known yet: settled once they are.
+            return false;
+        }
+        let mut list = tiles;
+        for path in std::mem::take(&mut self.pinned) {
+            if !list.contains(&path) {
+                list.push(path);
+            }
+        }
+        self.pinned = list;
+        self.favorites = Some(Vec::new());
+        true
     }
 }
 
@@ -2023,6 +2080,9 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
 /// 0: written by 0.11.0 or earlier, or by any version that doesn't know the key and so drops it.
 /// Raising it means adding the step to [`MIGRATIONS`].
 const SETTINGS_VERSION: u32 = 2;
+
+/// The version of Prostor's own window layout ([`Settings::prostor_layout_once`]).
+const PROSTOR_LAYOUT: u32 = 1;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
@@ -3735,6 +3795,62 @@ mod tests {
             Material::Mica,
             "not brought back"
         );
+    }
+
+    /// Prostor's Windows 11 layout comes once: on a first start and on settings from before it,
+    /// and not again over what the user changed after.
+    #[test]
+    fn prostor_s_layout_is_applied_once() {
+        let fresh = Settings::fresh();
+        assert_eq!(fresh.tab_layout, TabLayout::Horizontal);
+        assert_eq!(fresh.tab_strip_place, TabStripPlace::TitleBar);
+        assert_eq!(fresh.nav_pane_bar, ["back", "forward", "refresh"]);
+        assert!(fresh.favorites_list);
+        assert_eq!(fresh.prostor_layout, PROSTOR_LAYOUT);
+        let mut older = Settings::default();
+        older.prostor_layout_once();
+        assert_eq!(older.tab_strip_place, TabStripPlace::TitleBar);
+        older.tab_layout = TabLayout::Vertical;
+        older.favorites_list = false;
+        older.prostor_layout_once();
+        assert_eq!(
+            older.tab_layout,
+            TabLayout::Vertical,
+            "the user's choice stays"
+        );
+        assert!(!older.favorites_list);
+    }
+
+    /// With the favorites as a list, the tiles (the known folders by default) start the list and
+    /// a new pin goes to its end.
+    #[test]
+    fn favorites_as_a_list_take_the_tiles_and_new_pins() {
+        use crate::shell::{KnownFolder, Place, PlaceKind};
+        let place = |name: &str, kind| Place {
+            label: name.to_owned(),
+            path: PathBuf::from(name),
+            kind: PlaceKind::Folder(kind),
+        };
+        let places = [
+            place("home", KnownFolder::Profile),
+            place("desk", KnownFolder::Desktop),
+            place("docs", KnownFolder::Documents),
+        ];
+        let mut s = Settings {
+            favorites_list: true,
+            pinned: vec![PathBuf::from("work"), PathBuf::from("docs")],
+            ..Settings::default()
+        };
+        // The known folders not known yet: nothing moves.
+        assert!(!s.settle_favorites_list(&[]));
+        assert!(s.settle_favorites_list(&places));
+        assert_eq!(s.favorites, Some(Vec::new()));
+        let names: Vec<_> = s.pinned.iter().map(|p| p.display().to_string()).collect();
+        assert_eq!(names, ["desk", "docs", "work"]);
+        assert!(!s.settle_favorites_list(&places), "settled once");
+        assert_eq!(s.pin(Path::new("new"), &places), PinPlace::List);
+        assert_eq!(s.pinned.last(), Some(&PathBuf::from("new")));
+        assert!(s.tiles(&places).is_empty());
     }
 
     /// A file that exists but doesn't parse, even leniently, is copied aside when it is read at
