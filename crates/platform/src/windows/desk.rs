@@ -22,7 +22,7 @@ mod watch;
 
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, PROPERTYKEY, RECT, S_OK, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, PROPERTYKEY, RECT, S_OK, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_DateModified, PKEY_ItemNameDisplay, PKEY_ItemTypeText, PKEY_Size,
@@ -228,6 +228,7 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
     if unsafe { SetParent(child, Some(parent)) }.is_err() {
         return false;
     }
+    keep_menus_here(child);
     // Files dragged in from other programs go to the shell's desktop view right under this
     // window, which takes them as it always does: OLE looks for a drop target up the parents of a
     // window that has none. Fails harmlessly when it was revoked already.
@@ -250,6 +251,43 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
         )
     }
     .is_ok()
+}
+
+/// A child window's unhandled `WM_CONTEXTMENU` goes to its parent: embedded, Arke's desktop
+/// handed every right click to the shell's view under it too, which showed its own menu for a
+/// moment before Arke's. This window keeps the message (Arke shows its menu on the click itself).
+/// Harmless when done again.
+fn keep_menus_here(window: HWND) {
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    /// This subclass's id.
+    const KEEP_MENUS: usize = 0x4D45_4E55;
+    // SAFETY: this process's own window, on the thread that made it; the procedure lives as long
+    // as the process.
+    if !unsafe { SetWindowSubclass(window, Some(menus_stay), KEEP_MENUS, 0) }.as_bool() {
+        log::warn!("desktop: the shell's menu may show for a moment on a right click");
+    }
+}
+
+/// The subclass of [`keep_menus_here`]: `WM_CONTEXTMENU` stops here, the rest goes on.
+///
+/// # Safety
+///
+/// Called by Windows for the subclassed window, with its message.
+unsafe extern "system" fn menus_stay(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    use windows::Win32::UI::WindowsAndMessaging::WM_CONTEXTMENU;
+    if message == WM_CONTEXTMENU {
+        return LRESULT(0);
+    }
+    // SAFETY: passes the message on along the window's procedures.
+    unsafe { DefSubclassProc(window, message, wparam, lparam) }
 }
 
 /// Opens a desktop item (`parsing`: its parsing name, a path or `::{CLSID}`) as double-clicking it
