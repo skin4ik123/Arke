@@ -22,6 +22,12 @@ const ICON_PX: u32 = 48;
 /// How long windows coming and going are gathered before the list is read again.
 const RESCAN_PAUSE: Duration = Duration::from_millis(80);
 
+/// How long a window not on the list isn't asked about again ([`Tasks::unheard`]).
+const UNKNOWN_AGAIN: Duration = Duration::from_secs(2);
+
+/// How often the list of windows is read whatever was heard ([`Tasks::follow_list`]).
+const LIST_AGAIN: Duration = Duration::from_secs(5);
+
 /// How often the window in front is checked for covering its screen (a film going full screen
 /// fires no event of the shell's).
 const COVER_CHECK: Duration = Duration::from_millis(500);
@@ -72,6 +78,11 @@ pub(super) struct Tasks {
     pins_read: bool,
     pins_seen: Option<SystemTime>,
     rescan: Option<Task<()>>,
+    /// A read of the windows is going on; another asked meanwhile waits for it (`dirty`).
+    reading: bool,
+    dirty: bool,
+    /// Windows not on the list that were heard from, and when a read was last asked for them.
+    unknown: HashMap<WindowRef, std::time::Instant>,
     follow: Vec<Task<()>>,
 }
 
@@ -84,6 +95,7 @@ impl Tasks {
             Self::follow_pins(cx),
             Self::follow_status(cx),
             Self::follow_disk(cx),
+            Self::follow_list(cx),
         ];
         let mut this = Self {
             own: std::process::id(),
@@ -103,6 +115,9 @@ impl Tasks {
             pins_read: false,
             pins_seen: None,
             rescan: None,
+            reading: false,
+            dirty: false,
+            unknown: HashMap::new(),
             follow,
         };
         this.rescan_now(cx);
@@ -199,11 +214,18 @@ impl Tasks {
                     if let Some(known) = self.windows.iter_mut().find(|w| w.window == window) {
                         known.title = shell_desk::title(window);
                         known.minimized = shell_desk::is_minimized(window);
+                    } else {
+                        // Made hidden and shown later without being activated (a splash before
+                        // the main window, an app started in the background): read the list.
+                        rescan |= self.unheard(window);
                     }
                 }
                 TaskEvent::Flashing(window) => {
                     if self.active != Some(window) {
                         self.flashing.insert(window);
+                    }
+                    if !self.windows.iter().any(|w| w.window == window) {
+                        rescan |= self.unheard(window);
                     }
                 }
             }
@@ -227,9 +249,41 @@ impl Tasks {
         }));
     }
 
+    /// Whether a window not on the list, heard from now, is worth reading the list for: at most
+    /// once in [`UNKNOWN_AGAIN`] per window (one the list leaves out on purpose, a tool window,
+    /// keeps being heard from).
+    fn unheard(&mut self, window: WindowRef) -> bool {
+        let now = std::time::Instant::now();
+        self.unknown
+            .retain(|_, at| now.duration_since(*at) < UNKNOWN_AGAIN);
+        if self.unknown.contains_key(&window) {
+            return false;
+        }
+        self.unknown.insert(window, now);
+        true
+    }
+
+    /// Reads the list again every [`LIST_AGAIN`], whatever was heard: a window shown in a way the
+    /// shell's hook doesn't tell still gets its button.
+    fn follow_list(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LIST_AGAIN).await;
+                if this.update(cx, Self::rescan_now).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
     /// Reads the list of windows again off the UI thread: the new ones in full, the others' titles
-    /// only.
+    /// only. One read at a time: one asked for during a read follows it.
     fn rescan_now(&mut self, cx: &mut Context<Self>) {
+        if self.reading {
+            self.dirty = true;
+            return;
+        }
+        self.reading = true;
         let own = self.own;
         let known: HashSet<WindowRef> = self.windows.iter().map(|w| w.window).collect();
         let read = cx.background_executor().spawn(async move {
@@ -259,11 +313,20 @@ impl Tasks {
                     }
                     None => false,
                 });
-                this.windows.extend(fresh);
+                for window in fresh {
+                    if !this.windows.iter().any(|w| w.window == window.window) {
+                        this.windows.push(window);
+                    }
+                }
                 let alive: HashSet<WindowRef> = this.windows.iter().map(|w| w.window).collect();
                 this.flashing.retain(|w| alive.contains(w));
                 this.recent.retain(|w| alive.contains(w));
+                this.unknown.retain(|w, _| !alive.contains(w));
                 this.regroup(cx);
+                this.reading = false;
+                if std::mem::take(&mut this.dirty) {
+                    this.rescan_now(cx);
+                }
             });
         })
         .detach();
