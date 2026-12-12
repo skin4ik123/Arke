@@ -158,6 +158,18 @@ impl Tasks {
             .unwrap_or_default()
     }
 
+    /// The window on the taskbar that `window` stands for: itself, or the window at the top of
+    /// its owners when only that one is listed (a dialog of a program).
+    pub(super) fn button_window(&self, window: WindowRef) -> WindowRef {
+        let listed = |w: WindowRef| self.windows.iter().any(|t| t.window == w);
+        if listed(window) {
+            return window;
+        }
+        shell_desk::root_owner(window)
+            .filter(|&root| listed(root))
+            .unwrap_or(window)
+    }
+
     /// Whether the window in front is one of `group`'s.
     pub(super) fn is_active(&self, group: &Group) -> bool {
         self.active
@@ -205,6 +217,9 @@ impl Tasks {
                     if window.is_some_and(|w| shell_desk::process_of_window(w) == self.own) {
                         continue;
                     }
+                    // A program's dialog in front (Save as, Options): its program's button is
+                    // the one lit, as on Windows' taskbar.
+                    let window = window.map(|w| self.button_window(w));
                     self.active = window;
                     if let Some(window) = window {
                         self.recent.retain(|&w| w != window);

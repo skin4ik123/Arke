@@ -614,9 +614,11 @@ impl Bar {
     /// minimizes when it is that one. (The taskbar's own record misses a click on Prostor's
     /// desktop, which is this process's: a window behind it counted as in front, and its button's
     /// click minimized it instead of bringing it back.)
-    fn press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn press(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // A program's dialog in front counts as its program's window: the click minimizes it.
         self.pressed_active = shell_desk::foreground()
-            .filter(|&w| shell_desk::process_of_window(w) != std::process::id());
+            .filter(|&w| shell_desk::process_of_window(w) != std::process::id())
+            .map(|w| self.tasks.read(cx).button_window(w));
     }
 
     /// A click on a button: its app started when it has no window, its window brought forward or

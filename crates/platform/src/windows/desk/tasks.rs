@@ -122,6 +122,16 @@ pub fn is_minimized(window: WindowRef) -> bool {
     unsafe { IsIconic(to_hwnd(window)) }.as_bool()
 }
 
+/// The window that owns `window` at the top of its owners (a program's main window for its
+/// dialog), `None` when it has no owner.
+pub fn root_owner(window: WindowRef) -> Option<WindowRef> {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor};
+    let hwnd = to_hwnd(window);
+    // SAFETY: plain Win32 call; a window gone since gives none.
+    let root = unsafe { GetAncestor(hwnd, GA_ROOTOWNER) };
+    (!root.is_invalid() && root != hwnd).then(|| to_ref(root))
+}
+
 /// The window in front now, `None` for none (the desktop, say).
 pub fn foreground() -> Option<WindowRef> {
     // SAFETY: plain Win32 call.
