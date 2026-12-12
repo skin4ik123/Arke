@@ -322,28 +322,41 @@ unsafe extern "system" fn shown(
     }
 }
 
-/// Puts Windows' taskbars back as `saved` says they were, and forgets it. Nothing happens when
-/// there is no such file (they weren't touched). Whether they were put back.
+/// Puts Windows' taskbars back as `saved` says they were, and forgets it once Windows has taken
+/// it. Nothing happens when there is no such file (they weren't touched). Whether they were put
+/// back; when not (no taskbar of Windows' yet: Explorer restarting; Windows didn't take the
+/// state), the file stays for the next try, at the next start or `--restore-taskbar`.
+///
+/// Call it once this process's own notification area window is gone ([`super::tray::step_aside`]):
+/// it would answer the state's question in Windows' place.
 pub fn restore_native(saved: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(saved) else {
         return false;
     };
     let bars = native_bars();
-    if let Some(&main) = bars.first() {
-        let state = text.trim().parse::<u32>().unwrap_or(ABS_ALWAYSONTOP);
-        // Asked again while Windows hasn't taken it (a busy Explorer, our notification area's
-        // window just gone): "hide automatically" must not stay on.
-        for _ in 0..RESTORE_TRIES {
-            set_native_state(main, state);
-            if native_state(main) & ABS_AUTOHIDE == state & ABS_AUTOHIDE {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(RESTORE_PAUSE_MS));
+    let Some(&main) = bars.first() else {
+        log::warn!("taskbar: no Windows taskbar to give back yet; kept for the next try");
+        return false;
+    };
+    let state = text.trim().parse::<u32>().unwrap_or(ABS_ALWAYSONTOP);
+    // Asked again while Windows hasn't taken it (a busy Explorer): "hide automatically" must
+    // not stay on.
+    let mut taken = false;
+    for _ in 0..RESTORE_TRIES {
+        set_native_state(main, state);
+        if native_state(main) & ABS_AUTOHIDE == state & ABS_AUTOHIDE {
+            taken = true;
+            break;
         }
+        std::thread::sleep(std::time::Duration::from_millis(RESTORE_PAUSE_MS));
     }
     for bar in bars {
         // SAFETY: a window of the shell's, shown again without taking the keyboard.
         let _ = unsafe { ShowWindow(bar, SW_SHOWNOACTIVATE) };
+    }
+    if !taken {
+        log::warn!("taskbar: Windows didn't take its taskbar's state back; kept for the next try");
+        return false;
     }
     let _ = std::fs::remove_file(saved);
     true

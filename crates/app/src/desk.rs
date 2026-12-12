@@ -156,6 +156,8 @@ pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
 fn end_with_host(host: u32) -> bool {
     crate::platform::sys::when_process_ends(host, || {
         crate::platform::desk::let_native_go();
+        // Windows' own notification area answers the taskbar's questions again.
+        crate::platform::desk::tray_step_aside();
         crate::desk_host::give_taskbar_back();
         log::info!("desktop: Prostor ended; Windows' taskbar is back");
         std::process::exit(0);
@@ -203,30 +205,36 @@ fn content_thumbnail(
 /// [`put_items_back`] looks.
 const ITEMS_SETTLE: Duration = Duration::from_millis(800);
 
-/// After Windows' taskbar came back: the shell's desktop items any change of the work area moved
-/// go back where Prostor's desktop last showed them (its cache), unless the icons' spacing changed
-/// since (positions wouldn't carry over). Blocks for a moment: a background thread's work.
-pub(crate) fn put_items_back() {
+/// Where the shell's desktop items are now (parsing name, top left corner in the view's
+/// physical pixels): taken right before the taskbars swap, for [`put_items_back`]. `None` when
+/// the shell's desktop can't be read.
+pub(crate) fn items_now() -> Option<Vec<(String, (i32, i32))>> {
+    let layout = shell_desk::layout()?;
+    Some(
+        layout
+            .items
+            .into_iter()
+            .map(|i| (i.parsing, i.at))
+            .collect(),
+    )
+}
+
+/// After the taskbars swapped: the shell's desktop items the change of the work area moved go
+/// back where they were right before (`before`, from [`items_now`]). Blocks for a moment while
+/// the shell lays its desktop out again: a background thread's work, or the quit's.
+pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
     std::thread::sleep(ITEMS_SETTLE);
-    let Some(kept) = cache::path().and_then(|path| cache::read(&path)) else {
-        return;
-    };
     let Some(now) = shell_desk::layout() else {
         return;
     };
-    if now.spacing != kept.layout.spacing {
-        return;
-    }
-    let moved: Vec<(String, (i32, i32))> = kept
-        .layout
-        .items
+    let moved: Vec<(String, (i32, i32))> = before
         .iter()
-        .filter(|was| {
+        .filter(|(parsing, at)| {
             now.items
                 .iter()
-                .any(|item| item.parsing == was.parsing && item.at != was.at)
+                .any(|item| &item.parsing == parsing && item.at != *at)
         })
-        .map(|was| (was.parsing.clone(), was.at))
+        .cloned()
         .collect();
     if !moved.is_empty() {
         log::info!("desktop: {} icons put back where they were", moved.len());

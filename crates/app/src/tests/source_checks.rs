@@ -694,6 +694,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "desk/taskbar.rs SERIAL",
         "number counter telling the taskbar's lists apart; never drawn",
     ),
+    (
+        "desk/taskbar.rs TILE",
+        "the tiles' height, set from the bar's height where the bar is drawn, read in that render",
+    ),
     ("brand.rs SMALL", "the logo, decoded once; never changes"),
     (
         "caption.rs CLOSE_EDGE_HOVERED",

@@ -28,7 +28,7 @@ pub(crate) use arke_platform::windows::desk::tasks::{
 };
 pub(crate) use arke_platform::windows::desk::tray::{
     TrayClick, TrayIcon, TrayIconId, announce as announce_tray, click as tray_click, host_tray,
-    place_icons, place_tray,
+    place_icons, place_tray, step_aside as tray_step_aside,
 };
 pub(crate) use arke_platform::windows::desk::{
     DeskChange, DeskItem, DeskLayout, ItemKind, KeyboardKeeper, SortBy, ViewState, ViewSwitch,

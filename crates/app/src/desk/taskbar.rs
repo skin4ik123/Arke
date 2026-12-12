@@ -43,6 +43,23 @@ const BAR_H: f32 = 48.;
 /// A button's size, and its icon's.
 const TILE_W: f32 = 44.;
 const TILE_H: f32 = 40.;
+
+thread_local! {
+    /// The tiles' and tools' height in the bar drawn now: [`TILE_H`] in a bar of Prostor's own
+    /// height, less in one as thin as Windows 10's taskbar (40 px), so the running line under a
+    /// button stays in the bar. Set where the bar is drawn ([`Bar::render`]).
+    static TILE: std::cell::Cell<f32> = const { std::cell::Cell::new(TILE_H) };
+}
+
+/// The tiles' height for a bar `bar_h` logical pixels high.
+fn tile_height(bar_h: f32) -> f32 {
+    (bar_h - 6.).clamp(24., TILE_H)
+}
+
+/// The tiles' height in the bar drawn now ([`TILE`]).
+fn tile_h() -> gpui::Pixels {
+    px(TILE.with(std::cell::Cell::get))
+}
 const TILE_ICON: f32 = 24.;
 
 /// Up to how many windows an app's list shows their pictures.
@@ -1496,7 +1513,7 @@ impl Bar {
     fn search(cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("taskbar-search")
-            .h(px(32.))
+            .h(tile_h() - px(8.))
             .w(px(176.))
             .mx(theme::s_4())
             .px(theme::s_12())
@@ -1526,7 +1543,7 @@ impl Bar {
     fn tool(id: impl Into<gpui::ElementId>, _: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
-            .h(px(TILE_H))
+            .h(tile_h())
             .flex()
             .items_center()
             .justify_center()
@@ -1582,7 +1599,7 @@ impl Bar {
             .id(("taskbar-app", ix))
             .relative()
             .w(px(TILE_W))
-            .h(px(TILE_H))
+            .h(tile_h())
             .flex()
             .items_center()
             .justify_center()
@@ -2079,6 +2096,8 @@ impl Render for Bar {
         if (window.scale_factor() - self.kept_at).abs() > 0.01 {
             cx.defer_in(window, Self::reserve);
         }
+        let bar_h = f32::from(window.bounds().size.height);
+        TILE.with(|t| t.set(tile_height(bar_h)));
         self.sync_list(window, cx);
         let utc = crate::settings::SettingsStore::global(cx)
             .read(cx)
@@ -2168,6 +2187,13 @@ impl Render for Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiles_fit_a_bar_as_thin_as_windows_10s() {
+        assert!((tile_height(48.) - TILE_H).abs() < f32::EPSILON);
+        assert!((tile_height(40.) - 34.).abs() < f32::EPSILON);
+        assert!((tile_height(20.) - 24.).abs() < f32::EPSILON);
+    }
 
     #[test]
     fn a_bar_is_as_thick_as_windows_taskbar_on_every_screen() {

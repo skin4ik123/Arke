@@ -509,6 +509,29 @@ fn windows_tray() -> Option<HWND> {
 
 /// Whether `hwnd` is the taskbar's own `Shell_TrayWnd` (for [`super::bar`], which hides Windows'
 /// taskbars and must leave it alone).
+/// Closes this process's notification area window, so `SHAppBarMessage` and `Shell_NotifyIcon`
+/// reach Windows' own again: Windows' taskbar is being given back as this process ends. Waits a
+/// moment for the window to go. Harmless when there is none.
+pub fn step_aside() {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
+    let raw = TRAY_WINDOW.swap(0, Ordering::Relaxed);
+    if raw == 0 {
+        return;
+    }
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    // SAFETY: this process's window; its own thread destroys it (DefWindowProc on WM_CLOSE).
+    if unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_err() {
+        return;
+    }
+    for _ in 0..50 {
+        // SAFETY: plain Win32 call on a handle value.
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 pub(crate) fn is_own(hwnd: HWND) -> bool {
     // SAFETY: plain Win32 call; any window answers.
     !unsafe { GetPropW(hwnd, OWN_MARK) }.is_invalid()
