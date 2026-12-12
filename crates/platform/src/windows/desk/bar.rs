@@ -323,21 +323,77 @@ unsafe extern "system" fn shown(
 }
 
 /// Puts Windows' taskbars back as `saved` says they were, and forgets it. Nothing happens when
-/// there is no such file (they weren't touched).
-pub fn restore_native(saved: &Path) {
+/// there is no such file (they weren't touched). Whether they were put back.
+pub fn restore_native(saved: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(saved) else {
-        return;
+        return false;
     };
     let bars = native_bars();
     if let Some(&main) = bars.first() {
         let state = text.trim().parse::<u32>().unwrap_or(ABS_ALWAYSONTOP);
-        set_native_state(main, state);
+        // Asked again while Windows hasn't taken it (a busy Explorer, our notification area's
+        // window just gone): "hide automatically" must not stay on.
+        for _ in 0..RESTORE_TRIES {
+            set_native_state(main, state);
+            if native_state(main) & ABS_AUTOHIDE == state & ABS_AUTOHIDE {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(RESTORE_PAUSE_MS));
+        }
     }
     for bar in bars {
         // SAFETY: a window of the shell's, shown again without taking the keyboard.
         let _ = unsafe { ShowWindow(bar, SW_SHOWNOACTIVATE) };
     }
     let _ = std::fs::remove_file(saved);
+    true
+}
+
+/// How many times [`restore_native`] asks for the taskbar's state, and the pause between.
+const RESTORE_TRIES: u32 = 10;
+const RESTORE_PAUSE_MS: u64 = 200;
+
+/// How thick Windows' main taskbar is, in physical pixels: Arke's keeps the same strip, so the
+/// work area, and with it where the shell keeps the desktop's icons, stays as it was. Read from
+/// its window, which keeps its size while hidden.
+pub fn native_thickness() -> Option<i32> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let main = *native_bars().first()?;
+    let mut rect = RECT::default();
+    // SAFETY: a window of the shell's; the rectangle outlives the call.
+    unsafe { GetWindowRect(main, &raw mut rect) }.ok()?;
+    let thickness = (rect.right - rect.left).min(rect.bottom - rect.top);
+    (thickness > 0).then_some(thickness)
+}
+
+/// Gives back the strips of Arke's taskbars `windows` (window handles as numbers, written down
+/// when they were kept), whether those windows are still there or not: a taskbar's process that
+/// was ended without giving its strip back leaves Windows keeping it, which shrinks the work area
+/// and moves the desktop's icons when Windows' taskbar takes its own strip again.
+pub fn remove_strips(windows: &[isize]) {
+    for &window in windows {
+        let mut data = data_for(HWND(window as *mut core::ffi::c_void), Edge::Bottom);
+        // SAFETY: a filled APPBARDATA; the shell matches the handle against its list only.
+        unsafe { SHAppBarMessage(ABM_REMOVE, &raw mut data) };
+    }
+}
+
+/// Waits, up to `limit`, until the primary screen's work area reaches its bottom again: Windows'
+/// taskbar, set to hide automatically, has given its strip up. Arke's strip is kept only then, so
+/// the two never take room together (the icons in the band between would move).
+pub fn wait_for_native_strip_gone(limit: std::time::Duration) {
+    let until = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < until {
+        let gone = super::screens::screens()
+            .iter()
+            .find(|s| s.primary)
+            // A taskbar hiding automatically keeps a line or two at the edge.
+            .is_none_or(|s| s.work.3 >= s.whole.3 - 2);
+        if gone {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 #[cfg(test)]

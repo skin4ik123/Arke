@@ -80,10 +80,26 @@ pub(crate) fn restore_taskbar() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// Puts Windows' taskbar back if Arke's hid it and its process is gone (`platform::desk::bar`).
+/// Puts Windows' taskbar back if Arke's hid it and its process is gone (`platform::desk::bar`):
+/// the strips Arke's taskbars kept are given back first, whether their process ended well or not,
+/// then Windows' taskbar gets its own strip and its state again, and the desktop's icons the work
+/// area's changes moved go back where Prostor's desktop showed them.
 pub(crate) fn give_taskbar_back() {
-    if let Some(state) = crate::platform::desk::native_taskbar_state() {
-        crate::platform::desk::restore_native(&state);
+    use crate::platform::desk::{
+        native_taskbar_state, remove_strips, restore_native, taskbar_strips,
+    };
+    let strips = taskbar_strips().and_then(|file| {
+        let text = std::fs::read_to_string(&file).ok()?;
+        let _ = std::fs::remove_file(&file);
+        Some(text)
+    });
+    if let Some(text) = &strips {
+        let windows: Vec<isize> = text.lines().filter_map(|l| l.trim().parse().ok()).collect();
+        remove_strips(&windows);
+    }
+    let restored = native_taskbar_state().is_some_and(|state| restore_native(&state));
+    if strips.is_some() || restored {
+        crate::desk::put_items_back();
     }
 }
 
