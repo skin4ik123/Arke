@@ -176,6 +176,13 @@ fn type_badge(item: &DeskItem) -> Option<AnyElement> {
     )
 }
 
+/// Whether `item` takes files let go on it: folders, programs and the Recycle Bin; not the
+/// shell's other own items (This PC, the user's folder, the network), as on Windows' desktop.
+fn takes_drops(item: &DeskItem) -> bool {
+    item.kind != ItemKind::Other
+        && (item.kind == ItemKind::RecycleBin || !item.parsing.starts_with("::"))
+}
+
 impl Desk {
     /// One item, at its place, with its mouse handling.
     pub(super) fn item_view(
@@ -191,7 +198,7 @@ impl Desk {
         let group = SharedString::from(format!("desk-item-{ix}"));
         let name = item.parsing.clone();
         let kind = item.kind;
-        let takes_drops = kind != ItemKind::Other;
+        let takes_drops = takes_drops(item);
         let drop_name = name.clone();
         let (down_name, up_name, right_name, hover_name) =
             (name.clone(), name.clone(), name.clone(), name);
@@ -260,8 +267,9 @@ impl Desk {
             })
             .on_drop(cx.listener(move |this, dragged: &super::dnd::DraggedDesk, window, cx| {
                 let (at, copy) = (window.mouse_position(), window.modifiers().control);
-                // Beside the icon, not on it: put down there, as on the empty desktop.
-                let kind = if icon_rect.contains(&at) {
+                // Beside the icon, not on it, or on an item that takes no files: put down there,
+                // as on the empty desktop.
+                let kind = if takes_drops && icon_rect.contains(&at) {
                     kind
                 } else {
                     ItemKind::Other

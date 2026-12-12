@@ -246,6 +246,20 @@ pub(super) struct Menu {
 const WHOLE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Menu {
+    /// Level `level` was filled while open (Windows' rows came): opened from the keys (the
+    /// pointer hasn't moved since the menu opened), its first row is lit, as on opening it.
+    fn light_first_after_fill(&mut self, level: usize) {
+        if self.pointer_moved || self.open.len() < level {
+            return;
+        }
+        let first = self.level(level).iter().position(Row::enabled);
+        if let Some(slot) = self.lit.get_mut(level)
+            && slot.is_none()
+        {
+            *slot = first;
+        }
+    }
+
     /// Windows' menu couldn't be read (or there was nothing to read it for): shown as it is, and
     /// "Show more options" says there is nothing more rather than loading on.
     fn nothing_from_windows(&mut self) {
@@ -430,6 +444,9 @@ impl Desk {
                     } else {
                         all
                     };
+                }
+                if menu.open.first() == Some(&at) {
+                    menu.light_first_after_fill(1);
                 }
             }
             cx.notify();
@@ -981,6 +998,7 @@ impl Desk {
                         *lazy = None;
                     }
                     menu.open = saved;
+                    menu.light_first_after_fill(path.len());
                     cx.notify();
                 });
             })
