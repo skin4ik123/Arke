@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::thumbs::Thumbnail;
 use gpui::{Context, RenderImage, Task};
@@ -18,6 +18,9 @@ use crate::platform::types::WindowRef;
 
 /// The icons' side as read, in physical pixels: sharp up to twice the 24 pixels they are drawn.
 const ICON_PX: u32 = 48;
+
+/// How long after a failed read a button's icon is asked for again.
+const ICON_RETRY: Duration = Duration::from_secs(30);
 
 /// How long windows coming and going are gathered before the list is read again.
 const RESCAN_PAUSE: Duration = Duration::from_millis(80);
@@ -71,6 +74,8 @@ pub(super) struct Tasks {
     pub(super) flashing: HashSet<WindowRef>,
     icons: HashMap<GroupKey, Arc<RenderImage>>,
     asked: HashSet<GroupKey>,
+    /// Buttons whose icon couldn't be read, and when: asked again after [`ICON_RETRY`].
+    icon_failed: HashMap<GroupKey, Instant>,
     pub(super) clock: ClockFace,
     /// The screens (their ids) a window in front covers whole.
     pub(super) covered: HashSet<isize>,
@@ -110,6 +115,7 @@ impl Tasks {
             flashing: HashSet::new(),
             icons: HashMap::new(),
             asked: HashSet::new(),
+            icon_failed: HashMap::new(),
             clock: shell_desk::clock_face(),
             covered: HashSet::new(),
             pins_read: false,
@@ -345,12 +351,18 @@ impl Tasks {
             .groups
             .iter()
             .filter(|g| !self.asked.contains(&g.key))
+            .filter(|g| {
+                self.icon_failed
+                    .get(&g.key)
+                    .is_none_or(|at| at.elapsed() >= ICON_RETRY)
+            })
             .filter_map(|g| Some((g.key.clone(), self.icon_source(g)?)))
             .collect();
         if wanted.is_empty() {
             return;
         }
         self.asked.extend(wanted.iter().map(|(key, _)| key.clone()));
+        let keys: Vec<GroupKey> = wanted.iter().map(|(key, _)| key.clone()).collect();
         let (tx, rx) = flume::bounded(1);
         crate::platform::spawn_thread("taskbar-icons", move || {
             if let Err(err) = crate::platform::sys::set_thread_background_priority() {
@@ -375,6 +387,16 @@ impl Tasks {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
+                // The ones not read (a slow or unplugged disk, a program being installed) are
+                // asked for again later.
+                for key in keys {
+                    if read.iter().any(|(k, _)| *k == key) {
+                        this.icon_failed.remove(&key);
+                    } else {
+                        this.asked.remove(&key);
+                        this.icon_failed.insert(key, Instant::now());
+                    }
+                }
                 this.icons.extend(read);
                 cx.notify();
             });
@@ -460,10 +482,20 @@ impl Tasks {
         self.pins_read = true;
         self.pins_seen = now;
         if self.pins != pins {
+            // A pin's icon is its shortcut's: read again for the pins that changed, the others
+            // keep theirs (no flicker of every pin for one pinned or unpinned).
+            let kept: HashSet<PathBuf> = pins
+                .iter()
+                .filter(|pin| self.pins.contains(pin))
+                .map(|pin| pin.link.clone())
+                .collect();
+            let stays = |key: &GroupKey| match key {
+                GroupKey::Pin(link) => kept.contains(link),
+                _ => true,
+            };
+            self.asked.retain(|key| stays(key));
+            self.icons.retain(|key, _| stays(key));
             self.pins = pins;
-            // A pin's icon is its shortcut's: read again with the new pins.
-            self.asked.retain(|key| !matches!(key, GroupKey::Pin(_)));
-            self.icons.retain(|key, _| !matches!(key, GroupKey::Pin(_)));
             self.regroup(cx);
         }
     }
