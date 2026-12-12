@@ -2874,6 +2874,17 @@ doc.not_saved:
   ru: "Файл не принял изменение (возможно, он открыт в другой программе или только для чтения)."
   fr: "Le fichier n’a pas accepté la modification (il est peut-être ouvert dans un autre programme ou en lecture seule)."
   ko: "파일에 변경 내용을 저장하지 못했습니다(다른 프로그램에서 열려 있거나 읽기 전용일 수 있음)."
+windows.security_page:
+  en: "Security"
+  zh-TW: "安全性"
+  zh-CN: "安全"
+  de: "Sicherheit"
+  es: "Seguridad"
+  pt-BR: "Segurança"
+  ja: "セキュリティ"
+  ru: "Безопасность"
+  fr: "Sécurité"
+  ko: "보안"
 props.security:
   en: Security…
   zh-TW: 安全性…

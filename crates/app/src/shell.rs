@@ -611,19 +611,8 @@ pub(crate) enum KnownFolder {
 /// What Windows calls the Security page of Properties in the language it shows its own texts in
 /// (`locale`, one of Arke's, as `platform::sys::system_display_locale` gives it): the page is asked
 /// for by that name. English where Arke doesn't know the language.
-pub(crate) fn security_page_name(locale: Option<&str>) -> &'static str {
-    match locale {
-        Some("ru") => "Безопасность",
-        Some("de") => "Sicherheit",
-        Some("fr") => "Sécurité",
-        Some("es") => "Seguridad",
-        Some("pt-BR") => "Segurança",
-        Some("ja") => "セキュリティ",
-        Some("ko") => "보안",
-        Some("zh-CN") => "安全",
-        Some("zh-TW") => "安全性",
-        _ => "Security",
-    }
+pub(crate) fn security_page_name(locale: Option<&str>) -> String {
+    rust_i18n::t!("windows.security_page", locale = locale.unwrap_or("en")).into_owned()
 }
 
 /// The operation that redoes `op` once its undo `undo` has run: it replays what actually completed
