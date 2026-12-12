@@ -82,7 +82,7 @@ const OWN_ANNOUNCE_MS: i64 = 3000;
 static ICON_PLACES: Mutex<Option<HashMap<TrayIconId, ScreenRect>>> = Mutex::new(None);
 
 /// The property that marks the taskbar's own `Shell_TrayWnd`, so it is never taken for Windows'.
-const OWN_MARK: PCWSTR = w!("ArkeTaskbarTray");
+const OWN_MARK: PCWSTR = w!("ProstorTaskbarTray");
 
 /// What a program asks of the notification area (`SHELLTRAYDATA`, laid out as 32-bit for every
 /// program).

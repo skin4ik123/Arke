@@ -4,9 +4,13 @@
 
 pub(crate) use arke_platform::http::HttpError;
 
-/// What Arke's requests call themselves (the User-Agent): `Arke/<version>`.
+/// What Prostor's requests call themselves (the User-Agent): `Prostor/<version>`.
 fn user_agent() -> String {
-    format!("Arke/{}", crate::build_info::VERSION)
+    format!(
+        "{}/{}",
+        arke_core::product::NAME,
+        crate::build_info::VERSION
+    )
 }
 
 // Where Arke isn't ported: every request fails.

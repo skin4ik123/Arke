@@ -344,7 +344,7 @@ fn run_hook(events: flume::Sender<TaskEvent>) -> windows::core::Result<()> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class,
-            w!("Arke taskbar windows"),
+            w!("Prostor taskbar windows"),
             WS_POPUP,
             0,
             0,

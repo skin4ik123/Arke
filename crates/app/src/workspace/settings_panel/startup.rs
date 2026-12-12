@@ -57,9 +57,12 @@ pub(super) fn keep_running(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
         }),
         switch("keep-running", p.s.keep_running, |st| {
             st.keep_running = !st.keep_running;
-            // Taking over Explorer only works while Arke stays in the background.
+            // Taking over Explorer, the desktop and the taskbar only work while Prostor stays
+            // in the background.
             if !st.keep_running {
                 st.open_folders_in_arke = false;
+                st.own_desktop = false;
+                st.own_taskbar = false;
             }
         }),
     )

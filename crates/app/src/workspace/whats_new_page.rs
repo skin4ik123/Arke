@@ -919,9 +919,10 @@ impl Render for WhatsNewPage {
         .size_full();
         let (title, subtitle) = self.heading();
         let sections = self.sections_shown(cx);
+        // This build's own sources (Prostor's branch), not upstream's.
         let changelog = format!(
-            "{}/blob/main/{}",
-            build_info::UPSTREAM_URL,
+            "{}/{}",
+            build_info::SOURCE_URL.replacen("/tree/", "/blob/", 1),
             whats_new::changelog_file(whats_new::notes_lang())
         );
         // Tab brings the control it moves to into view in this page's scroll.

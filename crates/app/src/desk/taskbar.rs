@@ -714,6 +714,12 @@ impl Bar {
             Act::Quit(at) if at.elapsed() < QUIT_PAUSE => return,
             _ => {}
         }
+        // Acts that open nothing give the keyboard back to the window that had it.
+        if matches!(act, Act::Copy(_) | Act::TogglePin(_))
+            && let Some(window) = self.list.as_ref().and_then(|l| l.keyboard_from)
+        {
+            shell_desk::bring_forward(window);
+        }
         self.close_list(cx);
         match act {
             Act::Bring(window) => shell_desk::bring_forward(window),

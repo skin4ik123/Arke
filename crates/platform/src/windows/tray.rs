@@ -105,7 +105,7 @@ pub fn set_visible(visible: bool) -> bool {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("ArkeTray"),
-            w!("Arke"),
+            w!("Prostor"),
             WINDOW_STYLE(0),
             0,
             0,

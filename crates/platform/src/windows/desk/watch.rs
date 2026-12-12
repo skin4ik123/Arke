@@ -83,7 +83,7 @@ fn run(changes: flume::Sender<DeskChange>) -> windows::core::Result<()> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class,
-            w!("Arke desktop changes"),
+            w!("Prostor desktop changes"),
             WS_POPUP,
             0,
             0,
