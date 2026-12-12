@@ -15,7 +15,9 @@
 mod catalog;
 mod find;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::a11y::A11yExt as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -56,6 +58,8 @@ const GAP: f32 = 12.;
 /// How many programs are at hand, in rows of [`AT_HAND_ROW`].
 const AT_HAND: usize = 12;
 const AT_HAND_ROW: usize = 6;
+/// How many programs can be pinned in Prostor's Start.
+const MAX_PINS: usize = 24;
 
 /// Whether `target` is File Explorer's entry in Start (`shell:AppsFolder\Microsoft.Windows.Explorer`).
 fn is_file_explorer(target: &str) -> bool {
@@ -517,7 +521,8 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The programs at hand: the ones started from here most, then the usual ones.
+    /// The programs at hand: the pinned ones in their order, then the ones started from here
+    /// most, then the usual ones.
     fn at_hand(&self, cx: &App) -> Vec<(String, String)> {
         let catalog = self.catalog.read(cx);
         let name_of = |target: &str| {
@@ -527,16 +532,29 @@ impl Launcher {
                 .find(|a| a.target() == target)
                 .map(|a| a.name.clone())
         };
+        let pins = pins(cx);
+        let mut picked: Vec<(String, String)> = pins
+            .iter()
+            .filter_map(|target| {
+                Some((
+                    name_of(target).or_else(|| pin_name(target))?,
+                    target.clone(),
+                ))
+            })
+            .collect();
+        let room = AT_HAND.max(picked.len());
         // All of the history, most used first: folders and documents in it don't count, so
         // they mustn't take the places of the programs before the filter.
-        let mut picked: Vec<(String, String)> = catalog
-            .most_used(usize::MAX)
-            .into_iter()
-            .filter_map(|target| Some((name_of(&target)?, target)))
-            .take(AT_HAND)
-            .collect();
+        picked.extend(
+            catalog
+                .most_used(usize::MAX)
+                .into_iter()
+                .filter(|target| !pins.contains(target))
+                .filter_map(|target| Some((name_of(&target)?, target)))
+                .take(room.saturating_sub(picked.len())),
+        );
         for part in USUAL {
-            if picked.len() >= AT_HAND {
+            if picked.len() >= room {
                 break;
             }
             if let Some(app) = catalog
@@ -1147,6 +1165,86 @@ impl Command {
 }
 
 /// Arke's settings, once loaded.
+/// The programs pinned in Prostor's Start, in order.
+fn pins(cx: &App) -> Vec<String> {
+    settings_of(cx).map_or_else(Vec::new, |s| s.start_pins.clone())
+}
+
+/// Whether `target` is pinned in Prostor's Start.
+fn is_pinned(target: &str, cx: &App) -> bool {
+    settings_of(cx).is_some_and(|s| s.start_pins.iter().any(|p| p == target))
+}
+
+/// Pins `target` in Prostor's Start (at the end), or unpins it.
+fn toggle_pin(target: &str, cx: &mut App) {
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    let target = target.to_owned();
+    store.update(cx, |store, cx| {
+        store.update(
+            |s| {
+                if let Some(at) = s.start_pins.iter().position(|p| *p == target) {
+                    s.start_pins.remove(at);
+                } else if s.start_pins.len() < MAX_PINS {
+                    s.start_pins.push(target);
+                }
+            },
+            cx,
+        );
+    });
+}
+
+/// A pin the catalog has no program for: a file's name without its extension (a program pinned
+/// by its path); `None` for anything else (an app no longer installed).
+fn pin_name(target: &str) -> Option<String> {
+    let path = Path::new(target);
+    path.is_absolute()
+        .then(|| path.file_stem())
+        .flatten()
+        .map(|s| s.to_string_lossy().into_owned())
+}
+
+/// The pin button over a program (shown while the pointer is on it): pins it in Prostor's
+/// Start or unpins it.
+fn pin_button(
+    id: (&'static str, usize),
+    target: String,
+    group: SharedString,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let pinned = is_pinned(&target, cx);
+    let label = if pinned {
+        t!("launcher.unpin")
+    } else {
+        t!("launcher.pin")
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .p(theme::s_4())
+        .rounded(theme::r_4())
+        .invisible()
+        .group_hover(group, gpui::Styled::visible)
+        .hover(|s| s.bg(theme::wash()))
+        .a11y(gpui::Role::Button, label.to_string())
+        .child(crate::assets::tinted(
+            Icon::Pin,
+            theme::scaled_px(14.),
+            if pinned {
+                theme::signal()
+            } else {
+                theme::text_muted()
+            },
+        ))
+        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            toggle_pin(&target, cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
 fn settings_of(cx: &App) -> Option<&crate::settings::Settings> {
     crate::settings::SettingsStore::try_global(cx).map(|store| &store.read(cx).settings)
 }
@@ -1263,9 +1361,19 @@ impl Launcher {
                 detail,
                 picture,
                 highlights,
-                ..
+                action,
             } => {
                 let on = lit_row == Some(ix);
+                let group = SharedString::from(format!("launcher-row-{ix}"));
+                let pin = match action {
+                    Action::Open(target) if !target.is_empty() => Some(pin_button(
+                        ("launcher-row-pin", ix),
+                        target.clone(),
+                        group.clone(),
+                        cx,
+                    )),
+                    _ => None,
+                };
                 let mark = HighlightStyle {
                     color: Some(theme::signal().into()),
                     font_weight: Some(theme::FW_STRONG),
@@ -1278,6 +1386,7 @@ impl Launcher {
                     .collect();
                 div()
                     .id(("launcher-row", ix))
+                    .group(group)
                     .mx(theme::s_8())
                     .px(theme::s_8())
                     .py(theme::s_6())
@@ -1308,6 +1417,7 @@ impl Launcher {
                                     .child(detail)
                             })),
                     )
+                    .children(pin)
                     .when(on, |d| {
                         d.child(
                             div()
@@ -1354,9 +1464,19 @@ impl Launcher {
                             .iter()
                             .enumerate()
                             .map(|(c, (name, target, picture))| {
+                                let ix = r * AT_HAND_ROW + c;
+                                let group = SharedString::from(format!("launcher-tile-{ix}"));
+                                let pin = pin_button(
+                                    ("launcher-tile-pin", ix),
+                                    target.clone(),
+                                    group.clone(),
+                                    cx,
+                                );
                                 let target = target.clone();
                                 div()
-                                    .id(("launcher-tile", r * AT_HAND_ROW + c))
+                                    .id(("launcher-tile", ix))
+                                    .group(group)
+                                    .relative()
                                     .w(theme::scaled_px(100.))
                                     .py(theme::s_8())
                                     .flex()
@@ -1376,6 +1496,7 @@ impl Launcher {
                                             .line_clamp(2)
                                             .child(name.clone()),
                                     )
+                                    .child(div().absolute().top_0().right_0().child(pin))
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
                                             this.run(

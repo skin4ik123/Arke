@@ -856,6 +856,9 @@ pub(crate) struct Settings {
     /// (Prostor's look). The known folders that would be the default tiles start the list
     /// ([`Settings::settle_favorites_list`]), and a new pin goes to its end.
     pub(crate) favorites_list: bool,
+    /// Programs pinned in Prostor's Start (the launcher), first among "At hand", in order: their
+    /// targets as the launcher opens them (an app's `shell:AppsFolder` id or a file's path).
+    pub(crate) start_pins: Vec<String>,
     /// The version of Prostor's own window layout applied to these settings once
     /// ([`Settings::prostor_layout_once`]); 0 for none yet.
     pub(crate) prostor_layout: u32,
@@ -1223,6 +1226,7 @@ impl Default for Settings {
             quick_access_seen: None,
             recycle_pinned: true,
             favorites_list: false,
+            start_pins: Vec::new(),
             windows_icons: false,
             prostor_layout: 0,
             recent: Vec::new(),

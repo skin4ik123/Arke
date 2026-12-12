@@ -2961,6 +2961,28 @@ launcher.index_building:
   ru: "Список файлов составляется — файлы скоро появятся здесь"
   fr: "La liste des fichiers est en cours : ils apparaîtront ici dans un instant"
   ko: "파일 목록을 만드는 중입니다. 곧 여기에 표시됩니다"
+launcher.pin:
+  en: "Pin to Start"
+  zh-TW: "釘選到 [開始]"
+  zh-CN: "固定到“开始”"
+  de: An „Start“ anheften
+  es: Anclar a Inicio
+  pt-BR: Fixar em Iniciar
+  ja: スタートにピン留めする
+  ru: "Закрепить в «Пуске»"
+  fr: "Épingler à l’écran de démarrage"
+  ko: "시작 화면에 고정"
+launcher.unpin:
+  en: "Unpin from Start"
+  zh-TW: "從 [開始] 取消釘選"
+  zh-CN: "从“开始”取消固定"
+  de: Von „Start“ lösen
+  es: Desanclar de Inicio
+  pt-BR: Desafixar de Iniciar
+  ja: スタートからピン留めを外す
+  ru: "Открепить от «Пуска»"
+  fr: "Détacher de l’écran de démarrage"
+  ko: "시작 화면에서 제거"
 launcher.enter:
   en: "Enter"
   zh-TW: "Enter"
