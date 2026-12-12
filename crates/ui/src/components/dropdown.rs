@@ -147,7 +147,7 @@ pub fn step(at: usize, count: usize, key: &str) -> Option<usize> {
 
 /// One option of a [`Dropdown`]: a check in the accent on the chosen one (in bold), a light wash
 /// under the pointer, the strong one on the row the arrow keys are on and while pressed. Rows are
-/// a menu's height ([`theme::h_ctl_md`]), inset from the list's sides with a menu row's corners.
+/// a menu's height ([`theme::h_menu_row`]), inset from the list's sides with a menu row's corners.
 ///
 /// Screen readers read it as an option named `label`, selected when chosen, with its place in the
 /// list.
@@ -263,7 +263,7 @@ impl RenderOnce for DropdownOption {
             .when(focused, StatefulInteractiveElement::aria_active_descendant)
             // A fixed height, so a long list scrolls by whole rows.
             .flex_none()
-            .h(theme::h_ctl_md())
+            .h(theme::h_menu_row())
             .mx(theme::menu_inset())
             .pl(theme::s_8())
             .pr(theme::s_16())
@@ -365,7 +365,7 @@ mod tests {
         let cx = open(cx, list(&count));
         for id in ["theme-light", "theme-dark"] {
             let h = cx.debug_bounds(id).unwrap().size.height;
-            assert!(f32::from(h - theme::h_ctl_md()).abs() < 0.5, "{id}: {h:?}");
+            assert!(f32::from(h - theme::h_menu_row()).abs() < 0.5, "{id}: {h:?}");
         }
     }
 

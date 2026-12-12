@@ -27,6 +27,9 @@ use crate::platform::desk::{self as shell_desk, SortBy, ViewSwitch};
 use crate::shell::{ShellMenu, ShellMenuEntry};
 use crate::theme::{self, UiFont as _};
 
+/// A button of the menu's strip (Cut, Copy, Rename...), in logical pixels.
+const STRIP_BUTTON_W: f32 = 64.;
+
 /// The next menu's number.
 static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -563,6 +566,25 @@ impl Desk {
         menu.pointer_moved
     }
 
+    /// Nothing of `level` lit (the pointer went to the button strip).
+    fn unlight(&mut self, level: usize, cx: &mut Context<Self>) {
+        if let Some(slot) = self.menu.as_mut().and_then(|m| m.lit.get_mut(level))
+            && slot.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
+    /// Row `ix` of `level` unlit when the pointer left it, if it is the one lit.
+    fn unlight_row(&mut self, level: usize, ix: usize, cx: &mut Context<Self>) {
+        if let Some(slot) = self.menu.as_mut().and_then(|m| m.lit.get_mut(level))
+            && *slot == Some(ix)
+        {
+            *slot = None;
+            cx.notify();
+        }
+    }
+
     /// The pointer rests on row `ix` of `level`: it lights; a submenu opens after a pause, a
     /// deeper one closes.
     fn rest_on(&mut self, level: usize, ix: usize, cx: &mut Context<Self>) {
@@ -885,7 +907,7 @@ impl Desk {
                 .bg(theme::overlay())
                 .shadow(theme::elev_menu())
                 .ui_font()
-                .text_size(theme::fs_14())
+                .text_size(theme::fs_13())
                 .text_color(theme::text())
                 .child(
                     div()
@@ -939,6 +961,9 @@ impl Desk {
                         let at = crate::popup::to_screen(window, window.mouse_position());
                         if *hovered && this.pointer_moved_since_open(at) {
                             this.rest_on(level, ix, cx);
+                        } else if !*hovered {
+                            // Left for no other row (the strip, outside): it doesn't stay lit.
+                            this.unlight_row(level, ix, cx);
                         }
                     }))
                     .on_click(crate::popup::listener_in(
@@ -1012,26 +1037,35 @@ impl Desk {
                     .enumerate()
                     .map(|(ix, (glyph, label, act))| {
                         let enabled = act.is_some();
+                        // As wide as a label needs, not the menu's width: one button alone
+                        // (the Recycle Bin's Rename) stays a button.
                         div()
                             .id(("desk-menu-action", ix))
-                            .flex_1()
+                            .w(theme::scaled_px(STRIP_BUTTON_W))
+                            .flex_none()
                             .flex()
                             .flex_col()
                             .items_center()
                             .gap(theme::s_2())
-                            .py(theme::s_6())
+                            .py(theme::s_4())
                             .rounded(theme::r_8())
-                            .text_size(theme::fs_12())
+                            .text_size(theme::fs_11())
                             .text_color(if enabled {
                                 theme::text_muted()
                             } else {
                                 theme::text_disabled()
                             })
                             .when(enabled, |d| d.hover(|s| s.bg(theme::wash())))
+                            // On the strip no row is the one in hand any more.
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.unlight(0, cx);
+                                }
+                            }))
                             .child(
                                 gpui::svg()
                                     .path(glyph.path())
-                                    .size(theme::icon_lg())
+                                    .size(theme::icon())
                                     .text_color(if enabled {
                                         if glyph == Icon::Trash {
                                             theme::danger()

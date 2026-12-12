@@ -210,7 +210,7 @@ impl MenuRow {
                 shortcut.clone(),
                 StatefulInteractiveElement::aria_keyshortcuts,
             )
-            .h(theme::h_ctl_md())
+            .h(theme::h_menu_row())
             .mx(theme::menu_inset())
             .px(theme::s_8())
             .flex()

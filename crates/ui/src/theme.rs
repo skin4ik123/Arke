@@ -214,8 +214,10 @@ scaled!(h_ctl, 32.);
 scaled!(h_ctl_sm, 26.);
 // Extra-small controls: subtle (ghost) buttons, 24 px icon buttons.
 scaled!(h_ctl_xs, 24.);
-// Controls inside popovers: segments, filter buttons, menu rows.
+// Controls inside popovers: segments, filter buttons.
 scaled!(h_ctl_md, 30.);
+// Menu rows: as tight as Windows 11's menus, which hold many rows (the shell's own items too).
+scaled!(h_menu_row, 28.);
 // Frame top bar.
 scaled!(h_bar, 48.);
 // Context bar.
