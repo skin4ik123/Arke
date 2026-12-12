@@ -550,6 +550,10 @@ struct Desk {
     /// Each screen's picture size (physical pixels), for the placings that draw it at its own
     /// size (Center, Tile); in the order of `wallpaper.screens`.
     picture_sizes: Vec<Option<(u32, u32)>>,
+    /// Each screen's picture made only as big as it is drawn (`wallpaper::scaled_pictures`).
+    pictures: Vec<Option<Arc<RenderImage>>>,
+    /// Making them.
+    making_pictures: Option<gpui::Task<()>>,
     /// The items' icons by parsing name; missing until read.
     icons: HashMap<String, Arc<RenderImage>>,
     /// The icons' pixels and their files' modified times, for the cache (`desk/cache.rs`).
@@ -615,6 +619,8 @@ impl Desk {
             me,
             drop_spots: Vec::new(),
             picture_sizes: vec![None; wallpaper.screens.len()],
+            pictures: Vec::new(),
+            making_pictures: None,
             icons,
             icon_px,
             layout,
@@ -644,6 +650,7 @@ impl Desk {
         };
         this.reload(cx);
         this.read_picture_sizes(cx);
+        this.make_pictures(cx);
         // GPUI may still place and show the window as a top-level one after building it; lay it
         // back into the view once that is done.
         cx.spawn(async move |_, cx| {
@@ -753,6 +760,23 @@ impl Desk {
         }));
     }
 
+    /// Makes the wallpaper's pictures only as big as they are drawn, off the UI thread (a newer
+    /// wallpaper replaces the one being made).
+    fn make_pictures(&mut self, cx: &mut Context<Self>) {
+        let wallpaper = self.wallpaper.clone();
+        let made = cx
+            .background_executor()
+            .spawn(async move { wallpaper::scaled_pictures(&wallpaper) });
+        self.making_pictures = Some(cx.spawn(async move |this, cx| {
+            let pictures = made.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pictures = pictures;
+                this.making_pictures = None;
+                cx.notify();
+            });
+        }));
+    }
+
     /// Reads the pictures' sizes off the UI thread, for Center and Tile.
     fn read_picture_sizes(&self, cx: &mut Context<Self>) {
         if !matches!(
@@ -799,6 +823,7 @@ impl Desk {
             self.wallpaper = shell_desk::wallpaper().unwrap_or_default();
             self.picture_sizes = vec![None; self.wallpaper.screens.len()];
             self.read_picture_sizes(cx);
+            self.make_pictures(cx);
         }
         if changes
             .iter()
@@ -1367,6 +1392,7 @@ impl Render for Desk {
         let wallpaper = wallpaper::Placed {
             wallpaper: &self.wallpaper,
             natural: &self.picture_sizes,
+            scaled: &self.pictures,
             origin: self.origin,
             scale,
         }
