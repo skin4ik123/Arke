@@ -30,7 +30,7 @@ pub fn filter_entries(entries: &[Entry], query: &str) -> Option<Vec<Entry>> {
 }
 
 fn filter_entries_as_typed(entries: &[Entry], query: &str) -> Vec<Entry> {
-    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let pattern = Pattern::parse(&plain_yo(query), CaseMatching::Ignore, Normalization::Smart);
     let mut matcher = Matcher::default();
     let mut buf = Vec::new();
     entries
@@ -41,35 +41,72 @@ fn filter_entries_as_typed(entries: &[Entry], query: &str) -> Vec<Entry> {
 }
 
 /// Whether `pattern` matches a listed name, as typed or by its pinyin (#217; only names with Han
-/// characters that don't match as typed are spelled).
+/// characters that don't match as typed are spelled). Ё counts as Е, as Russian is mostly typed
+/// ([`plain_yo`] the pattern's text too).
 fn name_matches(pattern: &Pattern, name: &str, matcher: &mut Matcher, buf: &mut Vec<char>) -> bool {
-    crate::pinyin::name_score(pattern, name, matcher, buf).is_some()
+    crate::pinyin::name_score(pattern, &plain_yo(name), matcher, buf).is_some()
+}
+
+/// `text` with Ё and ё as Е and е: «отчет» finds «отчёт» and the other way round.
+pub(crate) fn plain_yo(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains(['ё', 'Ё']) {
+        std::borrow::Cow::Owned(text.replace('ё', "е").replace('Ё', "Е"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
 }
 
 /// Like [`filter_entries`], but with the search box syntax ([`Query`]): filters (`ext:`, `size:`,
 /// `dm:`, `type:`...) narrow the list first, then the name text matches fuzzily. Content search is
 /// not done here (it reads files; see [`crate::content`]), but folders drop out when it is on.
 /// `None` when the query is empty, meaning "no filter".
+///
+/// As a search does (#396): names that have the text as typed are listed when there are any;
+/// only when none does, the fuzzy matches are (`rprt` finds report, but `480` doesn't list every
+/// name with a 4, an 8 and a 0 in it beside the ones with "480", #1364). When nothing matches, the
+/// text as the other keyboard layout would have typed it is tried ("jnxtn" finds «отчёт»).
 pub fn filter_by_query(entries: &[Entry], query: &Query) -> Option<Vec<Entry>> {
     if query.is_empty() && query.content.is_none() {
         return None;
     }
-    let pattern = (!query.text.trim().is_empty())
-        .then(|| Pattern::parse(&query.text, CaseMatching::Ignore, Normalization::Smart));
+    let text = query.text.trim();
+    if text.is_empty() {
+        return Some(filter_with(entries, query, None));
+    }
+    let found = filter_named(entries, query, text);
+    if found.is_empty()
+        && let Some(other) = crate::layout::other_layout(text)
+    {
+        return Some(filter_named(entries, query, &other));
+    }
+    Some(found)
+}
+
+/// The entries `query`'s filters accept whose name matches `text`: as typed when any does, else
+/// fuzzily (unless `query` asks for one of them only).
+fn filter_named(entries: &[Entry], query: &Query, text: &str) -> Vec<Entry> {
+    use crate::index_query::{NameMatch, exact_text};
+    let parse =
+        |text: &str| Pattern::parse(&plain_yo(text), CaseMatching::Ignore, Normalization::Smart);
+    if query.names != NameMatch::Similar {
+        let exact = filter_with(entries, query, Some(&parse(&exact_text(text))));
+        if !exact.is_empty() || query.names == NameMatch::Exact {
+            return exact;
+        }
+    }
+    filter_with(entries, query, Some(&parse(text)))
+}
+
+/// The entries `query`'s filters accept whose name `pattern` matches (any, without one).
+fn filter_with(entries: &[Entry], query: &Query, pattern: Option<&Pattern>) -> Vec<Entry> {
     let mut matcher = Matcher::default();
     let mut buf = Vec::new();
-    Some(
-        entries
-            .iter()
-            .filter(|e| entry_accepted(query, e))
-            .filter(|e| {
-                pattern
-                    .as_ref()
-                    .is_none_or(|p| name_matches(p, e.shown_name(), &mut matcher, &mut buf))
-            })
-            .cloned()
-            .collect(),
-    )
+    entries
+        .iter()
+        .filter(|e| entry_accepted(query, e))
+        .filter(|e| pattern.is_none_or(|p| name_matches(p, e.shown_name(), &mut matcher, &mut buf)))
+        .cloned()
+        .collect()
 }
 
 /// Whether an entry passes the query's filters (not the name text).
@@ -166,8 +203,12 @@ pub fn rank_paths(candidates: &[String], query: &str) -> Vec<PathMatch> {
         .enumerate()
         .filter_map(|(index, text)| {
             indices.clear();
-            let score =
-                pattern.indices(Utf32Str::new(text, &mut buf), &mut matcher, &mut indices)?;
+            // Ё as Е keeps every character where it was: the highlights fit `text`.
+            let score = pattern.indices(
+                Utf32Str::new(&plain_yo(text), &mut buf),
+                &mut matcher,
+                &mut indices,
+            )?;
             Some((
                 score,
                 PathMatch {
@@ -212,7 +253,7 @@ fn rank_names_as_typed(candidates: &[String], query: &str) -> Vec<NameMatch> {
     if query.trim().is_empty() {
         return Vec::new();
     }
-    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let pattern = Pattern::parse(&plain_yo(query), CaseMatching::Ignore, Normalization::Smart);
     let mut config = nucleo::Config::DEFAULT;
     config.prefer_prefix = true;
     let mut matcher = Matcher::new(config);
@@ -561,6 +602,40 @@ mod tests {
             names(&filter_by_query(&list, &q("TRIP size:>1mb")).unwrap()),
             ["trip.jpg"]
         );
+    }
+
+    /// Names with the text as typed come alone when there are any (#1364); fuzzy ones only
+    /// when none has it; the other layout when nothing matches; wildcards as in File Explorer.
+    #[test]
+    fn typed_text_first_then_fuzzy_then_the_other_layout() {
+        use crate::index_query::Clock;
+        let list: Vec<Entry> = [
+            "Show.S01E02.480p.mkv",
+            "Show.S04E08.2020.mkv",
+            "report.docx",
+            "отчёт.docx",
+        ]
+        .iter()
+        .map(|n| Entry::new(*n, EntryKind::File, 0, None, 0))
+        .collect();
+        let q = |s: &str| Query::parse(s, Clock::default());
+        let found = |s: &str| -> Vec<String> {
+            names(&filter_by_query(&list, &q(s)).unwrap())
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(found("480"), ["Show.S01E02.480p.mkv"]);
+        assert_eq!(
+            found("rprt"),
+            ["report.docx"],
+            "fuzzy when nothing has it as typed"
+        );
+        assert_eq!(found("jnxtn"), ["отчёт.docx"], "the other layout, Е for Ё");
+        assert_eq!(found("отчёт"), ["отчёт.docx"]);
+        assert_eq!(found("show*480*"), ["Show.S01E02.480p.mkv"]);
+        assert_eq!(found("*.*").len(), 4);
+        assert!(found("zzz").is_empty());
     }
 
     /// A Scoop cache file is found by the product's name as typed, capitals and all.

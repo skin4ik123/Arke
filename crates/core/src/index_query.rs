@@ -6,6 +6,7 @@
 //! | `'report` | as typed only (no similar results) |
 //! | `docs\report` | last segment matches the name, the rest the containing folder |
 //! | `ext:pdf`, `ext:pdf;docx`, `*.pdf` | extension |
+//! | `report*`, `?.txt`, `*.*` | name by wildcards, as in File Explorer: `*` any run of characters, `?` one; `*` and `*.*` everything |
 //! | `size:>10mb`, `size:<1kb`, `size:1mb..10mb`, `size:large` | size (files only); `empty` `tiny` `small` `medium` `large` `huge` `gigantic` as in Everything |
 //! | `dm:today`, `dm:yesterday`, `dm:thisweek`, `dm:thismonth`, `dm:thisyear` | modified date (local time; UI-language words also work, see `locales/core.yml`) |
 //! | `dm:7d`, `dm:24h`, `dm:2w` | last N days / hours / weeks |
@@ -144,6 +145,8 @@ pub struct Query {
     pub text: String,
     /// Extensions, lowercase without the dot.
     pub ext: Vec<String>,
+    /// Name patterns with `*` and `?` (lowercase); a name must match them all.
+    pub globs: Vec<String>,
     /// Size range in bytes, inclusive.
     pub size: Option<(u64, u64)>,
     /// Modified time [start, end) in Unix seconds.
@@ -198,6 +201,7 @@ impl Query {
     /// (`content:`) is not one of them; see [`Self::content_needle`].
     pub const fn has_filters(&self) -> bool {
         !self.ext.is_empty()
+            || !self.globs.is_empty()
             || self.size.is_some()
             || self.modified.is_some()
             || self.kind.is_some()
@@ -217,6 +221,7 @@ impl Query {
     /// Same filters and content text (everything except the name text).
     pub fn same_filters(&self, other: &Self) -> bool {
         self.ext == other.ext
+            && self.globs == other.globs
             && self.size == other.size
             && self.modified == other.modified
             && self.kind == other.kind
@@ -238,6 +243,12 @@ impl Query {
                 _ => return false,
             };
             if !self.ext.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+                return false;
+            }
+        }
+        if !self.globs.is_empty() {
+            let name = name.to_lowercase();
+            if !self.globs.iter().all(|glob| wildcard_match(glob, &name)) {
                 return false;
             }
         }
@@ -265,6 +276,11 @@ impl Query {
             && !ext.contains(['*', '?', '.', '\\', '/'])
         {
             self.ext.push(ext.to_lowercase());
+            return true;
+        }
+        // report*, ?.txt, *.*: a name by wildcards (not a path, not a filter's value).
+        if token.contains(['*', '?']) && !token.contains([':', '\\', '/']) {
+            self.globs.push(token.to_lowercase());
             return true;
         }
         let Some((key, value)) = token.split_once(':') else {
@@ -802,6 +818,40 @@ pub fn exact_text(text: &str) -> String {
     terms.join(" ")
 }
 
+/// Whether `name` matches `glob` as File Explorer's search does: `*` any run of characters, `?`
+/// any one, the rest as written (both already lowercase). `*` and `*.*` match every name.
+pub fn wildcard_match(glob: &str, name: &str) -> bool {
+    if glob == "*" || glob == "*.*" {
+        return true;
+    }
+    let glob: Vec<char> = glob.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    // Greedy with backtracking to the last `*`: linear for the usual patterns.
+    let (mut g, mut n) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        match glob.get(g) {
+            Some('*') => {
+                star = Some((g, n));
+                g += 1;
+            }
+            Some(&c) if c == '?' || c == name[n] => {
+                g += 1;
+                n += 1;
+            }
+            _ => match star {
+                Some((at, from)) => {
+                    g = at + 1;
+                    n = from + 1;
+                    star = Some((at, from + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    glob[g..].iter().all(|&c| c == '*')
+}
+
 /// Name text for fuzzy matching ([`NameMatch::Any`] and [`NameMatch::Similar`]): plain ASCII
 /// terms of 1-2 chars match as substrings (like Everything). Fuzzy matching that short hits
 /// almost every name (`ca` matches anything with c then a, over a million names on C:), which is
@@ -839,6 +889,46 @@ pub fn has_filter_syntax(input: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wildcards_match_names_as_in_file_explorer() {
+        for (glob, name, yes) in [
+            ("*", "anything", true),
+            ("*.*", "no dot", true),
+            ("report*", "report 2026.docx", true),
+            ("report*", "my report.docx", false),
+            ("*480*", "show.s01e02.480p.mkv", true),
+            ("*480*", "show.s04e08.2020.mkv", false),
+            ("?.txt", "a.txt", true),
+            ("?.txt", "ab.txt", false),
+            ("a*b*c", "axxbyyc", true),
+            ("a*b*c", "axxbyy", false),
+            ("отчёт*", "отчёт за май.xlsx", true),
+        ] {
+            assert_eq!(wildcard_match(glob, name), yes, "{glob} {name}");
+        }
+    }
+
+    #[test]
+    fn wildcard_terms_filter_names_and_star_dot_star_lists_everything() {
+        let q = Query::parse("*.*", Clock::default());
+        assert_eq!(
+            (q.text.as_str(), q.globs.as_slice()),
+            ("", ["*.*".to_owned()].as_slice())
+        );
+        assert!(q.has_filters() && !q.is_empty());
+        assert!(q.accepts("README", false, 1, 1) && q.accepts("src", true, 0, 0));
+        let q = Query::parse("Report* notes", Clock::default());
+        assert_eq!(q.text, "notes");
+        assert!(q.accepts("report-may.txt", false, 1, 1));
+        assert!(!q.accepts("may report.txt", false, 1, 1));
+        // *.pdf stays the extension filter; a filter's value keeps its own syntax.
+        let q = Query::parse("*.pdf", Clock::default());
+        assert_eq!(
+            (q.ext.as_slice(), q.globs.len()),
+            (["pdf".to_owned()].as_slice(), 0)
+        );
+    }
 
     const OFFSET: i64 = 8 * 3600;
 
