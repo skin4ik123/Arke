@@ -11,6 +11,7 @@
 pub mod apps;
 pub mod bar;
 pub mod clock;
+pub mod drop;
 pub mod pins;
 pub mod previews;
 pub mod screens;
@@ -30,7 +31,6 @@ use windows::Win32::Storage::EnhancedStorage::{
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider,
 };
-use windows::Win32::System::Ole::RevokeDragDrop;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
 use windows::Win32::System::SystemServices::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::System::Variant::VARIANT;
@@ -229,11 +229,9 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
         return false;
     }
     keep_menus_here(child);
-    // Files dragged in from other programs go to the shell's desktop view right under this
-    // window, which takes them as it always does: OLE looks for a drop target up the parents of a
-    // window that has none. Fails harmlessly when it was revoked already.
-    // SAFETY: this process's own window, on the thread that registered it.
-    let _ = unsafe { RevokeDragDrop(child) };
+    // Files dragged in from other programs: this window takes them and hands them to the shell
+    // (`drop.rs`); the shell's own target is on its icon list, a sibling OLE never reaches.
+    drop::take_drops(window);
     pop_list_tooltip(parent);
     let Some((width, height)) = client_size(view) else {
         return false;

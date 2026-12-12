@@ -499,6 +499,8 @@ struct Desk {
     /// The shell's desktop view this window lies in, and this window.
     view: WindowRef,
     me: Option<WindowRef>,
+    /// Where items that take drops are, as last told to the drop target (`platform::desk::drop`).
+    drop_spots: Vec<((i32, i32, i32, i32), String)>,
     layout: DeskLayout,
     wallpaper: Wallpaper,
     /// Each screen's picture size (physical pixels), for the placings that draw it at its own
@@ -567,6 +569,7 @@ impl Desk {
             scale,
             view,
             me,
+            drop_spots: Vec::new(),
             picture_sizes: vec![None; wallpaper.screens.len()],
             icons,
             icon_px,
@@ -923,6 +926,33 @@ impl Desk {
         self.focus.is_focused(window) && self.me.is_some_and(shell_desk::has_keyboard)
     }
 
+    /// Tells the drop target where the items that take files are (folders, the Recycle Bin,
+    /// programs), in the window's client pixels, when that changed.
+    fn note_drop_spots(&mut self, geometry: &Geometry, scale: f32) {
+        let Some(me) = self.me else {
+            return;
+        };
+        let at = |v: Pixels| (f32::from(v) * scale).round() as i32;
+        let spots: Vec<((i32, i32, i32, i32), String)> = self
+            .layout
+            .items
+            .iter()
+            .filter(|item| item.kind != shell_desk::ItemKind::Other)
+            .map(|item| {
+                let b = geometry.bounds(item);
+                let (left, top) = (at(b.origin.x), at(b.origin.y));
+                (
+                    (left, top, left + at(b.size.width), top + at(b.size.height)),
+                    item.parsing.clone(),
+                )
+            })
+            .collect();
+        if spots != self.drop_spots {
+            shell_desk::set_drop_spots(me, spots.clone());
+            self.drop_spots = spots;
+        }
+    }
+
     /// Opens the selected items, off the UI thread (a program's start can take a while): what
     /// Prostor shows (folders, shortcuts to them, This PC, the Recycle Bin) in Prostor, the rest
     /// as the shell's desktop opens it.
@@ -1190,6 +1220,7 @@ impl Render for Desk {
         let scale = window.scale_factor().max(0.5);
         self.scale = scale;
         let geometry = Geometry::new(&self.layout, scale);
+        self.note_drop_spots(&geometry, scale);
         let focused = self.has_keyboard(window);
         let (r, g, b) = self.wallpaper.background;
         let background = rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b));
