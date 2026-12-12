@@ -462,7 +462,7 @@ fn pattern_text(query: &Query) -> Cow<'_, str> {
 fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, usize) {
     let path = is_path_query(text);
     let pattern = nucleo::pattern::Pattern::parse(
-        &exact_text(text),
+        &crate::filter::plain_yo(&exact_text(text)),
         CaseMatching::Ignore,
         Normalization::Smart,
     );
@@ -475,7 +475,8 @@ fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, u
                 .is_some()
         } else {
             // A name with every term in its pinyin is an exact match too (#217).
-            crate::pinyin::name_score(&pattern, &hit.entry.name, &mut matcher, &mut buf).is_some()
+            let name = crate::filter::plain_yo(&hit.entry.name);
+            crate::pinyin::name_score(&pattern, &name, &mut matcher, &mut buf).is_some()
         }
     });
     let count = similar.len();
@@ -484,6 +485,7 @@ fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, u
 }
 
 fn reparse(nucleo: &mut Nucleo<Arc<SearchHit>>, query: &str, append: bool) {
+    let query = &*crate::filter::plain_yo(query);
     let (active, inactive) = if is_path_query(query) {
         (COL_PATH, COL_NAME)
     } else {
@@ -610,7 +612,12 @@ fn spawn_walk(
 /// hit's own item), all sharing the hit: [`snapshot`] keeps one per hit. Counted in
 /// [`Progress::spelled`]; other names cost one check of their bytes.
 fn push_hit(injector: &Injector<Arc<SearchHit>>, progress: &Progress, hit: SearchHit) {
-    let spellings = crate::pinyin::spellings(&hit.entry.name);
+    let mut spellings = crate::pinyin::spellings(&hit.entry.name);
+    // "Ёлка" is found by "елка" too, as everywhere else (the query is written so as well).
+    let plain = crate::filter::plain_yo(&hit.entry.name);
+    if plain != hit.entry.name.as_ref() {
+        spellings.push(plain.into_owned());
+    }
     let hit = Arc::new(hit);
     let extra = spellings.len() as u64;
     for text in spellings {
@@ -668,7 +675,7 @@ fn walk_tree(
     let name_pattern = (!spec.query.text.trim().is_empty() && !is_path_query(&spec.query.text))
         .then(|| {
             nucleo::pattern::Pattern::parse(
-                &spec.query.text,
+                &crate::filter::plain_yo(&spec.query.text),
                 CaseMatching::Ignore,
                 Normalization::Smart,
             )
@@ -707,8 +714,13 @@ fn walk_tree(
                     return;
                 }
                 if let Some(p) = &name_pattern
-                    && crate::pinyin::name_score(p, &hit.entry.name, &mut name_matcher, &mut buf)
-                        .is_none()
+                    && crate::pinyin::name_score(
+                        p,
+                        &crate::filter::plain_yo(&hit.entry.name),
+                        &mut name_matcher,
+                        &mut buf,
+                    )
+                    .is_none()
                 {
                     return;
                 }
@@ -1100,6 +1112,24 @@ mod tests {
         let r = settle(&rx, g);
         assert_eq!(rels(&r), [r"文档\報告.pdf"]);
         assert_eq!(r.matched, 1);
+    }
+
+    /// Ё is Е in a search of the folder's subfolders, both ways, each hit listed once.
+    #[test]
+    fn yo_is_ye_in_the_subfolders_search() {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            r"C:\p",
+            vec![file("Ёлка.txt"), file("елка.doc"), file("берёза.png")],
+        );
+        let (sink, rx) = collect();
+        let svc = SearchService::new(fs, sink);
+        let g = svc.start(PathBuf::from(r"C:\p"), false, "елка", Clock::default());
+        let r = settle(&rx, g);
+        assert_eq!(sorted(&r), ["Ёлка.txt", "елка.doc"]);
+        assert_eq!(r.matched, 2, "each hit once");
+        let g = svc.set_query("берёз", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), ["берёза.png"]);
     }
 
     /// #396: an exact search lists the names as typed; a similar one lists them first and the
