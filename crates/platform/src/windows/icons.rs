@@ -110,10 +110,25 @@ fn url_icon(path: &Path, size: u32) -> Option<Thumbnail> {
         .ok()?;
     let (file, index) = url_icon_location(&String::from_utf8_lossy(&bytes))?;
     let file = Path::new(&file);
-    if !is_local_disk(file) {
+    if !is_local_disk(file) || !without_links(file) {
         return None;
     }
     resource_icon(file, index, size)
+}
+
+/// Whether no part of `path` is a link or junction (a reparse point), checked from the drive down
+/// so none is ever gone through: a link on a local disk can lead to another computer.
+fn without_links(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    let mut parts: Vec<&Path> = path.ancestors().collect();
+    // The drive's root first; the root itself is no link.
+    parts.reverse();
+    parts.iter().skip(1).all(|part| {
+        // Not followed: the part itself is read, and a link stops the walk before it is used.
+        std::fs::symlink_metadata(part)
+            .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+    })
 }
 
 /// Where an internet shortcut's text says its icon is: `IconFile=` and `IconIndex=` in its
@@ -406,6 +421,17 @@ mod tests {
         }
         // Another section's IconFile is not the shortcut's.
         assert_eq!(url_icon_location("[Other]\nIconFile=C:\\x.ico\n"), None);
+    }
+
+    #[test]
+    fn an_icon_path_is_checked_part_by_part() {
+        let dir = std::env::temp_dir().join(format!("arke-test-links-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        let icon = dir.join("icons").join("a.ico");
+        std::fs::write(&icon, b"").unwrap();
+        assert!(without_links(&icon));
+        assert!(!without_links(&dir.join("missing").join("a.ico")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
