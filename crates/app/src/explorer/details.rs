@@ -493,7 +493,7 @@ impl Explorer {
                 )
                 .flex_none()
                 // Size keeps its heading at the right, the arrow after it.
-                .when(col != Col::Size, |d| d.ml_auto())
+                .when(col != Col::Size, gpui::Styled::ml_auto)
                 .p(theme::s_2())
                 .rounded(theme::r_4())
                 .when(!set, |d| {
