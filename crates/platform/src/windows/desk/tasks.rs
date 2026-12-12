@@ -30,8 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetShellWindow,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW, SC_MINIMIZE,
-    SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WM_SYSCOMMAND,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR, w};
 
@@ -438,8 +438,10 @@ pub fn bring_forward(window: WindowRef) {
     let hwnd = to_hwnd(window);
     // SAFETY: plain Win32 calls; a window gone since fails them harmlessly.
     if unsafe { IsIconic(hwnd) }.as_bool() {
+        // Not waited for: a program that doesn't answer (or runs as administrator) doesn't
+        // hold the taskbar up.
         // SAFETY: as above.
-        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+        let _ = unsafe { ShowWindowAsync(hwnd, SW_RESTORE) };
     }
     // SAFETY: as above.
     if unsafe { SetForegroundWindow(hwnd) }.as_bool() && unsafe { GetForegroundWindow() } == hwnd {
@@ -471,15 +473,22 @@ pub fn take_foreground(window: WindowRef) {
 
 /// A taskbar button's click on the window already in front: minimized, as Windows' button does.
 pub fn minimize(window: WindowRef) {
+    let hwnd = to_hwnd(window);
     // SAFETY: posts a message to another window; nothing is waited for.
-    let _ = unsafe {
+    let posted = unsafe {
         PostMessageW(
-            Some(to_hwnd(window)),
+            Some(hwnd),
             WM_SYSCOMMAND,
             WPARAM(SC_MINIMIZE as usize),
             LPARAM(0),
         )
     };
+    // A window of a program run as administrator doesn't take this process's messages
+    // (Windows' integrity levels): it is minimized the way Windows' own taskbar does it.
+    if posted.is_err() {
+        // SAFETY: plain Win32 call; nothing is waited for.
+        let _ = unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE) };
+    }
 }
 
 /// "Close window" in a button's menu.
