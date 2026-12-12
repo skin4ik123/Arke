@@ -1823,7 +1823,7 @@ impl Bar {
 
     /// The programs' buttons, as many as the room holds and "»" for the others; the room is
     /// measured on each frame for the next.
-    fn buttons(&self, looks: Vec<TileLook>, cx: &mut Context<Self>) -> AnyElement {
+    fn programs(&self, looks: Vec<TileLook>, cx: &mut Context<Self>) -> AnyElement {
         // As many buttons as the room holds; the others under "»" at the end.
         let room = self.tiles_room.get();
         let fit = if room > 0. {
@@ -2534,7 +2534,7 @@ impl Render for Bar {
             )
             .child(Self::start(cx))
             .child(Self::search(cx))
-            .child(self.buttons(looks, cx))
+            .child(self.programs(looks, cx))
             .children(low_disk.map(|(root, free, total)| Self::low_disk(root, free, total, cx)))
             .child(Self::halves(cx))
             .child(self.tray(tray, cx))
