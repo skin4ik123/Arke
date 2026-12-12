@@ -1193,6 +1193,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "the launcher's window, to close it when Start is pressed again; never drawn",
     ),
     (
+        "launcher.rs LeftOnClick",
+        "when the launcher last went on a click elsewhere, so Start's own click closes it; \
+         never drawn",
+    ),
+    (
         "launcher/catalog.rs Kept",
         "keeps the launcher's catalog between openings; the launcher observes the catalog itself",
     ),
