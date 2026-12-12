@@ -1491,7 +1491,8 @@ impl Bar {
             .into_any_element()
     }
 
-    /// Search: Windows' for now.
+    /// Search: Prostor's launcher, which finds programs, settings and files (Windows' Search when
+    /// the resident Prostor isn't there to show it, as for Start).
     fn search(cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("taskbar-search")
@@ -1517,9 +1518,7 @@ impl Bar {
                     .text_color(theme::text_muted()),
             )
             .child(t!("taskbar.search").to_string())
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                this.run(Act::Panel(Panel::Search), cx);
-            }))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(cx)))
             .into_any_element()
     }
 

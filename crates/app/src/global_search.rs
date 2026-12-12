@@ -785,9 +785,10 @@ fn query_indexes(
     let found = query_indexes_as_typed(indexes, query, limit, similar, cancel)?;
     let nothing = |f: &Found| f.exact.is_empty() && f.similar.as_ref().is_none_or(Vec::is_empty);
     // Nothing for the text as typed: the text as the other keyboard layout would have typed it
-    // ("jnxtn" for «отчет»).
+    // ("jnxtn" for «отчет»), its filters as they are ("jnxtn ext:docx").
     if nothing(&found)
-        && let Some(other) = arke_core::layout::other_layout(query)
+        && let Some(other) =
+            arke_core::index_query::other_layout_text(query, crate::platform::sys::clock())
     {
         let again = query_indexes_as_typed(indexes, &other, limit, similar, cancel)?;
         if !nothing(&again) {

@@ -102,26 +102,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", MenuConfirm, menu),
         KeyBinding::new("escape", MenuDismiss, menu),
     ]);
-    // While a menu is open the keys are the menu's, as in File Explorer (#845): the file keys
-    // bound further out (Delete, Shift+Delete, cut, copy, paste, rename, undo...) do nothing
-    // instead of acting on the selection behind the menu.
-    cx.bind_keys(
-        [
-            "delete",
-            "shift-delete",
-            "ctrl-d",
-            "ctrl-c",
-            "ctrl-x",
-            "ctrl-v",
-            "ctrl-z",
-            "ctrl-y",
-            "ctrl-shift-z",
-            "ctrl-shift-n",
-            "ctrl-a",
-            "f2",
-        ]
-        .map(|key| KeyBinding::new(key, gpui::NoAction, menu)),
-    );
 }
 
 /// Row ids for submenu alignment are `level * LEVEL_STRIDE + row`.

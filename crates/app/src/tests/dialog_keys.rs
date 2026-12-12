@@ -44,36 +44,6 @@ fn purged_a() -> [FileOp; 1] {
     }]
 }
 
-/// With a menu open the keys are the menu's (#845): Delete and Shift+Delete delete nothing behind
-/// it, and the menu stays open.
-#[gpui::test]
-fn a_menu_open_keeps_delete_from_the_files(cx: &mut TestAppContext) {
-    let (view, shell, cx) = folder(cx);
-    cx.simulate_keystrokes("down shift-f10");
-    cx.run_until_parked();
-    let open = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
-        view.update(cx, |v, _| v.context_menu.open.is_some())
-    };
-    assert!(open(&view, cx), "Shift+F10 opens the menu");
-    cx.simulate_keystrokes("delete");
-    cx.simulate_keystrokes("shift-delete");
-    cx.simulate_keystrokes("ctrl-x");
-    cx.run_until_parked();
-    assert!(!asking(&view, cx), "no permanent delete asked");
-    assert!(
-        shell.ops().is_empty(),
-        "nothing deleted or cut: {:?}",
-        shell.ops()
-    );
-    assert!(open(&view, cx), "the menu is still open");
-    // Closed, Delete is the files' again.
-    cx.simulate_keystrokes("escape shift-delete");
-    assert!(
-        asking(&view, cx),
-        "Shift+Delete asks once the menu is closed"
-    );
-}
-
 /// Space acts when it is released, not when it goes down (#564): held down, the dialog still asks;
 /// a Space that went down before the dialog was there and is released in it does nothing.
 #[gpui::test]

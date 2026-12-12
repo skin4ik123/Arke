@@ -247,7 +247,9 @@ impl Query {
             }
         }
         if !self.globs.is_empty() {
+            // Case and Ё as Е as in the name text (`filter.rs`).
             let name = name.to_lowercase();
+            let name = crate::filter::plain_yo(&name);
             if !self.globs.iter().all(|glob| wildcard_match(glob, &name)) {
                 return false;
             }
@@ -280,7 +282,8 @@ impl Query {
         }
         // report*, ?.txt, *.*: a name by wildcards (not a path, not a filter's value).
         if token.contains(['*', '?']) && !token.contains([':', '\\', '/']) {
-            self.globs.push(token.to_lowercase());
+            self.globs
+                .push(crate::filter::plain_yo(&token.to_lowercase()).into_owned());
             return true;
         }
         let Some((key, value)) = token.split_once(':') else {
@@ -818,6 +821,37 @@ pub fn exact_text(text: &str) -> String {
     terms.join(" ")
 }
 
+/// `input` with its name text as the other keyboard layout would have typed it
+/// ([`crate::layout::other_layout`]: "jnxtn" is «отчет»), its filters (`ext:pdf`, `*.pdf`,
+/// `dm:today`...) and its operators (`!`, `'`, `^`, `$`) as they are. `None` when no word of the
+/// name text changes.
+pub fn other_layout_text(input: &str, clock: Clock) -> Option<String> {
+    let mut changed = false;
+    let words: Vec<String> = tokens(input)
+        .into_iter()
+        .map(|(_, token)| {
+            if Query::default().apply_filter(token, clock) {
+                return token.to_owned();
+            }
+            // The operators stay: `!` excludes, `'` and `^`/`$` anchor (`filter.rs`).
+            let body = token
+                .trim_start_matches(['!', '\'', '^'])
+                .trim_end_matches('$');
+            let (head, rest) =
+                token.split_at(token.len() - token.trim_start_matches(['!', '\'', '^']).len());
+            let tail = &rest[body.len()..];
+            match crate::layout::other_layout(body) {
+                Some(other) => {
+                    changed = true;
+                    format!("{head}{other}{tail}")
+                }
+                None => token.to_owned(),
+            }
+        })
+        .collect();
+    changed.then(|| words.join(" "))
+}
+
 /// Whether `name` matches `glob` as File Explorer's search does: `*` any run of characters, `?`
 /// any one, the rest as written (both already lowercase). `*` and `*.*` match every name.
 pub fn wildcard_match(glob: &str, name: &str) -> bool {
@@ -889,6 +923,21 @@ pub fn has_filter_syntax(input: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_name_text_goes_to_the_other_layout() {
+        let clock = Clock::default();
+        assert_eq!(other_layout_text("jnxtn", clock).as_deref(), Some("отчет"));
+        assert_eq!(
+            other_layout_text("jnxtn ext:docx", clock).as_deref(),
+            Some("отчет ext:docx")
+        );
+        assert_eq!(
+            other_layout_text("!jnxtn *.pdf", clock).as_deref(),
+            Some("!отчет *.pdf")
+        );
+        assert_eq!(other_layout_text("ext:pdf", clock), None, "nothing to turn");
+    }
 
     #[test]
     fn wildcards_match_names_as_in_file_explorer() {

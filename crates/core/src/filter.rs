@@ -69,43 +69,47 @@ pub fn filter_by_query(entries: &[Entry], query: &Query) -> Option<Vec<Entry>> {
     if query.is_empty() && query.content.is_none() {
         return None;
     }
+    // The filters once; the names, up to four times (as typed, fuzzily, the other layout's two).
+    let accepted: Vec<&Entry> = entries
+        .iter()
+        .filter(|e| entry_accepted(query, e))
+        .collect();
     let text = query.text.trim();
     if text.is_empty() {
-        return Some(filter_with(entries, query, None));
+        return Some(accepted.into_iter().cloned().collect());
     }
-    let found = filter_named(entries, query, text);
+    let found = filter_named(&accepted, query, text);
     if found.is_empty()
         && let Some(other) = crate::layout::other_layout(text)
     {
-        return Some(filter_named(entries, query, &other));
+        return Some(filter_named(&accepted, query, &other));
     }
     Some(found)
 }
 
-/// The entries `query`'s filters accept whose name matches `text`: as typed when any does, else
-/// fuzzily (unless `query` asks for one of them only).
-fn filter_named(entries: &[Entry], query: &Query, text: &str) -> Vec<Entry> {
+/// The `accepted` entries whose name matches `text`: as typed when any does, else fuzzily (unless
+/// `query` asks for one of them only).
+fn filter_named(accepted: &[&Entry], query: &Query, text: &str) -> Vec<Entry> {
     use crate::index_query::{NameMatch, exact_text};
     let parse =
         |text: &str| Pattern::parse(&plain_yo(text), CaseMatching::Ignore, Normalization::Smart);
     if query.names != NameMatch::Similar {
-        let exact = filter_with(entries, query, Some(&parse(&exact_text(text))));
+        let exact = named(accepted, &parse(&exact_text(text)));
         if !exact.is_empty() || query.names == NameMatch::Exact {
             return exact;
         }
     }
-    filter_with(entries, query, Some(&parse(text)))
+    named(accepted, &parse(text))
 }
 
-/// The entries `query`'s filters accept whose name `pattern` matches (any, without one).
-fn filter_with(entries: &[Entry], query: &Query, pattern: Option<&Pattern>) -> Vec<Entry> {
+/// The `accepted` entries whose name `pattern` matches.
+fn named(accepted: &[&Entry], pattern: &Pattern) -> Vec<Entry> {
     let mut matcher = Matcher::default();
     let mut buf = Vec::new();
-    entries
+    accepted
         .iter()
-        .filter(|e| entry_accepted(query, e))
-        .filter(|e| pattern.is_none_or(|p| name_matches(p, e.shown_name(), &mut matcher, &mut buf)))
-        .cloned()
+        .filter(|e| name_matches(pattern, e.shown_name(), &mut matcher, &mut buf))
+        .map(|e| (*e).clone())
         .collect()
 }
 
@@ -194,7 +198,7 @@ pub fn rank_paths(candidates: &[String], query: &str) -> Vec<PathMatch> {
             })
             .collect();
     }
-    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let pattern = Pattern::parse(&plain_yo(query), CaseMatching::Ignore, Normalization::Smart);
     let mut matcher = Matcher::new(nucleo::Config::DEFAULT.match_paths());
     let mut buf = Vec::new();
     let mut indices = Vec::new();
@@ -265,8 +269,11 @@ fn rank_names_as_typed(candidates: &[String], query: &str) -> Vec<NameMatch> {
         .enumerate()
         .filter_map(|(index, text)| {
             indices.clear();
-            let score =
-                pattern.indices(Utf32Str::new(text, &mut buf), &mut matcher, &mut indices)?;
+            let score = pattern.indices(
+                Utf32Str::new(&plain_yo(text), &mut buf),
+                &mut matcher,
+                &mut indices,
+            )?;
             let highlights = char_ranges_to_bytes(text, &mut indices);
             let whole = highlights.len() <= words;
             let initials = highlights.iter().all(|r| starts_word(text, r.start));

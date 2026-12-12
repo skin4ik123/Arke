@@ -348,7 +348,14 @@ fn file_uri_path(uri: &str) -> Option<String> {
         .get(..5)?
         .eq_ignore_ascii_case("file:")
         .then(|| &uri[5..])?;
-    let decoded = percent_encoding::percent_decode_str(rest)
+    // An editor's line (`#L12`) or a query is no part of the file's name (an escaped `%23` is).
+    let rest = rest.split(['#', '?']).next().unwrap_or_default();
+    // The local machine named as the host: a local path, as `file:///` writes it.
+    let rest = match rest.get(..12) {
+        Some(host) if host.eq_ignore_ascii_case("//localhost/") => format!("//{}", &rest[11..]),
+        _ => rest.to_owned(),
+    };
+    let decoded = percent_encoding::percent_decode_str(&rest)
         .decode_utf8()
         .ok()?
         .replace('/', "\\");
@@ -1276,6 +1283,15 @@ mod tests {
         assert_eq!(
             parse_explorer_args("FILE:///C:/dir/"),
             launch(r"C:\dir", None)
+        );
+        assert_eq!(
+            parse_explorer_args("/select,file:///C:/notes/a.md#L12"),
+            launch(r"C:\notes", Some("a.md")),
+            "an editor's line is no part of the name"
+        );
+        assert_eq!(
+            parse_explorer_args("/select,file://localhost/C:/notes/a.md"),
+            launch(r"C:\notes", Some("a.md"))
         );
         assert_eq!(
             parse_explorer_args("/select,file://nas/share/x.txt"),
