@@ -276,6 +276,10 @@ pub(crate) use super::windows::pdf::render_page as render_pdf_page;
 // A video's or audio file's details (frame size, length, bitrate) from the system's property
 // handlers, which `thumb_host.rs` also keeps out of Arke's process.
 #[cfg(all(windows, not(test)))]
+pub(crate) use arke_platform::windows::doc_props::{
+    doc_props as read_doc_props, set_doc_prop as write_doc_prop,
+};
+#[cfg(all(windows, not(test)))]
 pub(crate) use arke_platform::windows::media_info::media_details as read_media_details;
 
 // Video in Quick Look (#37): closing a closed video's texture handles, and the player

@@ -1375,6 +1375,20 @@ impl Shell for WinShell {
         crate::thumb_host::media_details(path).map_err(|e| ShellError::Host(e.to_string()))
     }
 
+    fn doc_props(&self, path: &Path) -> Result<Option<arke_core::doc_props::DocProps>, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::thumb_host::doc_props(path).map_err(|e| ShellError::Host(e.to_string()))
+    }
+
+    fn set_doc_prop(
+        &self,
+        path: &Path,
+        edit: &arke_core::doc_props::DocEdit,
+    ) -> Result<Option<arke_core::doc_props::DocProps>, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::thumb_host::set_doc_prop(path, edit).map_err(|e| ShellError::Host(e.to_string()))
+    }
+
     fn open_video(&self, path: &Path, max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
         // An unknown adapter (no window has rendered yet) makes the host report an error, and
         // Quick Look shows the poster frame.

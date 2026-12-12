@@ -24,6 +24,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use arke_core::doc_props::{DocEdit, DocProps};
 use arke_core::media_info::MediaDetails;
 use arke_core::thumbs::Thumbnail;
 use parking_lot::Mutex;
@@ -57,6 +58,10 @@ enum Kind {
     Pdf,
     /// A video's or audio file's details, from the property system; no picture.
     Details,
+    /// A file's editable details (title, authors, tags, comments, rating).
+    DocProps,
+    /// Writes [`Request::edit`] into the file, then reads its editable details again.
+    SetDocProp,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -66,6 +71,9 @@ struct Request {
     kind: Kind,
     path: PathBuf,
     max_side: u32,
+    /// What a [`Kind::SetDocProp`] writes.
+    #[serde(default)]
+    edit: Option<DocEdit>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,6 +84,12 @@ struct Reply {
     /// What a [`Kind::Details`] request asked for (`None`: nothing known).
     #[serde(default)]
     details: Option<MediaDetails>,
+    /// What [`Kind::DocProps`] and [`Kind::SetDocProp`] read (`None`: the type has none).
+    #[serde(default)]
+    props: Option<DocProps>,
+    /// Why a [`Kind::SetDocProp`] didn't write.
+    #[serde(default)]
+    error: Option<String>,
 }
 
 /// Why no answer came about the file itself.
@@ -84,6 +98,9 @@ pub(crate) enum HostError {
     /// The host process couldn't be started (or recently couldn't).
     #[error("thumbnail host can't start: {0}")]
     Unavailable(String),
+    /// The file didn't take what was written (its property handler said no).
+    #[error("{0}")]
+    Refused(String),
 }
 
 // ───────────────────────── Host side ─────────────────────────
@@ -106,20 +123,30 @@ pub(crate) fn run() {
         });
     let mut out = std::io::stdout().lock();
     while let Ok(request) = rx.recv_timeout(IDLE) {
-        let (picture, details) = match request.kind {
-            Kind::Details => (None, details_of(&request.path)),
-            kind => (
-                make(kind, &request.path, request.max_side)
-                    .and_then(|t| arke_core::thumb_cache::encode(&t))
-                    .map(|bytes| arke_core::format::hex(&bytes)),
-                None,
-            ),
-        };
-        let reply = Reply {
+        let mut reply = Reply {
             id: request.id,
-            picture,
-            details,
+            picture: None,
+            details: None,
+            props: None,
+            error: None,
         };
+        match request.kind {
+            Kind::Details => reply.details = details_of(&request.path),
+            Kind::DocProps => reply.props = doc_props_of(&request.path),
+            Kind::SetDocProp => {
+                if let Some(edit) = &request.edit
+                    && let Err(err) = write_doc_prop(&request.path, edit)
+                {
+                    reply.error = Some(err);
+                }
+                reply.props = doc_props_of(&request.path);
+            }
+            kind => {
+                reply.picture = make(kind, &request.path, request.max_side)
+                    .and_then(|t| arke_core::thumb_cache::encode(&t))
+                    .map(|bytes| arke_core::format::hex(&bytes));
+            }
+        }
         let Ok(line) = serde_json::to_string(&reply) else {
             continue;
         };
@@ -136,13 +163,57 @@ fn make(kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
         Kind::Pdf => crate::platform::sys::render_pdf_page(path, 0, (max_side, max_side))
             .ok()
             .map(|r| r.image),
-        Kind::Details => None,
+        Kind::Details | Kind::DocProps | Kind::SetDocProp => None,
     }
 }
 
 #[cfg(not(test))]
 fn details_of(path: &Path) -> Option<MediaDetails> {
     crate::platform::sys::read_media_details(path)
+}
+
+#[cfg(not(test))]
+fn doc_props_of(path: &Path) -> Option<DocProps> {
+    crate::platform::sys::read_doc_props(path)
+}
+
+#[cfg(not(test))]
+fn write_doc_prop(path: &Path, edit: &DocEdit) -> Result<(), String> {
+    crate::platform::sys::write_doc_prop(path, edit)
+}
+
+/// In tests: every file has a writable title, `Report` until it is set (the host is a process of
+/// its own, so a set title is kept there for the replies after it).
+#[cfg(test)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the real one"
+)]
+fn doc_props_of(path: &Path) -> Option<DocProps> {
+    let _ = path;
+    let mut props = DocProps::default();
+    props.title = Some(
+        TEST_TITLE
+            .with(|t| t.borrow().clone())
+            .unwrap_or_else(|| "Report".into()),
+    );
+    props.allow(arke_core::doc_props::DocField::Title);
+    Some(props)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_TITLE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the real one"
+)]
+fn write_doc_prop(_: &Path, edit: &DocEdit) -> Result<(), String> {
+    TEST_TITLE.with(|t| *t.borrow_mut() = Some(edit.value.clone()));
+    Ok(())
 }
 
 /// In tests: `none*` has no details, `hang*` never answers, anything else is a 1080p clip.
@@ -259,8 +330,38 @@ pub(crate) fn media_details(path: &Path) -> Result<Option<MediaDetails>, HostErr
         Kind::Details,
         path,
         0,
+        None,
     )?;
     Ok(reply.and_then(|r| r.details))
+}
+
+/// A file's editable details (title, authors, tags, comments, rating), read in the host:
+/// `Ok(None)` when its type has none.
+pub(crate) fn doc_props(path: &Path) -> Result<Option<DocProps>, HostError> {
+    let reply = exchange(
+        &mut STATE.get_or_init(Mutex::default).lock(),
+        Kind::DocProps,
+        path,
+        0,
+        None,
+    )?;
+    Ok(reply.and_then(|r| r.props))
+}
+
+/// Writes `edit` into the file in the host and reads its editable details again.
+pub(crate) fn set_doc_prop(path: &Path, edit: &DocEdit) -> Result<Option<DocProps>, HostError> {
+    let reply = exchange(
+        &mut STATE.get_or_init(Mutex::default).lock(),
+        Kind::SetDocProp,
+        path,
+        0,
+        Some(edit.clone()),
+    )?
+    .ok_or_else(|| HostError::Unavailable("no answer".into()))?;
+    match reply.error {
+        Some(err) => Err(HostError::Refused(err)),
+        None => Ok(reply.props),
+    }
 }
 
 /// The picture the host made for one request.
@@ -270,7 +371,7 @@ fn ask(
     path: &Path,
     max_side: u32,
 ) -> Result<Option<Thumbnail>, HostError> {
-    Ok(exchange(state, kind, path, max_side)?
+    Ok(exchange(state, kind, path, max_side, None)?
         .and_then(|reply| reply.picture)
         .and_then(|hex| arke_core::format::from_hex(&hex))
         .and_then(|bytes| arke_core::thumb_cache::decode(&bytes)))
@@ -283,6 +384,7 @@ fn exchange(
     kind: Kind,
     path: &Path,
     max_side: u32,
+    edit: Option<DocEdit>,
 ) -> Result<Option<Reply>, HostError> {
     for attempt in 0..2 {
         if state.host.is_none() {
@@ -308,6 +410,7 @@ fn exchange(
             kind,
             path: path.to_path_buf(),
             max_side,
+            edit: edit.clone(),
         })
         .map_err(|e| HostError::Unavailable(e.to_string()))?;
         let Some(host) = state.host.as_mut() else {
@@ -460,6 +563,23 @@ pub(crate) mod tests {
         assert_eq!((thumb.width, thumb.height), (16, 16));
         assert!(ask_for("none.mp4").unwrap().is_none());
         assert!(ask_for("slow.mp4").unwrap().is_some());
+    }
+
+    /// A file's editable details are read in the host, and a change written there comes back
+    /// read again.
+    #[test]
+    fn details_are_read_and_written_in_the_host() {
+        let _serial = SERIAL.lock();
+        let path = PathBuf::from(r"C:\docs\report.docx");
+        let props = doc_props(&path).unwrap().expect("a title");
+        assert_eq!(props.title.as_deref(), Some("Report"));
+        assert!(props.writable(arke_core::doc_props::DocField::Title));
+        let edit = DocEdit {
+            field: arke_core::doc_props::DocField::Title,
+            value: "Voyage 12".into(),
+        };
+        let after = set_doc_prop(&path, &edit).unwrap().expect("read again");
+        assert_eq!(after.title.as_deref(), Some("Voyage 12"));
     }
 
     /// A file the decoder hangs on: given up after the timeout, its host ended, and the next file

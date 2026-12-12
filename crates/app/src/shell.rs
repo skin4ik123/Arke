@@ -1162,6 +1162,24 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         Ok(None)
     }
+    /// A file's editable details (title, authors, tags, comments, rating) and which of them it
+    /// can take, as File Explorer's Details pane has them; `Ok(None)` when its type has none.
+    /// Background thread (third-party property handlers: Windows reads them in the thumbnail
+    /// host).
+    fn doc_props(&self, path: &Path) -> Result<Option<arke_core::doc_props::DocProps>, ShellError> {
+        let _ = path;
+        Ok(None)
+    }
+    /// Writes `edit` into the file and returns its editable details read again. Background
+    /// thread.
+    fn set_doc_prop(
+        &self,
+        path: &Path,
+        edit: &arke_core::doc_props::DocEdit,
+    ) -> Result<Option<arke_core::doc_props::DocProps>, ShellError> {
+        let _ = (path, edit);
+        Err(ShellError::Unsupported)
+    }
 
     /// Plays a video in Quick Look (#37), in a separate process (`video_host.rs`): the session's
     /// reports say when it is ready, where each new frame is and whether it plays; dropping the

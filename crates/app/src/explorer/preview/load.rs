@@ -824,6 +824,12 @@ impl PreviewPane {
                         details,
                     });
                 }
+                // Its own editable details (title, tags, rating...) last.
+                if let Some(props) =
+                    super::doc_details::doc_props_of(shell.as_ref(), &path, &target)
+                {
+                    let _ = tx.send(AppEvent::PreviewDocProps { generation, props });
+                }
             });
         }));
     }

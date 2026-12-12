@@ -9,6 +9,7 @@ pub mod cloud;
 pub mod desk;
 pub mod devnotify;
 pub mod dll;
+pub mod doc_props;
 pub mod dragimage;
 pub mod e_hook;
 pub mod eject;

@@ -1437,6 +1437,22 @@ impl Shell for RemoteShell {
         }
         self.inner.media_details(path)
     }
+    fn doc_props(&self, path: &Path) -> Result<Option<arke_core::doc_props::DocProps>, ShellError> {
+        if remote(path).is_some() {
+            return Ok(None);
+        }
+        self.inner.doc_props(path)
+    }
+    fn set_doc_prop(
+        &self,
+        path: &Path,
+        edit: &arke_core::doc_props::DocEdit,
+    ) -> Result<Option<arke_core::doc_props::DocProps>, ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.set_doc_prop(path, edit)
+    }
     fn open_video(&self, path: &Path, max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
         if remote(path).is_some() {
             return None;

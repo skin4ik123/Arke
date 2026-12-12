@@ -63,6 +63,7 @@ use rust_i18n::t;
 use super::{AppEvent, Explorer, kind_icon, spawn_thread};
 use office::{SlidesView, WorkbookView};
 
+mod doc_details;
 mod folder_total;
 mod load;
 mod office;
@@ -608,6 +609,9 @@ impl Explorer {
                 generation,
                 details,
             } => p.handle_preview_media(generation, details, cx),
+            AppEvent::PreviewDocProps { generation, props } => {
+                p.handle_preview_doc_props(generation, props, cx);
+            }
             AppEvent::PreviewImages { generation, images } => {
                 p.handle_preview_images(generation, images, cx);
             }

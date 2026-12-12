@@ -2786,6 +2786,94 @@ col.filter:
   ru: "Фильтр: %{column}"
   fr: "Filtrer par %{column}"
   ko: "%{column}(으)로 필터링"
+doc.title:
+  en: Title
+  zh-TW: 標題
+  zh-CN: 标题
+  de: Titel
+  es: Título
+  pt-BR: Título
+  ja: タイトル
+  ru: "Название"
+  fr: "Titre"
+  ko: "제목"
+doc.authors:
+  en: Authors
+  zh-TW: 作者
+  zh-CN: 作者
+  de: Autoren
+  es: Autores
+  pt-BR: Autores
+  ja: 作成者
+  ru: "Авторы"
+  fr: "Auteurs"
+  ko: "만든 이"
+doc.tags:
+  en: Tags
+  zh-TW: 標籤
+  zh-CN: 标记
+  de: Markierungen
+  es: Etiquetas
+  pt-BR: Marcas
+  ja: タグ
+  ru: "Теги"
+  fr: "Mots clés"
+  ko: "태그"
+doc.comments:
+  en: Comments
+  zh-TW: 註解
+  zh-CN: 备注
+  de: Kommentare
+  es: Comentarios
+  pt-BR: Comentários
+  ja: コメント
+  ru: "Комментарии"
+  fr: "Commentaires"
+  ko: "설명"
+doc.rating:
+  en: Rating
+  zh-TW: 分級
+  zh-CN: 分级
+  de: Bewertung
+  es: Clasificación
+  pt-BR: Classificação
+  ja: 評価
+  ru: "Оценка"
+  fr: "Classement"
+  ko: "등급"
+doc.add:
+  en: Add…
+  zh-TW: 新增…
+  zh-CN: 添加…
+  de: Hinzufügen…
+  es: Agregar…
+  pt-BR: Adicionar…
+  ja: 追加…
+  ru: "Добавить…"
+  fr: "Ajouter…"
+  ko: "추가…"
+doc.stars:
+  en: "%{count} of 5 stars"
+  zh-TW: "%{count} 顆星 (共 5 顆)"
+  zh-CN: "%{count} 星（共 5 星）"
+  de: "%{count} von 5 Sternen"
+  es: "%{count} de 5 estrellas"
+  pt-BR: "%{count} de 5 estrelas"
+  ja: "5 つ星中 %{count}"
+  ru: "%{count} из 5 звёзд"
+  fr: "%{count} étoiles sur 5"
+  ko: "별 5개 중 %{count}개"
+doc.not_saved:
+  en: "The file didn't take the change (it may be open in another program or read-only)."
+  zh-TW: "檔案未接受變更 (可能在其他程式中開啟或為唯讀)。"
+  zh-CN: "文件未接受更改（可能在其他程序中打开或为只读）。"
+  de: "Die Datei hat die Änderung nicht übernommen (sie ist evtl. in einem anderen Programm geöffnet oder schreibgeschützt)."
+  es: "El archivo no aceptó el cambio (puede estar abierto en otro programa o ser de solo lectura)."
+  pt-BR: "O arquivo não aceitou a alteração (pode estar aberto em outro programa ou ser somente leitura)."
+  ja: "ファイルに変更を保存できませんでした (別のプログラムで開かれているか、読み取り専用の可能性があります)。"
+  ru: "Файл не принял изменение (возможно, он открыт в другой программе или только для чтения)."
+  fr: "Le fichier n’a pas accepté la modification (il est peut-être ouvert dans un autre programme ou en lecture seule)."
+  ko: "파일에 변경 내용을 저장하지 못했습니다(다른 프로그램에서 열려 있거나 읽기 전용일 수 있음)."
 props.security:
   en: Security…
   zh-TW: 安全性…

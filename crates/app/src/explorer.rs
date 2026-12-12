@@ -454,6 +454,11 @@ pub(crate) enum AppEvent {
         generation: u64,
         details: arke_core::media_info::MediaDetails,
     },
+    /// A previewed file's editable details (title, authors, tags, comments, rating).
+    PreviewDocProps {
+        generation: u64,
+        props: arke_core::doc_props::DocProps,
+    },
     /// The pictures a previewed Markdown file shows from its folder (#554), by source as written.
     PreviewImages {
         generation: u64,

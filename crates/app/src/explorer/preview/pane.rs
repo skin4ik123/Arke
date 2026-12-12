@@ -113,6 +113,11 @@ pub(crate) struct PreviewPane {
     /// The item Quick Look opened on, while it is open: once the arrows move it to another one,
     /// screen readers are told that one's details too, not only its name (#795).
     pub(super) look_first: std::cell::RefCell<Option<PathBuf>>,
+    /// A detail being edited (`doc_details.rs`), what ends it when its box loses the keys, and
+    /// why the last save didn't go through.
+    pub(super) doc_edit: Option<super::doc_details::DocEditing>,
+    pub(super) doc_blur: Option<gpui::Subscription>,
+    pub(super) doc_error: Option<SharedString>,
     /// Redraws when the display preferences it draws from change: the boundary's place, dates
     /// and size units.
     _redraw: Vec<gpui::Subscription>,
@@ -134,6 +139,9 @@ impl PreviewPane {
             previewer: Previewer::new(),
             dates: std::cell::RefCell::default(),
             look_first: std::cell::RefCell::default(),
+            doc_edit: None,
+            doc_blur: None,
+            doc_error: None,
             _redraw: crate::redraw::follow(crate::redraw::Stores::PREFS, cx),
         }
     }
@@ -231,6 +239,8 @@ pub(crate) struct Previewer {
     pub(super) pdf_cache: PdfCache,
     /// The previewed video's or audio file's details, and the read they came from.
     pub(super) media: Option<(u64, arke_core::media_info::MediaDetails)>,
+    /// The previewed file's editable details (`doc_details.rs`), and the read they came from.
+    pub(super) doc: Option<(u64, arke_core::doc_props::DocProps)>,
     /// The video Quick Look plays (#37), and the sound the next one starts with.
     pub(super) video: Option<super::video::VideoView>,
     pub(super) sound: super::video::Sound,
@@ -275,6 +285,7 @@ impl Previewer {
             zoom: Zoom::default(),
             pdf_cache: PdfCache,
             media: None,
+            doc: None,
             video: None,
             sound: super::video::Sound::default(),
             full: super::video::FullScreen::default(),
@@ -1542,7 +1553,8 @@ impl PreviewPane {
                                 .min_h_0()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.previewer.info_scroll.0)
-                                .child(self.pane_info(preview, false, cx)),
+                                .child(self.pane_info(preview, false, cx))
+                                .children(self.doc_section(preview, cx)),
                         )
                         .child(crate::scrollbar::scrollbar(
                             self.previewer.info_scroll.0.clone(),
