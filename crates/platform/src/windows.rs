@@ -222,6 +222,41 @@ pub fn slow_computer() -> bool {
     })
 }
 
+/// Whether windows are drawn by the processor: no graphics adapter of the hardware's, only
+/// Windows' software one ("Microsoft Basic Render Driver": a computer with no video driver, a
+/// virtual machine). Every frame of an animation then costs the whole processor for a while, so
+/// [`crate`]'s callers leave animation off. Read once.
+pub fn software_rendering() -> bool {
+    static SOFTWARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SOFTWARE.get_or_init(|| {
+        use windows::Win32::Graphics::Dxgi::{
+            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
+        };
+        /// Windows' software adapter: Microsoft's vendor id, the Basic Render Driver.
+        const MICROSOFT: u32 = 0x1414;
+        const BASIC_RENDER: u32 = 0x8C;
+        // SAFETY: plain factory creation; released on drop.
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+            return false;
+        };
+        let mut hardware = false;
+        for index in 0.. {
+            // SAFETY: a COM call on the factory; fails past the last adapter.
+            let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+                break;
+            };
+            // SAFETY: a COM call on the adapter got above.
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+                continue;
+            };
+            let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
+                || (desc.VendorId == MICROSOFT && desc.DeviceId == BASIC_RENDER);
+            hardware |= !software;
+        }
+        !hardware
+    })
+}
+
 /// [`slow_computer`] for `threads` processor threads and the processor named `name`.
 fn is_slow(threads: usize, name: Option<&str>) -> bool {
     let low_end = |name: &str| {

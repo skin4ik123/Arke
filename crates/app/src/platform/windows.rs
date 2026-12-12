@@ -42,8 +42,9 @@ pub(crate) use arke_platform::windows::{
     file_in_use, fixed_drive_roots, is_network_path, listed_drives, lower_io_priority,
     mouse_hover_time, network_drive_roots, os_str_to_wide, os_string_from_wide, raw_command_line,
     read_reg_dword, read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down,
-    slow_computer, supports_mica, system_accent, system_display_locale, text_locale, ui_locale,
-    user_locale_name, webdav_transport, windows_front_to_back, windows_version,
+    slow_computer, software_rendering, supports_mica, system_accent, system_display_locale,
+    text_locale, ui_locale, user_locale_name, webdav_transport, windows_front_to_back,
+    windows_version,
 };
 pub(crate) use arke_platform::windows::{
     app_id, cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy,
@@ -496,7 +497,11 @@ pub(crate) fn before_quit() {
 /// scrollbars". Tests keep the scrollbars' default (dynamic).
 pub(crate) fn refresh_ui_settings() {
     // Animations' "Auto": as Windows' setting says, and off on a slow computer, where they stutter.
-    crate::motion::set_system_setting(animations_enabled() && !slow_computer());
+    // Off where frames are slow to make: a slow processor, or no graphics adapter (Windows
+    // draws in software, every frame a burst of the whole processor).
+    crate::motion::set_system_setting(
+        animations_enabled() && !slow_computer() && !software_rendering(),
+    );
     if !cfg!(test) {
         crate::scrollbar::set_system_setting(always_show_scrollbars());
     }
