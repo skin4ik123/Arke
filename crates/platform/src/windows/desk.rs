@@ -752,6 +752,9 @@ pub fn wallpaper() -> Option<Wallpaper> {
     // SAFETY: COM is initialized on this thread.
     let desktop: IDesktopWallpaper =
         unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }.ok()?;
+    // A plain color has no picture: the composed file left from a picture before would show
+    // instead of it.
+    let solid_color = solid_color_background();
     // SAFETY: a COM call on the object got above.
     let count = unsafe { desktop.GetMonitorDevicePathCount() }.unwrap_or(0);
     let mut screens = Vec::new();
@@ -778,7 +781,7 @@ pub fn wallpaper() -> Option<Wallpaper> {
             .ok()
             .and_then(take_string)
             .and_then(existing_picture)
-            .or_else(transcoded_wallpaper);
+            .or_else(|| (!solid_color).then(transcoded_wallpaper).flatten());
         screens.push(ScreenWallpaper {
             rect: (
                 rect.left,
@@ -816,6 +819,22 @@ pub fn client_origin(window: WindowRef) -> Option<(i32, i32)> {
 fn existing_picture(path: String) -> Option<PathBuf> {
     let path = PathBuf::from(path);
     (!path.as_os_str().is_empty() && path.is_file()).then_some(path)
+}
+
+/// Whether the desktop's background is a plain color: Personalize's "Background" says so
+/// (`BackgroundType` 1), or, where Windows doesn't keep that, the desktop has no wallpaper file
+/// at all.
+fn solid_color_background() -> bool {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    if let Some(kind) = crate::windows::read_reg_dword(
+        HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers",
+        "BackgroundType",
+    ) {
+        return kind == 1;
+    }
+    crate::windows::read_reg_string(HKEY_CURRENT_USER, r"Control Panel\Desktop", "WallPaper")
+        .is_some_and(|path| path.trim().is_empty())
 }
 
 /// The picture Windows composed for the desktop, which it shows whatever the source is.

@@ -588,12 +588,15 @@ impl Bar {
             (left, bottom - thickness, right, bottom)
         });
         shell_desk::place_bar(me, place);
+        // Behind a window covering the screen it stays behind it: placing it put it on top.
+        if !self.on_top {
+            shell_desk::keep_bar_on_top(me, false);
+        }
         // Programs that place their popups by the taskbar find it where Arke's is.
         if self.screen.primary {
             shell_desk::place_tray(place);
         }
         self.kept_at = scale;
-        self.on_top = true;
     }
 
     /// The screen moved or changed size (`again`: Explorer started again).
