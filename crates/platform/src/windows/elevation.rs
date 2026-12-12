@@ -183,6 +183,60 @@ fn process_user(process: HANDLE) -> Option<Vec<u8>> {
     Some(unsafe { std::slice::from_raw_parts(sid.0.cast::<u8>(), size) }.to_vec())
 }
 
+/// A security descriptor whose DACL lets only this process's account in, for an object (the
+/// resident's pipe) other accounts on the PC must not reach; freed on drop.
+pub struct OwnAccountOnly(windows::Win32::Security::PSECURITY_DESCRIPTOR);
+
+impl OwnAccountOnly {
+    /// The descriptor; `None` when this process's account can't be read.
+    pub fn new() -> Option<Self> {
+        use windows::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+        // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
+        let me = process_user(unsafe { GetCurrentProcess() })?;
+        // u32s keep the SID aligned as Windows reads it.
+        let mut sid = vec![0u32; me.len().div_ceil(4)];
+        // SAFETY: `sid` holds at least `me.len()` bytes; the two don't overlap.
+        unsafe { std::ptr::copy_nonoverlapping(me.as_ptr(), sid.as_mut_ptr().cast(), me.len()) };
+        let text = sid_text(windows::Win32::Security::PSID(sid.as_mut_ptr().cast()))?;
+        // Full access for this account alone; nothing inherited ("P").
+        let sddl = windows::core::HSTRING::from(format!("D:P(A;;GA;;;{text})"));
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `sddl` is NUL-terminated; `descriptor` is a valid out pointer, freed on drop.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &sddl,
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                None,
+            )
+        }
+        .ok()?;
+        Some(Self(descriptor))
+    }
+
+    /// The attributes to create the object with; valid while `self` lives.
+    pub fn attributes(&self) -> windows::Win32::Security::SECURITY_ATTRIBUTES {
+        windows::Win32::Security::SECURITY_ATTRIBUTES {
+            nLength: u32::try_from(size_of::<windows::Win32::Security::SECURITY_ATTRIBUTES>())
+                .unwrap_or(0),
+            lpSecurityDescriptor: self.0.0,
+            bInheritHandle: false.into(),
+        }
+    }
+}
+
+impl Drop for OwnAccountOnly {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        // SAFETY: the descriptor was allocated with LocalAlloc by the conversion in `new`; freed
+        // once, here.
+        let _ = unsafe { LocalFree(Some(HLOCAL(self.0.0))) };
+    }
+}
+
 /// Whether this process runs as administrator (its token is elevated).
 pub fn is_elevated() -> bool {
     // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.

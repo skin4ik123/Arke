@@ -81,7 +81,17 @@ fn create_instance(name: &[u16], first: bool) -> Option<Pipe> {
     if first {
         open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
     }
-    // SAFETY: name is a NUL-terminated UTF-16 string valid for the call.
+    // Only this account may connect (#1278): the pipe opens folders and runs the integration
+    // API's commands, and Windows' default lets every account on the PC read it.
+    let own = arke_platform::windows::elevation::OwnAccountOnly::new();
+    if own.is_none() {
+        log::warn!("instance pipe: this account couldn't be read; Windows' default access applies");
+    }
+    let attributes = own
+        .as_ref()
+        .map(arke_platform::windows::elevation::OwnAccountOnly::attributes);
+    // SAFETY: name is a NUL-terminated UTF-16 string valid for the call; the attributes and the
+    // descriptor they point at outlive it.
     let handle = unsafe {
         CreateNamedPipeW(
             PCWSTR(name.as_ptr()),
@@ -91,7 +101,7 @@ fn create_instance(name: &[u16], first: bool) -> Option<Pipe> {
             4096,
             MAX_MESSAGE_BYTES as u32,
             0,
-            None,
+            attributes.as_ref().map(std::ptr::from_ref),
         )
     };
     if handle.is_invalid() || handle == INVALID_HANDLE_VALUE {
