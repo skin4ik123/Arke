@@ -29,11 +29,21 @@
 //!   EcoQoS, which `resident.rs` turns on for the whole process, and runs at time-critical
 //!   priority. It sleeps between key events, so this costs nothing.
 //! - It installs the hook again (the new one first, then the old one is removed, so no key slips
-//!   between them) when a key event reached it late, when File Explorer opened at Home or This PC
-//!   while it runs (what a missed Win+E looks like, `refresh`), and every few minutes as a
-//!   backstop. Installing a hook is two cheap system calls; nothing polls. Windows always puts a
-//!   new hook first in line, so this moves Arke's ahead of hooks other programs installed since;
-//!   that changes nothing for them, since they see every key event either way (`answer`).
+//!   between them) when a key event reached it late, when it answered a key event late, when File
+//!   Explorer opened at Home or This PC while it runs (what a missed Win+E looks like, `refresh`),
+//!   and every few minutes as a backstop. Installing a hook is two cheap system calls; nothing
+//!   polls. Windows always puts a new hook first in line, so this moves Arke's ahead of hooks other
+//!   programs installed since; that changes nothing for them, since they see every key event
+//!   either way (`answer`).
+//! - Being first in line, Arke's hook passes each key event on to the hooks after it
+//!   (`CallNextHookEx`) before it answers, so Windows waits for theirs inside its own: when one of
+//!   them is slow (a busy program, or one running as administrator with several hooks, #1410),
+//!   Arke's answer is late and Windows may remove Arke's hook for it. The hook times its whole
+//!   answer and is installed again when one took too long (`SLOW_BY`).
+//!
+//! Where no hook runs because Windows doesn't seem to send Win+E straight to File Explorer, a File
+//! Explorer opening at Home or This PC while "Win+E opens Arke too" is on logs what the check read
+//! (`direct_launch_details`), so a report shows why Win+E went past the registration (#1384).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -81,19 +91,33 @@ const MIN_GAP_MS: u64 = 10_000;
 /// The backstop: installs again this long after the last install, whatever happened.
 const PERIOD_MS: u64 = 5 * 60 * 1000;
 
-/// Whether this PC sends Win+E through File Explorer's direct launch path (see the module docs).
-/// Read only; the value is rewritten by Windows each time Explorer starts.
-pub fn direct_launch_active() -> bool {
+/// Where Windows notes the direct launch handlers of each session, under `HKEY_CURRENT_USER`.
+const SESSION_INFO: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo";
+/// File Explorer's direct launch handler, a value of a session's `DirectLaunchHandlers`.
+const EXPLORER_HANDLER: &str = "microsoft.windows.explorer";
+
+/// This process's session, whose `SessionInfo` subkey [`direct_launch_active`] reads; 0 when it
+/// can't be told, and the lookup just misses.
+fn session() -> u32 {
     let mut session = 0u32;
     // SAFETY: no arguments; returns this process's ID.
     let pid = unsafe { GetCurrentProcessId() };
-    // Ignored: on failure session stays 0 and the lookup just misses.
+    // Ignored: on failure session stays 0.
     // SAFETY: valid out pointer.
     let _ = unsafe { ProcessIdToSessionId(pid, &raw mut session) };
-    let key = wide(format!(
-        r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{session}\DirectLaunchHandlers"
-    ));
-    let value = wide("microsoft.windows.explorer");
+    session
+}
+
+/// The `DirectLaunchHandlers` key of session `session` (a `SessionInfo` subkey name).
+fn handlers_key(session: &str) -> String {
+    format!(r"{SESSION_INFO}\{session}\DirectLaunchHandlers")
+}
+
+/// Whether this PC sends Win+E through File Explorer's direct launch path (see the module docs).
+/// Read only; the value is rewritten by Windows each time Explorer starts.
+pub fn direct_launch_active() -> bool {
+    let key = wide(handlers_key(&session().to_string()));
+    let value = wide(EXPLORER_HANDLER);
     // SAFETY: both strings are NUL-terminated and outlive the call; no data is read back, only
     // whether the value exists.
     let code = unsafe {
@@ -108,6 +132,56 @@ pub fn direct_launch_active() -> bool {
         )
     };
     code == ERROR_SUCCESS
+}
+
+/// What [`direct_launch_active`] read, for the log and a bug report (#1384): this session, the
+/// names of the direct launch handlers registered in it, and any other session whose handlers
+/// include File Explorer's. Names only, never their values. Read only, a few registry reads: call
+/// it when something is to be logged, not on a timer.
+pub fn direct_launch_details() -> String {
+    let session = session().to_string();
+    let handlers = super::reg_value_names(HKEY_CURRENT_USER, &handlers_key(&session));
+    let elsewhere: Vec<String> = super::reg_subkeys(HKEY_CURRENT_USER, SESSION_INFO)
+        .into_iter()
+        .filter(|other| *other != session)
+        .filter(|other| {
+            has_explorer(&super::reg_value_names(
+                HKEY_CURRENT_USER,
+                &handlers_key(other),
+            ))
+        })
+        .collect();
+    describe_direct_launch(&session, &handlers, &elsewhere)
+}
+
+/// Whether `handlers` (value names of a `DirectLaunchHandlers` key) include File Explorer's.
+fn has_explorer(handlers: &[String]) -> bool {
+    handlers
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(EXPLORER_HANDLER))
+}
+
+/// The words of [`direct_launch_details`]: `handlers` are this session's, `elsewhere` the other
+/// sessions that have File Explorer's.
+pub(crate) fn describe_direct_launch(
+    session: &str,
+    handlers: &[String],
+    elsewhere: &[String],
+) -> String {
+    let listed = if handlers.is_empty() {
+        "none".to_owned()
+    } else {
+        handlers.join(", ")
+    };
+    let instead = if elsewhere.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; File Explorer's in session {} instead",
+            elsewhere.join(", ")
+        )
+    };
+    format!("session {session}, direct launch handlers: {listed}{instead}")
 }
 
 /// What the hook does with one key event.
@@ -186,7 +260,8 @@ pub(crate) fn late_by(event: u32, now: u32) -> Option<u32> {
 /// Why the hook thread installs the hook again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reinstall {
-    /// A key event reached the hook late, so Windows may have removed it.
+    /// A key event reached the hook late, or the hook answered one late (the hooks after it
+    /// included), so Windows may have removed it.
     Late,
     /// File Explorer opened at Home or This PC while the hook ran ([`refresh`]).
     Asked,
@@ -203,8 +278,23 @@ pub(crate) enum Plan {
     Wait(u32),
 }
 
+/// Why a late key event made the hook thread install the hook again, for the log: `late_ms` how
+/// late one reached the hook, `slow_ms` how long the hook took to answer one, the hooks after it
+/// included; 0 for neither.
+pub(crate) fn late_reason(late_ms: u32, slow_ms: u32) -> String {
+    let late = (late_ms != 0).then(|| format!("a key event reached it {late_ms} ms late"));
+    let slow = (slow_ms != 0).then(|| {
+        format!("it took {slow_ms} ms to answer a key event, the keyboard hooks after it included")
+    });
+    late.into_iter()
+        .chain(slow)
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
 /// Decides between key events whether to install the hook again: `since_ms` since the last
-/// install, `late` when a key event reached it late since then, `asked` when [`refresh`] asked.
+/// install, `late` when a key event reached it late or was answered late since then, `asked` when
+/// [`refresh`] asked.
 pub(crate) fn plan(since_ms: u64, late: bool, asked: bool) -> Plan {
     let wait = |ms: u64| Plan::Wait(u32::try_from(ms).unwrap_or(u32::MAX));
     if late || asked {
@@ -236,6 +326,13 @@ static BY_SEEN: AtomicBool = AtomicBool::new(false);
 /// The longest delay of a late key event since the hook was last installed; 0 when none was late.
 /// Only the time is kept, never which key.
 static LATE_BY: AtomicU32 = AtomicU32::new(0);
+/// The longest time the hook took to answer a key event since it was last installed, when past
+/// [`LATE_MS`]; 0 when none was. Windows waits for the hooks after Arke's inside Arke's answer
+/// (`answer`), so a slow one there can get Arke's hook removed. Only the time is kept.
+static SLOW_BY: AtomicU32 = AtomicU32::new(0);
+/// Whether "Win+E opens Arke too" is on with Arke in the background, hook or not ([`set_wanted`]):
+/// with no hook running, [`refresh`] then logs why none runs.
+static WANTED: AtomicBool = AtomicBool::new(false);
 /// Set by [`refresh`] while a hook runs; its thread installs the hook again when it next wakes.
 static REFRESH_ASKED: AtomicBool = AtomicBool::new(false);
 /// Wakes the running hook's thread for [`refresh`]; set while a hook runs.
@@ -336,18 +433,30 @@ impl Seen {
 /// taskbar icon, Start), or Win+E went past a hook Windows removed. Reinstalling is harmless in the
 /// first case and repairs the second, so the next Win+E opens Arke. Cheap; from any thread.
 ///
-/// Also logs what the hook had seen by then, and whether the program in use before (`elevated`)
-/// runs above Arke's level, so a report says why Win+E was missed (#34).
-pub fn refresh(elevated: impl FnOnce() -> bool) {
+/// Also logs what the hook had seen by then, and `before`: the program in use before and whether
+/// it runs above Arke's level, so a report says why Win+E was missed (#34, #1410). With no hook
+/// running while "Win+E opens Arke too" is on ([`set_wanted`]), logs instead what the direct launch
+/// check reads now (#1384): if that was a Win+E, Windows went past the registration without the
+/// sign the check looks for.
+pub fn refresh(before: impl FnOnce() -> String) {
     // A share of the event, so it stays open even if the hook stops meanwhile.
     let event = wake().lock().clone();
+    if event.is_none() && WANTED.load(Ordering::Relaxed) {
+        log::info!(
+            "Win+E: File Explorer opened at Home or This PC and no Win+E hook runs; direct launch \
+             {} ({})",
+            if direct_launch_active() {
+                "on now, the hook starts within half a minute"
+            } else {
+                "off, Win+E is left to the registration"
+            },
+            direct_launch_details()
+        );
+    }
     if let Some(event) = event {
         // SAFETY: plain Win32 call; reads the tick count.
         let seen = SEEN.describe(unsafe { GetTickCount() });
-        log::info!(
-            "Win+E hook: {seen}; program in use before {} Arke's level",
-            if elevated() { "above" } else { "not above" }
-        );
+        log::info!("Win+E hook: {seen}; {}", before());
         REFRESH_ASKED.store(true, Ordering::SeqCst);
         // SAFETY: the event stays open while `event` holds a share of it.
         if let Err(err) = unsafe { SetEvent(*event.0) } {
@@ -355,6 +464,12 @@ pub fn refresh(elevated: impl FnOnce() -> bool) {
             log::debug!("Win+E hook: could not wake its thread to reinstall: {err}");
         }
     }
+}
+
+/// Tells [`refresh`] whether "Win+E opens Arke too" is on with Arke in the background, whether or
+/// not a hook runs for it. Cheap; from any thread.
+pub fn set_wanted(wanted: bool) {
+    WANTED.store(wanted, Ordering::Relaxed);
 }
 
 /// The running hook; dropping it removes the hook and ends its thread.
@@ -472,6 +587,7 @@ fn install() -> windows::core::Result<Owned<HHOOK>> {
 fn run(stop: &Event, refresh: &Event, stopped: &AtomicBool) {
     keep_responsive();
     LATE_BY.store(0, Ordering::SeqCst);
+    SLOW_BY.store(0, Ordering::SeqCst);
     REFRESH_ASKED.store(false, Ordering::SeqCst);
     SEEN.clear();
     WIN_AT.store(0, Ordering::SeqCst);
@@ -500,11 +616,14 @@ fn run(stop: &Event, refresh: &Event, stopped: &AtomicBool) {
         }
         let since = u64::try_from(installed.elapsed().as_millis()).unwrap_or(u64::MAX);
         let late = LATE_BY.load(Ordering::SeqCst);
-        let wait_ms = match plan(since, late != 0, REFRESH_ASKED.load(Ordering::SeqCst)) {
+        let slow = SLOW_BY.load(Ordering::SeqCst);
+        let asked = REFRESH_ASKED.load(Ordering::SeqCst);
+        let wait_ms = match plan(since, late != 0 || slow != 0, asked) {
             Plan::Wait(ms) => ms,
             Plan::Reinstall(why) => {
-                reinstall(&mut hook, why, late);
+                reinstall(&mut hook, why, late, slow);
                 LATE_BY.store(0, Ordering::SeqCst);
+                SLOW_BY.store(0, Ordering::SeqCst);
                 REFRESH_ASKED.store(false, Ordering::SeqCst);
                 installed = Instant::now();
                 continue;
@@ -536,7 +655,7 @@ fn run(stop: &Event, refresh: &Event, stopped: &AtomicBool) {
 
 /// Installs a new hook, then removes the old one: while both are in place the new one is asked
 /// first, so no key goes past both. Keeps the old one when installing fails.
-fn reinstall(hook: &mut Owned<HHOOK>, why: Reinstall, late_ms: u32) {
+fn reinstall(hook: &mut Owned<HHOOK>, why: Reinstall, late_ms: u32, slow_ms: u32) {
     match install() {
         Ok(new) => drop(std::mem::replace(hook, new)),
         Err(err) => {
@@ -546,7 +665,7 @@ fn reinstall(hook: &mut Owned<HHOOK>, why: Reinstall, late_ms: u32) {
     }
     match why {
         Reinstall::Late => {
-            log::info!("Win+E hook: reinstalled, a key event reached it {late_ms} ms late");
+            log::info!("Win+E hook: reinstalled, {}", late_reason(late_ms, slow_ms));
         }
         Reinstall::Asked => {
             log::info!("Win+E hook: reinstalled, File Explorer opened at Home or This PC");
@@ -594,7 +713,14 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             // SAFETY: passes the event on unchanged.
             unsafe { CallNextHookEx(None, code, wparam, lparam) }
         };
-        return answer(verdict, later_hooks);
+        let answered = answer(verdict, later_hooks);
+        // How long Windows waited for this answer, mostly for the hooks after Arke's: only the
+        // time, the thread reinstalls the hook after this returns.
+        // SAFETY: plain Win32 call; reads the tick count.
+        if let Some(took) = late_by(now, unsafe { GetTickCount() }) {
+            SLOW_BY.fetch_max(took, Ordering::SeqCst);
+        }
+        return answered;
     }
     // SAFETY: passes the event on unchanged.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -1021,6 +1147,45 @@ mod tests {
             Plan::Reinstall(Reinstall::Late),
             "the late key is the stronger reason"
         );
+    }
+
+    /// #1410: a slow keyboard hook after Arke's makes Arke's answer late, which Windows may punish
+    /// by removing Arke's hook; the reinstall says which kind of lateness it was.
+    #[test]
+    fn a_reinstall_says_whether_a_key_came_late_or_was_answered_late() {
+        assert_eq!(late_reason(250, 0), "a key event reached it 250 ms late");
+        assert_eq!(
+            late_reason(0, 400),
+            "it took 400 ms to answer a key event, the keyboard hooks after it included"
+        );
+        assert_eq!(
+            late_reason(250, 400),
+            "a key event reached it 250 ms late and it took 400 ms to answer a key event, the \
+             keyboard hooks after it included"
+        );
+        // Timed with the same bounds as a late key: a tick count from elsewhere isn't slowness.
+        assert_eq!(late_by(1_000, 1_000 + LATE_MS), Some(LATE_MS));
+        assert_eq!(late_by(1_000, 1_100), None, "answered in time");
+    }
+
+    /// #1384: the log names what the direct launch check read, so a report tells a check that
+    /// looked in the wrong place from a Windows that went past the registration without the sign.
+    #[test]
+    fn the_direct_launch_check_says_what_it_read() {
+        let names = |list: &[&str]| list.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            describe_direct_launch("1", &names(&["http", "msedge"]), &[]),
+            "session 1, direct launch handlers: http, msedge"
+        );
+        assert_eq!(
+            describe_direct_launch("2", &[], &names(&["1"])),
+            "session 2, direct launch handlers: none; File Explorer's in session 1 instead"
+        );
+        assert!(has_explorer(&names(&[
+            "http",
+            "Microsoft.Windows.Explorer"
+        ])));
+        assert!(!has_explorer(&names(&["http", "microsoft-edge"])));
     }
 
     #[test]

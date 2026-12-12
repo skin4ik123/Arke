@@ -472,9 +472,20 @@ fn class_name(hwnd: HWND) -> String {
 /// next to a normal Arke), or one that can't be inspected: not ours to touch. With UAC turned off
 /// every program, Arke included, runs at the same high level, and those windows are Arke's (#343).
 fn above_us(hwnd: HWND) -> bool {
+    let (theirs, ours) = levels(window_pid(hwnd));
+    leaves_to_explorer(theirs, ours)
+}
+
+/// The process that owns `hwnd`; 0 for a window that is gone.
+fn window_pid(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
     // SAFETY: valid out pointer.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+    pid
+}
+
+/// The integrity levels of process `pid` and of Arke, `None` where one can't be read.
+fn levels(pid: u32) -> (Option<u32>, Option<u32>) {
     // SAFETY: opens a query-only handle, closed by the Owned below.
     let theirs = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
         Ok(process) => {
@@ -486,7 +497,41 @@ fn above_us(hwnd: HWND) -> bool {
     };
     // SAFETY: the pseudo handle of this process needs no closing.
     let ours = integrity_level(unsafe { windows::Win32::System::Threading::GetCurrentProcess() });
-    leaves_to_explorer(theirs, ours)
+    (theirs, ours)
+}
+
+/// The program in use before `opened` came up, for the log line of a Win+E that went to File
+/// Explorer (`e_hook::refresh`): whether it runs above Arke's level, where Windows passes none of
+/// its keys to Arke's hook, and then its file name, so a report says which program it was
+/// (#1410). Only then: the programs in use at Arke's level are nobody else's business.
+fn describe_used_before(opened: HWND) -> String {
+    let Some(window) = used_before(opened) else {
+        return used_before_text(None, None);
+    };
+    let pid = window_pid(window);
+    let (theirs, ours) = levels(pid);
+    let exe = if leaves_to_explorer(theirs, ours) {
+        super::inuse::exe_name(pid)
+    } else {
+        None
+    };
+    used_before_text(Some((theirs, ours)), exe.as_deref())
+}
+
+/// The words of [`describe_used_before`]: `found` are the program's and Arke's integrity levels
+/// (`None` when no program was found), `exe` its file name.
+fn used_before_text(found: Option<(Option<u32>, Option<u32>)>, exe: Option<&str>) -> String {
+    let named = exe.map_or_else(String::new, |exe| format!(" ({exe})"));
+    match found {
+        None => "no program in use before found".to_owned(),
+        Some((theirs, ours)) if !leaves_to_explorer(theirs, ours) => {
+            "program in use before not above Arke's level".to_owned()
+        }
+        Some((Some(_), Some(_))) => format!("program in use before{named} above Arke's level"),
+        Some(_) => {
+            format!("program in use before{named} of a level Arke can't read, counted as above")
+        }
+    }
 }
 
 /// The window in use before `opened` came up: the foreground window while `opened` isn't it yet,
@@ -939,8 +984,8 @@ impl Watch {
             log::info!("takeover: File Explorer opened at {parsing}, leaving it");
             // Where Windows sends Win+E straight to File Explorer, this is what a Win+E looks like
             // when Windows removed the Win+E hook: the hook (if one runs) installs itself again,
-            // so the next Win+E opens Arke (#34).
-            super::e_hook::refresh(|| used_before(hwnd).is_some_and(above_us));
+            // so the next Win+E opens Arke (#34). With no hook running, it logs why none runs.
+            super::e_hook::refresh(|| describe_used_before(hwnd));
             return None;
         }
         if !takeover::allowed_by_test_root(&target, self.test_root.as_deref()) {
@@ -2402,5 +2447,32 @@ mod tests {
         let ours =
             integrity_level(unsafe { windows::Win32::System::Threading::GetCurrentProcess() });
         assert!(ours.is_some_and(|level| level >= 0x1000), "{ours:?}");
+    }
+
+    /// #1410: the log line of a Win+E that went to File Explorer names the program in front only
+    /// when it is above Arke's level, where Arke's hook gets none of its keys.
+    #[test]
+    fn the_program_before_is_named_only_above_arkes_level() {
+        let (medium, high) = (Some(0x2000), Some(0x3000));
+        assert_eq!(
+            used_before_text(Some((high, medium)), Some("Tool.exe")),
+            "program in use before (Tool.exe) above Arke's level"
+        );
+        assert_eq!(
+            used_before_text(Some((medium, medium)), None),
+            "program in use before not above Arke's level"
+        );
+        assert_eq!(
+            used_before_text(Some((None, medium)), Some("Tool.exe")),
+            "program in use before (Tool.exe) of a level Arke can't read, counted as above"
+        );
+        assert_eq!(
+            used_before_text(Some((None, medium)), None),
+            "program in use before of a level Arke can't read, counted as above"
+        );
+        assert_eq!(
+            used_before_text(None, None),
+            "no program in use before found"
+        );
     }
 }
