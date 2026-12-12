@@ -173,12 +173,13 @@ impl Desk {
         if dx == 0 && dy == 0 {
             return;
         }
+        let inside = self.keep_inside();
         let places: Vec<(String, (i32, i32))> = self
             .layout
             .items
             .iter()
             .filter(|i| dragged.names.contains(&i.parsing))
-            .map(|i| (i.parsing.clone(), (i.at.0 + dx, i.at.1 + dy)))
+            .map(|i| (i.parsing.clone(), inside((i.at.0 + dx, i.at.1 + dy))))
             .collect();
         // Drawn there at once; the shell's places (snapped to its grid) come with the next read.
         for item in &mut self.layout.items {

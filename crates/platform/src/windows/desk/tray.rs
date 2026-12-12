@@ -208,6 +208,9 @@ fn apply(
     let id = notice.id();
     let at = icons.iter().position(|icon| icon.id == id);
     match (notice.message, at) {
+        // More icons than any notification area shows: a program adding them without end
+        // doesn't take the memory and the bar with it.
+        (m, None) if m == NIM_ADD.0 && icons.len() >= MAX_ICONS => false,
         (m, None) if m == NIM_ADD.0 => {
             let mut icon = TrayIcon {
                 id,
@@ -268,8 +271,15 @@ fn icon_pixels(handle: u32) -> Option<Thumbnail> {
     let color = unsafe { Owned::new(parts.hbmColor) };
     // SAFETY: as above.
     let mask = unsafe { Owned::new(parts.hbmMask) };
+    // A notification area icon is drawn at 16 to 32 pixels; a huge bitmap isn't kept.
     crate::windows::icons::icon_pixels(*color, *mask)
+        .filter(|p| p.width <= MAX_ICON_SIDE && p.height <= MAX_ICON_SIDE)
 }
+
+/// The most icons the notification area keeps.
+const MAX_ICONS: usize = 128;
+/// The largest icon bitmap side it keeps, in pixels.
+const MAX_ICON_SIDE: u32 = 256;
 
 /// The tray thread's state.
 struct TrayState {

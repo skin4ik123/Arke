@@ -117,9 +117,6 @@ pub(super) fn start(cx: &mut App) -> Shared {
         native_hidden: false,
     }));
     arrange(&shared, false, cx);
-    if shared.borrow().native_hidden {
-        shell_desk::hold_native_hidden();
-    }
     // After Windows' taskbar is hidden: from now on its app bar questions come to this process.
     let icons = shell_desk::host_tray();
     let tasks = shared.borrow().tasks.clone();
@@ -184,6 +181,8 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
             // would move the icons in the band between.
             if taskbars.native_hidden && !was_hidden {
                 shell_desk::wait_for_native_strip_gone(NATIVE_GONE_WAIT);
+                // Kept hidden from now on (once; also when the first hide didn't take).
+                shell_desk::hold_native_hidden();
             }
         }
     }

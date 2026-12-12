@@ -246,11 +246,20 @@ pub fn hide_native(saved: &Path) -> bool {
     true
 }
 
+/// [`hold_native_hidden`]'s thread runs.
+static HOLDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Keeps Windows' taskbars hidden from now on: one set to hide automatically comes back when the
 /// pointer touches the screen's edge (Windows 10 does that even to a hidden one), and would take
 /// the clicks meant for Arke's. A hook on a thread of its own hears any window being shown and
-/// hides Windows' taskbars again at once; nothing is polled. Call once, after [`hide_native`].
+/// hides Windows' taskbars again at once; nothing is polled. Called after [`hide_native`] took;
+/// again, it does nothing.
 pub fn hold_native_hidden() {
+    // Once: called again whenever Windows' taskbar was hidden (also later, when the first hide
+    // didn't take).
+    if HOLDING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     crate::spawn_thread("native-taskbar", || {
         use windows::Win32::UI::Accessibility::SetWinEventHook;
         use windows::Win32::UI::WindowsAndMessaging::{
@@ -271,6 +280,7 @@ pub fn hold_native_hidden() {
         };
         if hook.is_invalid() {
             log::warn!("taskbar: Windows' taskbar may come back at the screen's edge");
+            HOLDING.store(false, std::sync::atomic::Ordering::Relaxed);
             return;
         }
         let mut msg = MSG::default();

@@ -342,10 +342,8 @@ impl Desk {
             self.shell.release_shell_menu(read.session);
             return;
         };
-        let mut strip = Strip {
-            rename: Some(Act::Rename),
-            ..Strip::default()
-        };
+        // Rename only where Windows' own menu offers it (not for This PC's items, say).
+        let mut strip = Strip::default();
         let mut properties = None;
         let windows = windows_rows(&read.entries, true, &mut strip, &mut properties);
         let rows = if items {
@@ -1174,7 +1172,10 @@ fn windows_rows(
                             strip.delete = Some(Act::Windows(*id));
                             continue;
                         }
-                        Some("rename") => continue,
+                        Some("rename") => {
+                            strip.rename = Some(Act::Rename);
+                            continue;
+                        }
                         Some("windows.modernshare" | "share") => {
                             strip.share = Some(Act::Windows(*id));
                             continue;
@@ -1276,7 +1277,12 @@ mod tests {
         assert_eq!(strip.cut, Some(Act::Windows(2)));
         assert_eq!(strip.copy, Some(Act::Windows(3)));
         assert_eq!(strip.delete, Some(Act::Windows(6)));
+        assert_eq!(strip.rename, Some(Act::Rename), "Windows offers it");
         assert!(properties.is_some());
+        // An item Windows doesn't rename: no Rename button.
+        let mut strip = Strip::default();
+        let _ = windows_rows(&entries[..6], true, &mut strip, &mut None);
+        assert_eq!(strip.rename, None);
     }
 
     #[test]

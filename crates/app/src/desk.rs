@@ -536,6 +536,8 @@ struct Desk {
     menu: Option<menu::Menu>,
     /// The item being renamed.
     renaming: Option<rename::Renaming>,
+    /// The desktop takes the keys back on its next frame (the box that had them went).
+    refocus: bool,
     /// Where the left button went down on an item, for a drag's move.
     press_at: Option<Point<Pixels>>,
     /// A drag of the desktop's items is with Windows drag and drop now (over another program).
@@ -647,6 +649,7 @@ impl Desk {
             view_state: shell_desk::view_state(),
             menu: None,
             renaming: None,
+            refocus: false,
             press_at: None,
             handed_out: false,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
@@ -882,6 +885,16 @@ impl Desk {
             .map(|i| i.parsing.as_str())
             .collect();
         self.pick.keep_only(&names);
+        // The item being renamed went (deleted or moved elsewhere): its box goes with it, and the
+        // keys come back to the desktop.
+        if self
+            .renaming
+            .as_ref()
+            .is_some_and(|r| !names.contains(r.parsing.as_str()))
+        {
+            self.renaming = None;
+            self.refocus = true;
+        }
         let stale: Vec<String> = self
             .kept_icons
             .iter()
@@ -911,6 +924,16 @@ impl Desk {
         self.save_soon(cx);
         self.place_landing(cx);
         cx.notify();
+    }
+
+    /// What keeps an item's top left corner (the view's physical pixels) where its whole cell is
+    /// on the desktop: items dragged or dropped near an edge stay on the screen.
+    fn keep_inside(&self) -> impl Fn((i32, i32)) -> (i32, i32) + use<> {
+        let (width, height) = shell_desk::client_size(self.view).unwrap_or((i32::MAX, i32::MAX));
+        let (cell_w, cell_h) = self.layout.spacing;
+        let right = width.saturating_sub(cell_w.max(1)).max(0);
+        let bottom = height.saturating_sub(cell_h.max(1)).max(0);
+        move |(x, y)| (x.clamp(0, right), y.clamp(0, bottom))
     }
 
     /// Files from another program let go on the empty desktop: as their items come, they move
@@ -953,6 +976,7 @@ impl Desk {
         if come.is_empty() {
             return;
         }
+        let inside = self.keep_inside();
         let (cell_w, cell_h) = self.layout.spacing;
         let (cell_w, cell_h) = (cell_w.max(1), cell_h.max(1));
         // The pointer over the middle of the first icon, near its top.
@@ -967,7 +991,7 @@ impl Desk {
                     first.0 + (k / per_column) * cell_w,
                     first.1 + (k % per_column) * cell_h,
                 );
-                (parsing, at)
+                (parsing, inside(at))
             })
             .collect();
         for item in &mut self.layout.items {
@@ -1458,6 +1482,9 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.refocus) {
+            window.focus(&self.focus, cx);
+        }
         self.sync_menu_popups(cx);
         let scale = window.scale_factor().max(0.5);
         self.scale = scale;
