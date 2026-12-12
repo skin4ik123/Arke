@@ -297,6 +297,8 @@ pub(crate) struct Launcher {
     rows: Vec<Row>,
     /// The lit row, among the rows that do something: none until a search or an arrow key.
     lit: Option<usize>,
+    /// The lit tile of "At hand" (the arrows reach them from the box, before the rows).
+    tile_lit: Option<usize>,
     /// A command chosen once: chosen again, it is done.
     armed: Option<Command>,
     /// When it was armed: chosen again sooner than [`ARM_PAUSE`] is a double click, not a yes.
@@ -368,6 +370,7 @@ impl Launcher {
             view: View::Home,
             rows: Vec::new(),
             lit: None,
+            tile_lit: None,
             armed: None,
             armed_at: Instant::now(),
             enter_down: false,
@@ -391,6 +394,7 @@ impl Launcher {
     fn typed(&mut self, cx: &mut Context<Self>) {
         self.armed = None;
         self.lit = None;
+        self.tile_lit = None;
         let query = self.query(cx);
         if query.is_empty() {
             if self.view == View::Search {
@@ -882,11 +886,85 @@ impl Launcher {
     }
 
     fn up(&mut self, _: &LauncherUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_lit(-1, true, cx);
+        if !self.tiles_up(cx) {
+            self.step_lit(-1, true, cx);
+        }
     }
 
     fn down(&mut self, _: &LauncherDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_lit(1, true, cx);
+        if !self.tiles_down(cx) {
+            self.step_lit(1, true, cx);
+        }
+    }
+
+    /// How many "At hand" tiles show (on the start page only).
+    fn tile_count(&self, cx: &App) -> usize {
+        if self.view == View::Home {
+            self.at_hand(cx).len()
+        } else {
+            0
+        }
+    }
+
+    /// Down among the tiles: from the box to the first, a row of tiles down, from the last row to
+    /// the rows below. Whether the tiles took it.
+    fn tiles_down(&mut self, cx: &mut Context<Self>) -> bool {
+        let count = self.tile_count(cx);
+        if count == 0 {
+            return false;
+        }
+        match (self.tile_lit, self.lit) {
+            (Some(tile), _) if tile + AT_HAND_ROW < count => {
+                self.tile_lit = Some(tile + AT_HAND_ROW);
+            }
+            // Past the last row of tiles: on to the first row below.
+            (Some(_), _) => {
+                self.tile_lit = None;
+                self.lit = None;
+                return false;
+            }
+            (None, None) => self.tile_lit = Some(0),
+            (None, Some(_)) => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// Up among the tiles: a row of tiles up, from the first row back to the box; from the first
+    /// row below them to their last row. Whether the tiles took it.
+    fn tiles_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let count = self.tile_count(cx);
+        if count == 0 {
+            return false;
+        }
+        match (self.tile_lit, self.lit) {
+            (Some(tile), _) => self.tile_lit = tile.checked_sub(AT_HAND_ROW),
+            (None, Some(0)) => {
+                self.lit = None;
+                self.tile_lit = Some((count - 1) / AT_HAND_ROW * AT_HAND_ROW);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// Left and Right while a tile is lit move along the tiles (else they move in the box).
+    fn tile_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(tile) = self.tile_lit.filter(|_| self.view == View::Home) else {
+            return;
+        };
+        let count = self.tile_count(cx);
+        let next = match event.keystroke.key.as_str() {
+            "left" => tile.checked_sub(1),
+            "right" => Some(tile + 1).filter(|&t| t < count),
+            _ => return,
+        };
+        if let Some(next) = next {
+            self.tile_lit = Some(next);
+            cx.notify();
+        }
+        cx.stop_propagation();
     }
 
     fn page_up(&mut self, _: &LauncherPageUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -947,6 +1025,12 @@ impl Launcher {
 
     /// Enter (or a click): the lit row's action; `admin`: as administrator.
     fn choose(&mut self, admin: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tile) = self.tile_lit.filter(|_| self.view == View::Home) {
+            if let Some((_, target)) = self.at_hand(cx).into_iter().nth(tile) {
+                self.run(Action::Open(target), admin, window, cx);
+            }
+            return;
+        }
         let Some(&row) = self
             .lit
             .and_then(|lit| self.choosable().get(lit).copied())
@@ -1494,6 +1578,9 @@ impl Launcher {
                                     .gap(theme::s_6())
                                     .rounded(theme::r_8())
                                     .cursor_pointer()
+                                    .when(self.tile_lit == Some(ix), |d| {
+                                        d.bg(theme::list_selection(true))
+                                    })
                                     .hover(|s| s.bg(theme::wash()))
                                     .child(Self::picture(picture, theme::scaled_px(32.)))
                                     .child(
@@ -1692,6 +1779,7 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::admin))
             .on_key_up(cx.listener(Self::key_up))
+            .capture_key_down(cx.listener(Self::tile_key))
             .size_full()
             .flex()
             .flex_col()
