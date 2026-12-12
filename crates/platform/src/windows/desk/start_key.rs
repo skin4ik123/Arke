@@ -47,7 +47,13 @@ const REINSTALL_MS: u32 = 5 * 60 * 1000;
 struct Keys {
     win: Option<u32>,
     alone: bool,
+    /// When the Windows key last went down (or repeated), in the events' milliseconds.
+    last: u32,
 }
+
+/// A Windows key going down this long after its last down is a new press, not a repeat: its
+/// key-up was lost (Win+L locks before it comes, a secure desktop takes it).
+const NEW_PRESS_MS: u32 = 1500;
 
 /// What the hook does with a key event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,19 +65,26 @@ enum Verdict {
     Launch(u32),
 }
 
-/// The hook's decision for key `vk` going down or up, given what it knew; the new state.
-fn decide(keys: Keys, vk: u32, down: bool) -> (Keys, Verdict) {
+/// The hook's decision for key `vk` going down or up at `time` (the event's milliseconds), given
+/// what it knew; the new state.
+fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
     let is_win = vk == VK_LWIN || vk == VK_RWIN;
+    let fresh = Keys {
+        win: Some(vk),
+        alone: true,
+        last: time,
+    };
     match (is_win, down, keys.win) {
-        // A Windows key goes down (its repeats leave it as it is).
-        (true, true, None) => (
-            Keys {
-                win: Some(vk),
-                alone: true,
-            },
-            Verdict::Pass,
-        ),
-        (true, true, Some(held)) if held == vk => (keys, Verdict::Pass),
+        // A Windows key goes down.
+        (true, true, None) => (fresh, Verdict::Pass),
+        // Its repeats leave it as it is; long after, it is a press of its own.
+        (true, true, Some(held)) if held == vk => {
+            if time.wrapping_sub(keys.last) > NEW_PRESS_MS {
+                (fresh, Verdict::Pass)
+            } else {
+                (Keys { last: time, ..keys }, Verdict::Pass)
+            }
+        }
         // The other Windows key too, or any other key while a Windows key is down: a shortcut,
         // not the key alone.
         (_, true, Some(_)) => (
@@ -95,7 +108,13 @@ fn decide(keys: Keys, vk: u32, down: bool) -> (Keys, Verdict) {
 }
 
 thread_local! {
-    static KEYS: Cell<Keys> = const { Cell::new(Keys { win: None, alone: false }) };
+    static KEYS: Cell<Keys> = const {
+        Cell::new(Keys {
+            win: None,
+            alone: false,
+            last: 0,
+        })
+    };
     static THREAD: Cell<u32> = const { Cell::new(0) };
     static SINK: Cell<Option<flume::Sender<()>>> = const { Cell::new(None) };
 }
@@ -165,13 +184,26 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
     if code == HC_ACTION.cast_signed() {
         // SAFETY: for WH_KEYBOARD_LL with HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        // Sent keys (the hook's own, another program's) go straight on.
-        if info.flags.0 & LLKHF_INJECTED.0 == 0 {
-            let message = u32::try_from(wparam.0).unwrap_or(0);
-            let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let message = u32::try_from(wparam.0).unwrap_or(0);
+        let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
+        // Sent keys (the hook's own, another program's) go straight on; one sent while a
+        // Windows key is held makes it a shortcut all the same.
+        if info.flags.0 & LLKHF_INJECTED.0 != 0 {
+            if down {
+                KEYS.with(|k| {
+                    let keys = k.get();
+                    if keys.win.is_some() {
+                        k.set(Keys {
+                            alone: false,
+                            ..keys
+                        });
+                    }
+                });
+            }
+        } else {
             let up = matches!(message, WM_KEYUP | WM_SYSKEYUP);
             if down || up {
-                let (keys, verdict) = decide(KEYS.with(Cell::get), info.vkCode, down);
+                let (keys, verdict) = decide(KEYS.with(Cell::get), info.vkCode, down, info.time);
                 KEYS.with(|k| k.set(keys));
                 if let Verdict::Launch(vk) = verdict {
                     let thread = THREAD.with(Cell::get);
@@ -223,15 +255,38 @@ mod tests {
     use super::*;
 
     fn run_keys(events: &[(u32, bool)]) -> Vec<Verdict> {
+        let timed: Vec<(u32, bool, u32)> = events
+            .iter()
+            .zip((0..).map(|n| n * 30))
+            .map(|(&(vk, down), time)| (vk, down, time))
+            .collect();
+        run_timed(&timed)
+    }
+
+    fn run_timed(events: &[(u32, bool, u32)]) -> Vec<Verdict> {
         let mut keys = Keys::default();
         events
             .iter()
-            .map(|&(vk, down)| {
-                let (next, verdict) = decide(keys, vk, down);
+            .map(|&(vk, down, time)| {
+                let (next, verdict) = decide(keys, vk, down, time);
                 keys = next;
                 verdict
             })
             .collect()
+    }
+
+    #[test]
+    fn a_press_after_a_lost_key_up_opens_the_launcher() {
+        // Win+L: the Windows key's up is lost while the computer locks. The next press, after
+        // the unlock, is a press of its own.
+        let verdicts = run_timed(&[
+            (VK_LWIN, true, 0),
+            (0x4C, true, 50),
+            (0x4C, false, 80),
+            (VK_LWIN, true, 20_000),
+            (VK_LWIN, false, 20_100),
+        ]);
+        assert_eq!(verdicts.last(), Some(&Verdict::Launch(VK_LWIN)));
     }
 
     #[test]

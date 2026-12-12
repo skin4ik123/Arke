@@ -513,11 +513,16 @@ thread_local! {
 /// Keeps the keyboard on Arke's desktop while the shell's desktop has it: whenever the shell gives
 /// it to its own icon list under Arke's (a click activates the desktop, Alt+Tab, Win+D, a window
 /// closing), it goes on to Arke's window. Dropping it stops that.
-pub struct KeyboardKeeper(HWINEVENTHOOK);
+pub struct KeyboardKeeper(HWINEVENTHOOK, (isize, isize));
 
 impl Drop for KeyboardKeeper {
     fn drop(&mut self) {
-        KEEPING.with(|k| k.set(None));
+        // Not a newer keeper's (made for a new desktop window before this one went).
+        KEEPING.with(|k| {
+            if k.get() == Some(self.1) {
+                k.set(None);
+            }
+        });
         // SAFETY: the hook was set by `keep_keyboard` on this thread and is unhooked once.
         let _ = unsafe { UnhookWinEvent(self.0) };
     }
@@ -534,7 +539,8 @@ pub fn keep_keyboard(window: WindowRef, view: WindowRef) -> Option<KeyboardKeepe
     if thread == 0 {
         return None;
     }
-    KEEPING.with(|k| k.set(Some((list.0 as isize, window.raw()))));
+    let keeping = (list.0 as isize, window.raw());
+    let before = KEEPING.with(|k| k.replace(Some(keeping)));
     // SAFETY: an out-of-context hook: Windows posts the events to this thread, which pumps
     // messages, and calls `on_focus` from it; nothing is loaded into the shell's process.
     let hook = unsafe {
@@ -549,10 +555,10 @@ pub fn keep_keyboard(window: WindowRef, view: WindowRef) -> Option<KeyboardKeepe
         )
     };
     if hook.is_invalid() {
-        KEEPING.with(|k| k.set(None));
+        KEEPING.with(|k| k.set(before));
         return None;
     }
-    Some(KeyboardKeeper(hook))
+    Some(KeyboardKeeper(hook, keeping))
 }
 
 /// The keyboard went somewhere in the shell's desktop thread: from its icon list, on to Arke's
