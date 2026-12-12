@@ -432,6 +432,26 @@ pub fn redirect_target(from: &str, location: &str) -> Option<(String, bool)> {
     Some((target, same))
 }
 
+/// The next hop of a response `status` with `location`, if the request goes on there: the URL,
+/// and whether the sign-in goes along. A redirect within the same server is followed for any
+/// request that can be sent again; one to another server only for a plain download (`GET`), which
+/// is how WebDAV front ends for cloud drives hand a file over to their CDN, and without the
+/// sign-in.
+#[must_use]
+fn next_hop(
+    method: &str,
+    status: u16,
+    location: Option<&str>,
+    from: &str,
+    replayable: bool,
+) -> Option<(String, bool)> {
+    if !replayable || !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let (target, same) = redirect_target(from, location?)?;
+    (same || method == "GET").then_some((target, same))
+}
+
 impl WinHttp {
     /// Opens the session (no network access yet).
     pub fn new() -> RemoteResult<Self> {
@@ -442,9 +462,9 @@ impl WinHttp {
 }
 
 impl Transport for WinHttp {
-    /// Follows redirects within the same server itself ([`redirect_target`]); one to another
-    /// server is the caller's to decide on (its status comes back), and an upload's isn't
-    /// followed, its body being sent already.
+    /// Follows redirects itself ([`next_hop`]): within the same server for anything but an
+    /// upload (its body being sent already), and for a download also to another server, without
+    /// the sign-in. Any other redirect comes back as its status.
     fn send(
         &self,
         request: Request<'_>,
@@ -457,20 +477,28 @@ impl Transport for WinHttp {
             headers,
             mut body,
         } = request;
-        let headers: Vec<&(&'static str, String)> = headers.iter().collect();
+        let mut headers: Vec<&(&'static str, String)> = headers.iter().collect();
         let mut redirects = 0;
         loop {
             let (status, location) = self.once(method, &url, &headers, &mut body, out, progress)?;
             let again = !matches!(body, Body::Stream { .. }) && redirects < MAX_REDIRECTS;
-            let next = location
-                .filter(|_| again && (300..400).contains(&status))
-                .and_then(|location| redirect_target(&url, &location));
-            match next {
-                Some((next, true)) => {
+            match next_hop(method, status, location.as_deref(), &url, again) {
+                Some((next, same)) => {
+                    if !same {
+                        log::info!("{method}: redirected to another server ({status})");
+                        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+                    }
                     url = next;
                     redirects += 1;
                 }
-                _ => return Ok(status),
+                None => {
+                    if (300..400).contains(&status) {
+                        log::warn!(
+                            "{method} answered {status} with Location {location:?}, not followed"
+                        );
+                    }
+                    return Ok(status);
+                }
             }
         }
     }
@@ -548,6 +576,30 @@ impl WinHttp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A download follows a redirect to another server (without the sign-in); other requests
+    /// only within the server, and nothing is followed once the body is sent.
+    #[test]
+    fn download_redirects_leave_the_server() {
+        let from = "https://nas.example.com/dav/a.json";
+        let cdn = "https://cdn.example.net/f?sig=1";
+        assert_eq!(
+            next_hop("GET", 302, Some(cdn), from, true),
+            Some((cdn.into(), false))
+        );
+        assert_eq!(
+            next_hop("GET", 302, Some("/dav/b.json"), from, true),
+            Some(("https://nas.example.com:443/dav/b.json".into(), true))
+        );
+        assert_eq!(next_hop("PROPFIND", 302, Some(cdn), from, true), None);
+        assert_eq!(next_hop("GET", 302, Some(cdn), from, false), None);
+        assert_eq!(next_hop("GET", 200, Some(cdn), from, true), None);
+        assert_eq!(next_hop("GET", 302, None, from, true), None);
+        assert_eq!(
+            next_hop("GET", 302, Some("http://cdn.example.net/f"), from, true),
+            None
+        );
+    }
 
     /// A redirect is followed to an http(s) URL or a path on the same server, never from https to
     /// http; the sign-in goes along only to the same scheme, host and port.
