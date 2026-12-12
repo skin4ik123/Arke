@@ -448,6 +448,17 @@ fn is_path_query(query: &str) -> bool {
     query.contains(['\\', '/'])
 }
 
+/// A path, or a path query, as nucleo is given it: Ё as Е, and `\` as `/` (nucleo reads a
+/// backslash before a letter outside ASCII as an escape, so `сосны\план` found nothing).
+fn path_text(text: &str) -> Cow<'_, str> {
+    let plain = crate::filter::plain_yo(text);
+    if plain.contains('\\') {
+        Cow::Owned(plain.replace('\\', "/"))
+    } else {
+        plain
+    }
+}
+
 /// What nucleo matches for the query's name text, as [`Query::names`] says.
 fn pattern_text(query: &Query) -> Cow<'_, str> {
     match query.names {
@@ -462,7 +473,11 @@ fn pattern_text(query: &Query) -> Cow<'_, str> {
 fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, usize) {
     let path = is_path_query(text);
     let pattern = nucleo::pattern::Pattern::parse(
-        &crate::filter::plain_yo(&exact_text(text)),
+        &if path {
+            path_text(&exact_text(text)).into_owned()
+        } else {
+            crate::filter::plain_yo(&exact_text(text)).into_owned()
+        },
         CaseMatching::Ignore,
         Normalization::Smart,
     );
@@ -470,7 +485,7 @@ fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, u
     let mut buf = Vec::new();
     let (mut exact, similar): (Vec<_>, Vec<_>) = hits.into_iter().partition(|hit| {
         if path {
-            let rel = crate::filter::plain_yo(&hit.rel);
+            let rel = path_text(&hit.rel);
             pattern
                 .score(nucleo::Utf32Str::new(&rel, &mut buf), &mut matcher)
                 .is_some()
@@ -486,8 +501,13 @@ fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, u
 }
 
 fn reparse(nucleo: &mut Nucleo<Arc<SearchHit>>, query: &str, append: bool) {
-    let query = &*crate::filter::plain_yo(query);
-    let (active, inactive) = if is_path_query(query) {
+    let path = is_path_query(query);
+    let query = &*if path {
+        path_text(query)
+    } else {
+        crate::filter::plain_yo(query)
+    };
+    let (active, inactive) = if path {
         (COL_PATH, COL_NAME)
     } else {
         (COL_NAME, COL_PATH)
@@ -632,8 +652,8 @@ fn push_hit(injector: &Injector<Arc<SearchHit>>, progress: &Progress, hit: Searc
     }
     injector.push(hit, |hit, cols| {
         cols[COL_NAME] = hit.entry.name.as_ref().into();
-        // Ё as Е in a path query too (the query is written so, `reparse`).
-        cols[COL_PATH] = crate::filter::plain_yo(&hit.rel).as_ref().into();
+        // Written as path queries are (`path_text`).
+        cols[COL_PATH] = path_text(&hit.rel).as_ref().into();
     });
 }
 
@@ -1133,18 +1153,48 @@ mod tests {
         let g = svc.set_query("берёз", Clock::default());
         assert_eq!(rels(&settle(&rx, g)), ["берёза.png"]);
         // A path query too.
+        let sep = std::path::MAIN_SEPARATOR;
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\q", vec![dir("Ёлки")]);
-        fs.insert_dir(r"C:\q\Ёлки", vec![file("план.txt")]);
+        fs.insert_dir(format!("C:{sep}q"), vec![dir("Ёлки"), dir("Сосны")]);
+        fs.insert_dir(format!("C:{sep}q{sep}Ёлки"), vec![file("план.txt")]);
+        fs.insert_dir(format!("C:{sep}q{sep}Сосны"), vec![file("план.txt")]);
         let (sink, rx) = collect();
         let svc = SearchService::new(fs, sink);
         let g = svc.start(
-            PathBuf::from(r"C:\q"),
+            PathBuf::from(format!("C:{sep}q")),
             false,
-            r"елки\план",
+            &format!("елки{sep}план"),
             Clock::default(),
         );
-        assert_eq!(rels(&settle(&rx, g)), [r"Ёлки\план.txt"]);
+        assert_eq!(rels(&settle(&rx, g)), [format!("Ёлки{sep}план.txt")]);
+        let g = svc.set_query(&format!("сосны{sep}план"), Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), [format!("Сосны{sep}план.txt")]);
+        let g = svc.set_query(&format!("елки{sep}план"), Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), [format!("Ёлки{sep}план.txt")]);
+    }
+
+    /// A path query with a backslash before a letter outside ASCII finds what it names (nucleo
+    /// took that backslash for an escape), Ё as Е in it too. The names hold the backslash here,
+    /// so the test reads alike on every system.
+    #[test]
+    fn a_path_query_finds_in_any_alphabet() {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            "C:/w",
+            vec![
+                file("Ёлки\\план.txt"),
+                file("src\\exp.rs"),
+                file("Сосны\\план.txt"),
+            ],
+        );
+        let (sink, rx) = collect();
+        let svc = SearchService::new(fs, sink);
+        let g = svc.start(PathBuf::from("C:/w"), false, "src\\exp", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), ["src\\exp.rs"]);
+        let g = svc.set_query("сосны\\план", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), ["Сосны\\план.txt"]);
+        let g = svc.set_query("елки\\план", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), ["Ёлки\\план.txt"]);
     }
 
     /// #396: an exact search lists the names as typed; a similar one lists them first and the
