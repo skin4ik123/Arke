@@ -83,6 +83,10 @@ const SETTLE: Duration = Duration::from_millis(1500);
 /// How long the pointer rests on a button before its windows are listed over it.
 const HOVER_OPEN: Duration = Duration::from_millis(450);
 
+/// How long after the bars opened the desktop's icons the swap of the taskbars moved are put
+/// back: the bars' strips are kept on their first frames.
+const ICONS_BACK_AFTER: Duration = Duration::from_millis(2500);
+
 /// How long files dragged over a button rest there before its window comes forward (to drop them
 /// into it), as on Windows' taskbar.
 const DRAG_RAISE: Duration = Duration::from_millis(600);
@@ -116,7 +120,17 @@ pub(super) fn start(cx: &mut App) -> Shared {
         bars: Vec::new(),
         native_hidden: false,
     }));
+    // Where the desktop's icons are before Windows' taskbar gives its strip up and Prostor's
+    // takes one: the change of the work area between can move icons near the edge, and Windows
+    // doesn't move them back. They are put back once the bars have their strips.
+    let before = crate::desk::items_now();
     arrange(&shared, false, cx);
+    if let Some(before) = before {
+        crate::platform::spawn_thread("desk-icons-back", move || {
+            std::thread::sleep(ICONS_BACK_AFTER);
+            crate::desk::put_items_back(&before);
+        });
+    }
     // After Windows' taskbar is hidden: from now on its app bar questions come to this process.
     let icons = shell_desk::host_tray();
     let tasks = shared.borrow().tasks.clone();

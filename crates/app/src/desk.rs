@@ -252,20 +252,25 @@ pub(crate) fn items_now() -> Option<Vec<(String, (i32, i32))>> {
 /// back where they were right before (`before`, from [`items_now`]). Blocks for a moment while
 /// the shell lays its desktop out again: a background thread's work, or the quit's.
 pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
-    std::thread::sleep(ITEMS_SETTLE);
-    let Some(now) = shell_desk::layout() else {
-        return;
-    };
-    let moved: Vec<(String, (i32, i32))> = before
-        .iter()
-        .filter(|(parsing, at)| {
-            now.items
-                .iter()
-                .any(|item| &item.parsing == parsing && item.at != *at)
-        })
-        .cloned()
-        .collect();
-    if !moved.is_empty() {
+    // Twice: the shell may still be laying its desktop out after the first look (a taskbar
+    // coming back takes a moment to keep its strip).
+    for _ in 0..2 {
+        std::thread::sleep(ITEMS_SETTLE);
+        let Some(now) = shell_desk::layout() else {
+            return;
+        };
+        let moved: Vec<(String, (i32, i32))> = before
+            .iter()
+            .filter(|(parsing, at)| {
+                now.items
+                    .iter()
+                    .any(|item| &item.parsing == parsing && item.at != *at)
+            })
+            .cloned()
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
         log::info!("desktop: {} icons put back where they were", moved.len());
         shell_desk::place_items(&moved);
     }

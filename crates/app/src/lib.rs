@@ -554,6 +554,12 @@ fn app_main(mut args: Args) {
             // Start's programs read before Start is first pressed.
             #[cfg(windows)]
             launcher::warm(cx);
+            // The followers above act on a change of the settings. Read already (a quick read
+            // that ended before they listened), no change would come: they hear the settings
+            // as they are now (starting with Windows, Prostor's desktop, taking over folders).
+            if store.read(cx).loaded {
+                store.update(cx, |_, cx| cx.notify());
+            }
         }
         // The key that brings Arke forward from any program (#293); none is set by default.
         if bench.is_none() {
