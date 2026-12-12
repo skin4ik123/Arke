@@ -417,11 +417,19 @@ impl Launcher {
         };
         let count = self.choosable().len();
         self.lit = self.lit.map(|lit| lit.min(count.saturating_sub(1)));
-        // The icons, the first rows' first: they show as they are read, a few at a time.
-        let targets: Vec<String> = self
-            .rows
-            .iter()
-            .filter_map(|row| match row {
+        // The icons, the tiles' and then the first rows' first: they show as they are read, a
+        // few at a time.
+        let tiles: Vec<String> = if self.view == View::Home {
+            self.at_hand(cx)
+                .into_iter()
+                .map(|(_, target)| target)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let targets: Vec<String> = tiles
+            .into_iter()
+            .chain(self.rows.iter().filter_map(|row| match row {
                 Row::Item {
                     action: Action::Open(target),
                     ..
@@ -431,7 +439,7 @@ impl Launcher {
                     ..
                 } => Some(path.to_string_lossy().into_owned()),
                 _ => None,
-            })
+            }))
             .collect();
         self.catalog
             .update(cx, |catalog, cx| catalog.want_icons(targets, cx));

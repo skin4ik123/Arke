@@ -550,6 +550,9 @@ struct Desk {
     /// Each screen's picture size (physical pixels), for the placings that draw it at its own
     /// size (Center, Tile); in the order of `wallpaper.screens`.
     picture_sizes: Vec<Option<(u32, u32)>>,
+    /// Files from another program let go on the empty desktop whose items haven't come yet: they
+    /// stand where they were let go once they come (`place_landing`).
+    landing: Option<shell_desk::Landing>,
     /// Each screen's picture made only as big as it is drawn (`wallpaper::scaled_pictures`).
     pictures: Vec<Option<Arc<RenderImage>>>,
     /// Making them.
@@ -621,6 +624,7 @@ impl Desk {
             picture_sizes: vec![None; wallpaper.screens.len()],
             pictures: Vec::new(),
             making_pictures: None,
+            landing: None,
             icons,
             icon_px,
             layout,
@@ -905,7 +909,80 @@ impl Desk {
             .collect();
         self.read_icons(stamps, &again, cx);
         self.save_soon(cx);
+        self.place_landing(cx);
         cx.notify();
+    }
+
+    /// Files from another program let go on the empty desktop: as their items come, they move
+    /// where the pointer let them go, one under another and then in the next column, as the
+    /// shell would have put them in its next free places otherwise.
+    fn place_landing(&mut self, cx: &mut Context<Self>) {
+        if let Some(new) = shell_desk::take_landing() {
+            self.landing = Some(new);
+        }
+        let Some(landing) = self.landing.as_mut() else {
+            return;
+        };
+        if landing.when.elapsed() >= shell_desk::LANDING_WAIT {
+            self.landing = None;
+            return;
+        }
+        let file_name = |parsing: &str| {
+            Path::new(parsing)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        };
+        let mut come: Vec<String> = Vec::new();
+        landing.names.retain(|name| {
+            let item = self.layout.items.iter().find(|i| {
+                !i.parsing.starts_with("::") && file_name(&i.parsing).as_ref() == Some(name)
+            });
+            match item {
+                Some(item) => {
+                    come.push(item.parsing.clone());
+                    false
+                }
+                None => true,
+            }
+        });
+        let (at, placed_before) = (landing.at, landing.placed);
+        landing.placed += come.len();
+        if landing.names.is_empty() {
+            self.landing = None;
+        }
+        if come.is_empty() {
+            return;
+        }
+        let (cell_w, cell_h) = self.layout.spacing;
+        let (cell_w, cell_h) = (cell_w.max(1), cell_h.max(1));
+        // The pointer over the middle of the first icon, near its top.
+        let first = ((at.0 - cell_w / 2).max(0), (at.1 - cell_h / 3).max(0));
+        let per_column = 8;
+        let places: Vec<(String, (i32, i32))> = come
+            .into_iter()
+            .enumerate()
+            .map(|(k, parsing)| {
+                let k = i32::try_from(placed_before + k).unwrap_or(0);
+                let at = (
+                    first.0 + (k / per_column) * cell_w,
+                    first.1 + (k % per_column) * cell_h,
+                );
+                (parsing, at)
+            })
+            .collect();
+        for item in &mut self.layout.items {
+            if let Some((_, at)) = places.iter().find(|(n, _)| *n == item.parsing) {
+                item.at = *at;
+            }
+        }
+        let stored = cx
+            .background_executor()
+            .spawn(async move { shell_desk::place_items(&places) });
+        cx.spawn(async move |this, cx| {
+            stored.await;
+            let _ = this.update(cx, Self::reload);
+        })
+        .detach();
     }
 
     /// Shift+F10 or the menu key: the menu of the selection at the item the keyboard is on, or of

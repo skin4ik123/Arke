@@ -13,7 +13,9 @@ pub(crate) use arke_platform::windows::desk::bar::{
 pub(crate) use arke_platform::windows::desk::clock::{
     ClockFace, Month, clock_face, month, this_month,
 };
-pub(crate) use arke_platform::windows::desk::drop::set_drop_spots;
+pub(crate) use arke_platform::windows::desk::drop::{
+    LANDING_WAIT, Landing, set_drop_spots, take_landing,
+};
 pub(crate) use arke_platform::windows::desk::pins::{
     Pin, pin, pins, pins_stamp, shortcut_target, unpin,
 };

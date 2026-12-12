@@ -33,6 +33,35 @@ pub fn set_drop_spots(window: WindowRef, spots: Vec<(ScreenRect, String)>) {
     SPOTS.lock().insert(window.raw(), spots);
 }
 
+/// Files from another program let go on the empty desktop: where (the desktop window's client
+/// pixels, which are the view's) and their names. The shell puts new items in its next free place;
+/// the desktop moves them here once they are there ([`take_landing`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    /// The files' names (the last part of their paths).
+    pub names: Vec<String>,
+    /// The pointer where they were let go.
+    pub at: (i32, i32),
+    /// When.
+    pub when: std::time::Instant,
+    /// How many of its items were placed already (the next goes after them).
+    pub placed: usize,
+}
+
+/// The last [`Landing`], until the desktop placed its items or a minute went by.
+static LANDING: LazyLock<Mutex<Option<Landing>>> = LazyLock::new(Mutex::default);
+
+/// How long a landing waits for its items (a long copy may take a while to start them).
+pub const LANDING_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Files let go on the empty desktop lately, taken (the desktop places their items as they come).
+pub fn take_landing() -> Option<Landing> {
+    LANDING
+        .lock()
+        .take()
+        .filter(|l| l.when.elapsed() < LANDING_WAIT)
+}
+
 /// The item of `window` whose spot holds the client point (`x`, `y`).
 fn spot_at(window: isize, x: i32, y: i32) -> Option<String> {
     SPOTS
@@ -189,6 +218,55 @@ mod com {
         unsafe { *effect }
     }
 
+    /// Notes the files of `data` let go at the screen point `at` on the empty desktop of
+    /// `window`, for the desktop to move their items there ([`super::Landing`]).
+    fn note_landing(window: HWND, data: &IDataObject, at: &POINTL) {
+        use windows::Win32::Graphics::Gdi::ScreenToClient;
+        use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+        use windows::Win32::System::Ole::{CF_HDROP, ReleaseStgMedium};
+        use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+        let format = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        // SAFETY: a COM call on the dragged data; the medium is released below.
+        let Ok(mut medium) = (unsafe { data.GetData(&raw const format) }) else {
+            // Not files (text, a picture from a browser): nothing to place.
+            return;
+        };
+        // SAFETY: a CF_HDROP medium holds an HGLOBAL.
+        let hdrop = HDROP(unsafe { medium.u.hGlobal }.0);
+        // SAFETY: `hdrop` is the medium's, valid until it is released.
+        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+        let names: Vec<String> = (0..count.min(256))
+            .filter_map(|i| {
+                let mut buffer = vec![0u16; 1024];
+                // SAFETY: as above; `buffer` is writable for its length.
+                let len = unsafe { DragQueryFileW(hdrop, i, Some(&mut buffer)) } as usize;
+                let path = String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
+                std::path::Path::new(&path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+            .collect();
+        // SAFETY: releases the medium GetData returned, once.
+        unsafe { ReleaseStgMedium(&raw mut medium) };
+        let mut point = POINT { x: at.x, y: at.y };
+        // SAFETY: this process's window; `point` is writable.
+        if names.is_empty() || !unsafe { ScreenToClient(window, &raw mut point) }.as_bool() {
+            return;
+        }
+        *super::LANDING.lock() = Some(super::Landing {
+            names,
+            at: (point.x, point.y),
+            when: std::time::Instant::now(),
+            placed: 0,
+        });
+    }
+
     impl IDropTarget_Impl for DeskDrop_Impl {
         fn DragEnter(
             &self,
@@ -259,6 +337,9 @@ mod com {
             let data = data.ok()?.clone();
             // Dropped somewhere else than it last was over: that item's target takes it.
             self.follow(keys, at, effect);
+            if self.over(at).is_none() {
+                note_landing(self.window, &data, at);
+            }
             let target = self.state.borrow_mut().take().and_then(|d| d.target);
             if let Some(target) = target {
                 // SAFETY: a COM call on the target the drag is over; `effect` is the caller's.
