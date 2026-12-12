@@ -108,7 +108,10 @@ pub(in crate::explorer) fn hover_layer(
             .with_animation(
                 ("hover-fade", usize::try_from(serial).unwrap_or(0)),
                 gpui::Animation::new(crate::motion::HOVER_FADE),
-                move |el, t| el.bg(theme::blend(lit, gpui::Rgba { a: 0., ..lit }, t)),
+                move |el, t| {
+                    crate::motion::note_frame();
+                    el.bg(theme::blend(lit, gpui::Rgba { a: 0., ..lit }, t))
+                },
             )
             .into_any_element(),
         None => layer.into_any_element(),

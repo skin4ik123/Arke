@@ -27,6 +27,7 @@ use std::rc::{Rc, Weak};
 use gpui::popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions};
 
 use crate::theme::UiFont as _;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels,
@@ -629,6 +630,7 @@ pub fn open(
                 dismiss,
                 main: owner,
                 owner: reads_owner.then_some(owner),
+                shown: false,
             })
         })
         .inspect_err(|err| log::warn!("could not open a menu window: {err:#}"))
@@ -831,6 +833,10 @@ pub struct PopupView {
     main: AnyWindowHandle,
     /// The window whose views the content reads, drawn again after this popup draws.
     owner: Option<AnyWindowHandle>,
+    /// Past its first frame. That one is drawn before Windows shows the window (and before the
+    /// window is fitted to the panel), so it is drawn clear, and the panel's own animation (a
+    /// fade) starts on the next frame, the first one seen.
+    shown: bool,
 }
 
 impl Render for PopupView {
@@ -847,6 +853,11 @@ impl Render for PopupView {
             window.remove_window();
             return div().into_any_element();
         };
+        let first = !self.shown;
+        if first {
+            self.shown = true;
+            window.request_animation_frame();
+        }
         let measured = Rc::clone(&self.state);
         // A press on the shadow around the panel is outside the menu, on what is below it: the
         // menu closes and the window the popup belongs to takes the press and its release, so a
@@ -893,17 +904,25 @@ impl Render for PopupView {
             .capture_any_mouse_up(up)
             .child(
                 div()
-                    .absolute()
-                    .left(px(SHADOW_X))
-                    .top(px(SHADOW_TOP))
-                    // Where the panel was laid out; the window is fitted to it. (A canvas
-                    // stretched over it measured twice its height.)
-                    .on_children_prepainted(move |bounds, window, cx| {
-                        if let Some(panel) = bounds.first() {
-                            measured.drawn(*panel, window, cx);
-                        }
-                    })
-                    .child(content),
+                    // Another id after the first frame: what animates in the panel starts over,
+                    // from the frame that is seen.
+                    .id(if first { "popup-first" } else { "popup-panel" })
+                    .size_full()
+                    .when(first && crate::motion::enabled(), |d| d.opacity(0.))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(SHADOW_X))
+                            .top(px(SHADOW_TOP))
+                            // Where the panel was laid out; the window is fitted to it. (A canvas
+                            // stretched over it measured twice its height.)
+                            .on_children_prepainted(move |bounds, window, cx| {
+                                if let Some(panel) = bounds.first() {
+                                    measured.drawn(*panel, window, cx);
+                                }
+                            })
+                            .child(content),
+                    ),
             )
             .into_any_element()
     }

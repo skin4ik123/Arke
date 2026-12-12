@@ -249,6 +249,9 @@ pub(crate) struct Launcher {
     armed_at: Instant,
     /// Enter is down: the repeats of a held Enter choose nothing.
     enter_down: bool,
+    /// Past the first frame, which is drawn before Windows shows the window: the launcher rises
+    /// into place from the next one, the first one seen.
+    shown: bool,
     /// Files and folders found for the text, and the search under way.
     found_files: Vec<arke_core::index::IndexHit>,
     files_state: FilesState,
@@ -305,6 +308,7 @@ impl Launcher {
             armed: None,
             armed_at: Instant::now(),
             enter_down: false,
+            shown: false,
             found_files: Vec::new(),
             files_state: FilesState::Off,
             searching: None,
@@ -1352,17 +1356,10 @@ impl Launcher {
     }
 }
 
-impl Render for Launcher {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let lit_row = self.lit.and_then(|lit| self.choosable().get(lit).copied());
-        let rows: Vec<AnyElement> = self
-            .rows
-            .clone()
-            .iter()
-            .enumerate()
-            .map(|(ix, row)| Self::row(ix, row, lit_row, cx))
-            .collect();
-        let top: Vec<AnyElement> = match self.view {
+impl Launcher {
+    /// What the view shows over its rows: a heading (and the tiles at hand, on Home).
+    fn over_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        match self.view {
             View::Home => vec![
                 Self::heading(
                     t!("launcher.at_hand").into(),
@@ -1387,7 +1384,26 @@ impl Render for Launcher {
                 cx,
             )],
             View::Search => Vec::new(),
-        };
+        }
+    }
+}
+
+impl Render for Launcher {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let first = !self.shown;
+        if first {
+            self.shown = true;
+            window.request_animation_frame();
+        }
+        let lit_row = self.lit.and_then(|lit| self.choosable().get(lit).copied());
+        let rows: Vec<AnyElement> = self
+            .rows
+            .clone()
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| Self::row(ix, row, lit_row, cx))
+            .collect();
+        let top = self.over_rows(cx);
         let empty = self.view == View::Search && self.choosable().is_empty();
         div()
             .id("launcher")
@@ -1449,10 +1465,12 @@ impl Render for Launcher {
                     .children(rows),
             )
             .child(Self::footer(cx))
+            .when(first && crate::motion::enabled(), |d| d.opacity(0.))
+            // As Start: it rises a little from the taskbar, fading in.
             .with_animation(
-                "launcher-enter",
-                crate::motion::menu_enter(),
-                crate::motion::fade_in,
+                if first { "launcher-first" } else { "launcher-enter" },
+                crate::motion::rise(),
+                |el, t| crate::motion::slide_in(el, t, 0., crate::motion::SLIDE),
             )
     }
 }

@@ -9,10 +9,12 @@
 //! - [`BASE`] (180 ms): a surface entering or moving: flyouts, dialogs, toasts, Quick Look,
 //!   panels, the sidebar expanding, a new split pane, the view switch crossfade, tabs and tiles
 //!   sliding after a reorder.
+//! - [`RISE`] (150 ms): Start's launcher rising [`SLIDE`] from the taskbar, as Windows' Start
+//!   does.
 //! - [`EXIT`] (120 ms): a surface leaving after it was dismissed. Shorter than entering, so closing
 //!   never feels like waiting.
 //! - [`FLASH`] (1600 ms): a one-off highlight fading out (a folder that was just pinned).
-//! - [`HOVER_FADE`] (250 ms): the hover highlight of a list row or tile fading out after the
+//! - [`HOVER_FADE`] (160 ms): the hover highlight of a list row or tile fading out after the
 //!   pointer left it.
 //!
 //! Entering eases out ([`ease_out`]: fast start, soft landing). A panel sliding by its own width
@@ -40,6 +42,13 @@
 //! [`leave`]), for [`EXIT`], then a timer drops it. Choosing something (a menu command, a dialog
 //! button) closes instantly; only dismissing (Escape, clicking outside, the toggle button) fades.
 //!
+//! Pacing: an animation is only worth its frames when they come smoothly. Every animated frame
+//! is noted ([`note_frame`]); when, in [`Animations::Auto`], too many of them come late (the
+//! computer can't draw the window that fast), animation turns off for the rest of the run, so
+//! things snap into place instead of stuttering. A popup window's first frame isn't animated
+//! from: it is drawn before Windows shows the window, so the animation starts on the next one
+//! (`popup.rs`), and what the eye sees begins at its start.
+//!
 //! Reduced motion: the app reads Windows "Animation effects" and hands it to
 //! [`set_system_setting`] (at startup and whenever a window is activated), and mirrors it into
 //! `App::set_reduce_motion`, so every `with_animation` draws its final state at once, and no ghosts
@@ -61,11 +70,13 @@ pub(crate) const MENU: Duration = Duration::from_millis(80);
 pub(crate) const BASE: Duration = Duration::from_millis(180);
 /// A dismissed surface leaving.
 pub const EXIT: Duration = Duration::from_millis(120);
+/// Start's launcher rising from the taskbar.
+pub(crate) const RISE: Duration = Duration::from_millis(150);
 /// A one-off highlight fading out.
 pub const FLASH: Duration = Duration::from_millis(1600);
 /// A list row's or tile's hover highlight fading out after the pointer left it (lighting is
 /// instant), as in File Explorer. Linear, like every fade out, so it starts on the next frame.
-pub const HOVER_FADE: Duration = Duration::from_millis(250);
+pub const HOVER_FADE: Duration = Duration::from_millis(160);
 
 /// Entrance offset for flyouts dropping from their button.
 pub const NUDGE: f32 = 4.;
@@ -119,6 +130,73 @@ pub fn force_for_test(on: bool) {
     FORCED.set(on);
 }
 
+/// Animation turned off for this run in [`Animations::Auto`]: its frames kept coming late.
+static TOO_SLOW: AtomicBool = AtomicBool::new(false);
+
+/// A frame is late when it comes this long after the one before (two frames missed at 60 Hz).
+const LATE: Duration = Duration::from_millis(40);
+/// Frames further apart than this aren't of one animation: the gap isn't counted.
+const APART: Duration = Duration::from_millis(250);
+/// Frames closer than this are the same frame (several things animating in it).
+const SAME: Duration = Duration::from_millis(3);
+/// How many animated frames are weighed at a time, and how many of them may be late.
+const WEIGHED: u32 = 30;
+const LATE_ALLOWED: u32 = 9;
+
+/// The animated frames seen lately.
+#[derive(Default)]
+struct Pace {
+    last: Option<Instant>,
+    seen: u32,
+    late: u32,
+}
+
+thread_local! {
+    static PACE: std::cell::RefCell<Pace> = std::cell::RefCell::new(Pace::default());
+}
+
+/// Notes an animated frame (called from the animators as they draw): see the module's Pacing.
+pub fn note_frame() {
+    note_frame_at(Instant::now());
+}
+
+fn note_frame_at(now: Instant) {
+    let late = PACE.with_borrow_mut(|pace| pace.step(now));
+    if let Some((late, seen)) = late
+        && !TOO_SLOW.swap(true, Ordering::Relaxed)
+    {
+        log::info!("motion: {late} of {seen} animated frames came late; animation off");
+    }
+}
+
+impl Pace {
+    /// Counts the frame drawn `now`; `Some((late, seen))` when too many of the last ones came late.
+    fn step(&mut self, now: Instant) -> Option<(u32, u32)> {
+        let mut verdict = None;
+        if let Some(last) = self.last {
+            let gap = now.saturating_duration_since(last);
+            if gap < SAME {
+                return None;
+            }
+            if gap < APART {
+                self.seen += 1;
+                if gap > LATE {
+                    self.late += 1;
+                }
+                if self.seen >= WEIGHED {
+                    if self.late > LATE_ALLOWED {
+                        verdict = Some((self.late, self.seen));
+                    }
+                    self.seen = 0;
+                    self.late = 0;
+                }
+            }
+        }
+        self.last = Some(now);
+        verdict
+    }
+}
+
 /// Whether to animate now. Never in tests (unless forced), so frames are deterministic.
 pub fn enabled() -> bool {
     #[cfg(any(test, feature = "test-support"))]
@@ -130,7 +208,7 @@ pub fn enabled() -> bool {
         match CHOICE.load(Ordering::Relaxed) {
             1 => true,
             2 => false,
-            _ => ENABLED.load(Ordering::Relaxed),
+            _ => ENABLED.load(Ordering::Relaxed) && !TOO_SLOW.load(Ordering::Relaxed),
         }
     }
 }
@@ -182,6 +260,11 @@ pub fn menu_enter() -> Animation {
     Animation::new(MENU).with_easing(ease_out)
 }
 
+/// Start's launcher rising from the taskbar ([`RISE`], eased out softly, so the rise is seen).
+pub fn rise() -> Animation {
+    Animation::new(RISE).with_easing(ease_out_soft)
+}
+
 /// A control changing state in place ([`FAST`], eased out).
 pub fn fast() -> Animation {
     Animation::new(FAST).with_easing(ease_out)
@@ -201,6 +284,7 @@ pub fn slide_in<E: Styled>(el: E, t: f32, dx: f32, dy: f32) -> E {
     if !enabled() {
         return el;
     }
+    note_frame();
     el.opacity(t.clamp(0., 1.))
         .left(px(dx * (1. - t)))
         .top(px(dy * (1. - t)))
@@ -211,6 +295,7 @@ pub fn fade_in<E: Styled>(el: E, t: f32) -> E {
     if !enabled() {
         return el;
     }
+    note_frame();
     el.opacity(t.clamp(0., 1.))
 }
 
@@ -232,6 +317,7 @@ pub fn slide_out<E: Styled>(el: E, t: f32, dx: f32, dy: f32) -> E {
     if !enabled() {
         return el;
     }
+    note_frame();
     let moved = ease_in(t);
     el.opacity((1. - t).clamp(0., 1.))
         .left(px(dx * moved))
@@ -935,6 +1021,33 @@ impl<K: PartialEq + Clone + 'static> Glide<K> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn late_frames_turn_animation_off_and_smooth_ones_or_pauses_do_not() {
+        use super::{Pace, WEIGHED};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let frames = |gaps: &[u64]| {
+            let mut pace = Pace::default();
+            let mut now = start;
+            let mut verdict = None;
+            for _ in 0..WEIGHED + 1 {
+                for &gap in gaps {
+                    now += Duration::from_millis(gap);
+                    verdict = verdict.or(pace.step(now));
+                }
+            }
+            verdict
+        };
+        // 60 Hz, with a few things animating in each frame.
+        assert_eq!(frames(&[16, 0, 1]), None);
+        // A pause between animations isn't a late frame.
+        assert_eq!(frames(&[16, 16, 16, 900]), None);
+        // An odd late frame now and then.
+        assert_eq!(frames(&[16, 16, 16, 16, 60]), None);
+        // 15 frames a second.
+        assert!(frames(&[66]).is_some());
+    }
+
     use super::*;
 
     #[test]
