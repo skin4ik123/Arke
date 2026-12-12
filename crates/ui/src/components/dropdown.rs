@@ -365,7 +365,10 @@ mod tests {
         let cx = open(cx, list(&count));
         for id in ["theme-light", "theme-dark"] {
             let h = cx.debug_bounds(id).unwrap().size.height;
-            assert!(f32::from(h - theme::h_menu_row()).abs() < 0.5, "{id}: {h:?}");
+            assert!(
+                f32::from(h - theme::h_menu_row()).abs() < 0.5,
+                "{id}: {h:?}"
+            );
         }
     }
 
