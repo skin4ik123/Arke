@@ -29,9 +29,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetIconInfo, GetMessageW, GetPropW, GetWindowThreadProcessId, HICON, HWND_BROADCAST,
     HWND_TOPMOST, ICONINFO, IsWindow, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW,
     SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SetPropW,
-    SetTimer, SetWindowPos, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetTimer, SetWindowPos, WINDOW_EX_STYLE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{Owned, PCWSTR, w};
 
@@ -631,6 +631,15 @@ unsafe extern "system" fn tray_proc(
         }
         WM_TIMER if wparam.0 == KEEP_TIMER => {
             keep(hwnd);
+            LRESULT(0)
+        }
+        // The shell's commands to the taskbar (Shell.Application's MinimizeAll, ToggleDesktop,
+        // UndoMinimizeALL, the "Show desktop" shortcut...): Windows' own taskbar does them.
+        WM_COMMAND => {
+            if let Some(target) = windows_tray() {
+                // SAFETY: posts plain numbers to Explorer's window; nothing is waited for.
+                let _ = unsafe { PostMessageW(Some(target), msg, wparam, lparam) };
+            }
             LRESULT(0)
         }
         // SAFETY: default handling for every other message of our own window.
