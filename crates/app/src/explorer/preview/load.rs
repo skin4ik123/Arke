@@ -114,6 +114,18 @@ pub(super) fn close_enough(have: (u32, u32), want: (u32, u32)) -> bool {
     near(have.0, want.0) && near(have.1, want.1)
 }
 
+/// Device pixels for a logical length at the window's scale factor.
+pub(super) fn device_px(v: Pixels, scale: f32) -> u32 {
+    (f32::from(v) * scale).round().max(1.) as u32
+}
+
+/// Whether the page on screen, `image` pixels, still serves a box of `want` device pixels
+/// rendered for `have` before: the box is about the same, or the page already fills the new one
+/// on a side (a taller frame around a page that is as wide as it can be needs no new render).
+pub(super) fn page_serves(have: (u32, u32), image: (u32, u32), want: (u32, u32)) -> bool {
+    close_enough(have, want) || super::pdf_pane::fills(image, want)
+}
+
 /// Render a PDF page on a background thread.
 pub(super) fn load_pdf(
     shell: &dyn Shell,
@@ -702,7 +714,11 @@ impl PreviewPane {
         // again for the new space (the current one stays up meanwhile).
         if let Some(PreviewBody::Pdf(view)) = self.preview.as_ref().map(|p| &p.body)
             && view.pending.is_none()
-            && !close_enough(view.target, pdf_target)
+            && !page_serves(
+                view.target,
+                (view.render.width, view.render.height),
+                pdf_target,
+            )
         {
             let page = view.page;
             self.request_pdf_page(page, cx);
@@ -1134,10 +1150,9 @@ impl PreviewPane {
             self.look_pdf_box(scale)
         } else {
             let w = self.pane_frame_w();
-            gpui::size(w, self.pdf_frame_h(w))
+            gpui::size(w, self.pdf_frame_cap_h(w))
         };
-        let device = |v: Pixels| (f32::from(v) * scale).round().max(1.) as u32;
-        (device(area.width), device(area.height))
+        (device_px(area.width, scale), device_px(area.height, scale))
     }
 
     /// Shows page `page` of the PDF on screen: from the cache, or rendered in the background
@@ -1246,6 +1261,41 @@ mod pdf_tests {
         assert!(close_enough((950, 800), (1000, 820)));
         assert!(!close_enough((500, 400), (1000, 800)));
         assert!(!close_enough((1000, 800), (1000, 1000)));
+    }
+
+    #[test]
+    fn logical_lengths_become_device_pixels() {
+        let px = gpui::px;
+        assert_eq!(device_px(px(392.), 1.), 392);
+        assert_eq!(device_px(px(392.), 1.5), 588);
+        assert_eq!(device_px(px(100.), 1.25), 125);
+        assert_eq!(device_px(Pixels::ZERO, 2.), 1, "never an empty box");
+    }
+
+    /// #1397: with the details folded away the frame is as tall as the window, and the page must
+    /// be rendered for that, not for the automatic height.
+    #[test]
+    fn the_page_box_follows_the_frame_the_layout_gives() {
+        use super::super::pane::frame_cap_h;
+        let px = gpui::px;
+        let (auto, screen) = (px(570.), px(1000.));
+        assert_eq!(frame_cap_h(auto, screen, false, None), auto);
+        assert_eq!(frame_cap_h(auto, screen, false, Some(px(700.))), px(700.));
+        assert_eq!(frame_cap_h(auto, screen, true, None), screen);
+        // The details folded away win over an older dragged height.
+        assert_eq!(frame_cap_h(auto, screen, true, Some(px(700.))), screen);
+    }
+
+    #[test]
+    fn a_stretched_page_is_rendered_again_but_a_taller_frame_alone_is_not() {
+        // A page rendered for a short frame, then the frame grows: it would be stretched.
+        assert!(!page_serves((588, 570), (404, 570), (588, 832)));
+        // As wide as the box already: only the height grew, nothing to gain.
+        assert!(page_serves((588, 570), (588, 832), (588, 1000)));
+        // A new scale factor: the same logical box is 1.5 times the pixels.
+        assert!(!page_serves((392, 555), (392, 555), (588, 832)));
+        // The box the page was rendered for is still the box.
+        assert!(page_serves((588, 832), (588, 832), (590, 830)));
     }
 
     #[test]

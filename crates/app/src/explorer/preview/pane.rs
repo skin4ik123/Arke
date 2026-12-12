@@ -356,6 +356,20 @@ pub(super) const PDF_FRAME_RATIO: f32 = 1.3;
 pub(super) fn pane_frame_min_h() -> gpui::Pixels {
     crate::theme::scaled_px(96.)
 }
+/// The tallest frame the layout gives: `screen_h` with the details folded away (the frame takes
+/// the column), else the height the user dragged the boundary to, else the `auto` one.
+pub(super) fn frame_cap_h(
+    auto: gpui::Pixels,
+    screen_h: gpui::Pixels,
+    info_hidden: bool,
+    dragged: Option<gpui::Pixels>,
+) -> gpui::Pixels {
+    if info_hidden {
+        screen_h
+    } else {
+        dragged.unwrap_or(auto)
+    }
+}
 /// The frame height for a picture of `content` pixels (`None`: not a picture): `frame_h`, or less
 /// when the picture fitted to `frame_w` is shorter, but never below the smallest frame.
 pub(super) fn hugged_frame_h(
@@ -381,6 +395,18 @@ impl PreviewPane {
     /// Height of the pane's frame for a PDF: page-shaped, but leaving room for the details below.
     pub(super) fn pdf_frame_h(&self, width: Pixels) -> Pixels {
         (width * PDF_FRAME_RATIO).min(self.props.screen.0.height * 0.55)
+    }
+
+    /// The tallest the frame gets for a PDF at `width`, as the layout will give it: the dragged
+    /// height, the whole window with the details folded away, or the automatic one. The page is
+    /// rendered for this box, so a taller frame never stretches a smaller picture (#1397).
+    pub(super) fn pdf_frame_cap_h(&self, width: Pixels) -> Pixels {
+        frame_cap_h(
+            self.pdf_frame_h(width),
+            self.props.screen.0.height,
+            crate::prefs::preview_info_hidden(),
+            self.dragged_frame_h(),
+        )
     }
 
     /// Pixel size of what the body draws as one picture (images, SVG, video thumbnails, a
