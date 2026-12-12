@@ -882,14 +882,20 @@ impl Desk {
     /// and for the screens the window's size and place in the view too.
     fn changed(&mut self, changes: &[DeskChange], cx: &mut Context<Self>) {
         if changes.contains(&DeskChange::Screens) {
-            self.fit_to_view();
-            // The shell sizes its view to the new screens (or work area) after it is told: fit
-            // again once it has, and read its layout then too.
+            // Fitted outside this update: the move and size Windows tells the window of at once
+            // would find the app busy here and be lost. Now, and again once the shell has sized
+            // its view to the new screens (or work area), with its layout read then too.
+            let (me, view) = (self.me, self.view);
             cx.spawn(async move |this, cx| {
-                for pause in SCREENS_SETTLE {
-                    cx.background_executor().timer(pause).await;
+                for pause in std::iter::once(Duration::ZERO).chain(SCREENS_SETTLE) {
+                    if !pause.is_zero() {
+                        cx.background_executor().timer(pause).await;
+                    }
+                    if let Some(me) = me {
+                        shell_desk::embed(me, view);
+                    }
                     let fitted = this.update(cx, |this, cx| {
-                        this.fit_to_view();
+                        this.origin = shell_desk::client_origin(this.view).unwrap_or(this.origin);
                         this.reload(cx);
                     });
                     if fitted.is_err() {
@@ -921,14 +927,6 @@ impl Desk {
             self.reload(cx);
         }
         cx.notify();
-    }
-
-    /// The desktop window over the whole of the shell's view, where it lies now.
-    fn fit_to_view(&mut self) {
-        if let Some(me) = self.me {
-            shell_desk::embed(me, self.view);
-        }
-        self.origin = shell_desk::client_origin(self.view).unwrap_or(self.origin);
     }
 
     /// Reads the shell's layout again (at the start, F5, whenever the desktop changed), off the
