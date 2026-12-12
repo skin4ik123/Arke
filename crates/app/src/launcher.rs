@@ -112,6 +112,28 @@ impl Global for LeftOnClick {}
 /// same click (pressing Start takes the focus first): it closed the launcher, as Start does.
 const SAME_CLICK: Duration = Duration::from_millis(600);
 
+/// Whether `path` is in Windows' own stores of its components (WinSxS, servicing, the installer's
+/// cache, .NET's assemblies): copies nobody opens, which Windows' Start doesn't list either.
+fn windows_own_store(path: &std::path::Path) -> bool {
+    let Some(windows) = std::env::var_os("SystemRoot").map(std::path::PathBuf::from) else {
+        return false;
+    };
+    [
+        "WinSxS",
+        "servicing",
+        "Installer",
+        "assembly",
+        "SoftwareDistribution",
+    ]
+    .iter()
+    .any(|store| {
+        let store = windows.join(store);
+        path.to_string_lossy()
+            .to_lowercase()
+            .starts_with(&store.to_string_lossy().to_lowercase())
+    })
+}
+
 /// Reads the catalog in the background soon after the resident Prostor starts, so the first
 /// Start press shows the programs at once (the shell's first read of them takes seconds).
 pub(crate) fn warm(cx: &mut App) {
@@ -431,7 +453,11 @@ impl Launcher {
         self.searching = Some(cx.spawn(async move |this, cx| {
             let found = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.found_files = found.exact;
+                this.found_files = found
+                    .exact
+                    .into_iter()
+                    .filter(|hit| !windows_own_store(&hit.path))
+                    .collect();
                 this.lay_out(cx);
             });
         }));
