@@ -518,7 +518,7 @@ impl Launcher {
         rows.extend(
             COMMANDS
                 .iter()
-                .filter(|(c, _)| matches!(c, Command::Power(_)))
+                .filter(|(c, _)| matches!(c, Command::Power(_) | Command::Settings | Command::Quit))
                 .map(|&(command, glyph)| self.command_row(command, glyph, Vec::new())),
         );
         rows
@@ -764,6 +764,47 @@ impl Launcher {
         self.run(action, admin, window, cx);
     }
 
+    /// A command's row: power and the Recycle Bin after a second click (the first arms it),
+    /// Prostor's settings at once, quitting Prostor after a second click.
+    fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Settings => {
+                close(window, cx);
+                let services = self.services.clone();
+                cx.defer(move |cx| {
+                    crate::app_windows::open_settings(cx, &services);
+                });
+            }
+            Command::Quit if self.armed == Some(Command::Quit) => {
+                close(window, cx);
+                cx.defer(|cx| {
+                    crate::update_quiet::quit(crate::update_quiet::QuitReason::User, cx);
+                });
+            }
+            command => {
+                if self.armed == Some(command) || !command.asks_first() {
+                    close(window, cx);
+                    cx.background_executor()
+                        .spawn(async move {
+                            let done = match command {
+                                Command::Power(power) => shell_desk::power(power),
+                                Command::EmptyRecycleBin => shell_desk::empty_recycle_bin(),
+                                // Handled above, on the app's thread.
+                                Command::Settings | Command::Quit => true,
+                            };
+                            if !done {
+                                log::warn!("launcher: {command:?} refused");
+                            }
+                        })
+                        .detach();
+                } else {
+                    self.armed = Some(command);
+                    self.lay_out(cx);
+                }
+            }
+        }
+    }
+
     /// A window of Prostor's for File Explorer's entry `target`, as Win+E opens one.
     fn open_prostor(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.catalog
@@ -849,25 +890,7 @@ impl Launcher {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 close(window, cx);
             }
-            Action::Command(command) => {
-                if self.armed == Some(command) {
-                    close(window, cx);
-                    cx.background_executor()
-                        .spawn(async move {
-                            let done = match command {
-                                Command::Power(power) => shell_desk::power(power),
-                                Command::EmptyRecycleBin => shell_desk::empty_recycle_bin(),
-                            };
-                            if !done {
-                                log::warn!("launcher: {command:?} refused");
-                            }
-                        })
-                        .detach();
-                } else {
-                    self.armed = Some(command);
-                    self.lay_out(cx);
-                }
-            }
+            Action::Command(command) => self.run_command(command, window, cx),
             Action::EnableIndex => {
                 crate::global_search::GlobalSearch::enable(cx);
                 self.typed(cx);
@@ -901,6 +924,17 @@ impl Launcher {
 enum Command {
     Power(Power),
     EmptyRecycleBin,
+    /// Prostor's settings.
+    Settings,
+    /// Quit Prostor (its taskbar and desktop with it; Windows' come back).
+    Quit,
+}
+
+impl Command {
+    /// Whether it asks first (a second click): everything but opening the settings.
+    const fn asks_first(self) -> bool {
+        !matches!(self, Self::Settings)
+    }
 }
 
 /// Arke's settings, once loaded.
@@ -934,13 +968,15 @@ const TAUGHT_FILE: &str = "file|";
 const TAUGHT_FOLDER: &str = "folder|";
 
 /// The commands and their pictures, in the order the launcher lists them.
-const COMMANDS: [(Command, Icon); 6] = [
+const COMMANDS: [(Command, Icon); 8] = [
     (Command::Power(Power::Lock), Icon::Lock),
     (Command::Power(Power::Sleep), Icon::Clock),
     (Command::Power(Power::SignOut), Icon::KfUser),
     (Command::Power(Power::Restart), Icon::Refresh),
     (Command::Power(Power::ShutDown), Icon::Power),
     (Command::EmptyRecycleBin, Icon::Trash),
+    (Command::Settings, Icon::Settings),
+    (Command::Quit, Icon::WinClose),
 ];
 
 fn command_name(command: Command) -> String {
@@ -951,6 +987,8 @@ fn command_name(command: Command) -> String {
         Command::Power(Power::Restart) => t!("launcher.restart"),
         Command::Power(Power::ShutDown) => t!("launcher.shut_down"),
         Command::EmptyRecycleBin => t!("launcher.empty_recycle_bin"),
+        Command::Settings => t!("taskbar.prostor_settings"),
+        Command::Quit => t!("taskbar.quit_prostor"),
     }
     .into_owned()
 }

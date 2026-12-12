@@ -83,6 +83,8 @@ pub(crate) enum Request {
     Api(String),
     /// The taskbar's Start button: the launcher opens, or closes when it is open (`launcher.rs`).
     Launcher,
+    /// The taskbar's menu: Prostor's settings, in the window used last or a new one.
+    Settings,
 }
 
 /// The status byte that answers [`Request::Quit`] when file operations are running: Arke quits
@@ -122,6 +124,7 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
     match req {
         Request::Quit => push_field(&mut w, &utf16("quit")),
         Request::Launcher => push_field(&mut w, &utf16("launcher")),
+        Request::Settings => push_field(&mut w, &utf16("settings")),
         Request::Search(text) => {
             push_field(&mut w, &utf16("search"));
             push_field(&mut w, &utf16(text));
@@ -189,6 +192,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
     match as_string(fields.next()?)?.as_str() {
         "quit" => Some(Request::Quit),
         "launcher" => Some(Request::Launcher),
+        "settings" => Some(Request::Settings),
         "api" => Some(Request::Api(as_string(fields.next()?)?)),
         "search" => Some(Request::Search(as_string(fields.next()?)?)),
         "open" => {
@@ -410,6 +414,7 @@ mod tests {
     #[test]
     fn the_launcher_request_goes_through() {
         assert_eq!(decode(&encode(&Request::Launcher)), Some(Request::Launcher));
+        assert_eq!(decode(&encode(&Request::Settings)), Some(Request::Settings));
     }
 
     #[test]

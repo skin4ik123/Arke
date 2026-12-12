@@ -124,6 +124,25 @@ pub(crate) fn home_folder() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from)
 }
 
+/// Prostor's settings, in front: in the window used last, else in a new one. Whether a window
+/// shows them.
+pub(crate) fn open_settings(cx: &mut App, services: &Services) -> bool {
+    let window = last_window(cx).or_else(|| {
+        open_explorer(cx, services, None, None, Instant::now())
+            .then(|| last_window(cx))
+            .flatten()
+    });
+    let Some(window) = window else {
+        return false;
+    };
+    let shown = window.update(cx, |_, window, cx| {
+        bring_to_front(window, None);
+        window.dispatch_action(Box::new(workspace::OpenSettings), cx);
+    });
+    cx.activate(true);
+    shown.is_ok()
+}
+
 pub(crate) fn open_explorer(
     cx: &mut App,
     services: &Services,

@@ -27,6 +27,7 @@ use rust_i18n::t;
 
 use crate::assets::Icon;
 use crate::components::menu_row::MenuRow;
+use crate::instance::Request;
 use crate::platform::desk::{
     self as shell_desk, ClockFace, DeskChange, Edge, Half, Medium, Panel, Reach, Screen, Status,
     Strip, TrayClick, TrayIconId,
@@ -352,6 +353,8 @@ enum Act {
     Settings(&'static str),
     /// Put this text on the clipboard.
     Copy(String),
+    /// Ask the resident Prostor (its settings, quitting it).
+    Ask(Request),
 }
 
 /// A row of a list over the taskbar.
@@ -706,6 +709,18 @@ impl Bar {
                     .detach();
             }
             Act::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            Act::Ask(request) => {
+                // Its window comes forward: this process had the click.
+                shell_desk::let_others_forward();
+                cx.background_executor()
+                    .spawn(async move {
+                        let sent = crate::instance::send(&request, crate::instance::CLIENT_TIMEOUT);
+                        if sent != crate::instance::SendOutcome::Delivered {
+                            log::warn!("taskbar: Prostor didn't hear {request:?} ({sent:?})");
+                        }
+                    })
+                    .detach();
+            }
         }
     }
 
@@ -1090,6 +1105,25 @@ impl Bar {
                 bold: false,
                 lit: false,
                 act: Act::Panel(Panel::ShowDesktop),
+                closes: None,
+            },
+            Row::Line,
+            Row::Item {
+                label: t!("taskbar.prostor_settings").into(),
+                glyph: Some(Icon::Settings),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Ask(Request::Settings),
+                closes: None,
+            },
+            Row::Item {
+                label: t!("taskbar.quit_prostor").into(),
+                glyph: Some(Icon::WinClose),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Ask(Request::Quit),
                 closes: None,
             },
         ];
