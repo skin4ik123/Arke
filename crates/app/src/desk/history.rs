@@ -159,15 +159,21 @@ mod tests {
     #[test]
     fn redo_keeps_the_rest_and_the_history_is_bounded() {
         let mut history = History::default();
-        let (a, _) = created("a");
+        let (a, undo_a) = created("a");
         let (b, undo_b) = created("b");
         history.undone(Some(a.clone()));
         history.undone(Some(b.clone()));
         let again = history.take_redo().expect("b");
+        assert_eq!(again, b);
         history.redo_ended(again, Some(undo_b));
-        assert_eq!(history.take_redo(), Some(a));
-        history.done(b, Undo::Remove(Vec::new()));
-        assert_eq!(history.take_undo().map(|(op, _)| op), Some(created("b").0));
+        let again = history.take_redo().expect("a stays redoable");
+        assert_eq!(again, a);
+        history.redo_ended(again, Some(undo_a));
+        assert_eq!(history.take_undo().map(|(op, _)| op), Some(a));
+        history.undone(None);
+        assert_eq!(history.take_undo().map(|(op, _)| op), Some(b));
+        history.undone(None);
+        history.done(created("c").0, Undo::Remove(Vec::new()));
         assert!(history.take_undo().is_none(), "the empty one wasn't kept");
         for n in 0..KEPT + 5 {
             let (op, undo) = created(&n.to_string());
@@ -176,6 +182,7 @@ mod tests {
         let mut count = 0;
         while history.take_undo().is_some() {
             count += 1;
+            history.undone(None);
         }
         assert_eq!(count, KEPT);
     }

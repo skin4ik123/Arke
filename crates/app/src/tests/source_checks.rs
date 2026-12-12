@@ -293,6 +293,9 @@ const STAYS_LOCAL: &[&str] = &[
     // row's own hit area (the row takes the click); Checkbox draws a box that is always there.
     "explorer/checks.rs item_checkbox",
     "explorer/checks.rs header_checkbox",
+    // Start's pin on a program shows only while the pointer is on its tile or row, inside the
+    // program's own hit area (which opens it); IconButton draws a button that is always there.
+    "launcher.rs pin_button",
     // Groups of components laid out for one bar (the context bar's chip and toggles, the
     // folder's and the selection's buttons): the controls inside are Button, Toggle and
     // IconButton.
