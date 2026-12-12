@@ -624,13 +624,17 @@ pub(crate) struct MediaStore {
     _window_closed: Subscription,
 }
 
-/// Drive root (`C:\`); `None` for UNC or relative paths (never thumbnailed).
+/// Drive root (`C:\`, the letter in capitals, so `c:\` and `\\?\C:\` share one probe); `None` for
+/// UNC or relative paths (never thumbnailed).
 #[cfg(windows)]
 pub(crate) fn drive_root(path: &Path) -> Option<PathBuf> {
     match path.components().next()? {
-        Component::Prefix(p) if matches!(p.kind(), std::path::Prefix::Disk(_)) => Some(
-            PathBuf::from(format!("{}\\", p.as_os_str().to_string_lossy())),
-        ),
+        Component::Prefix(p) => match p.kind() {
+            std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => Some(
+                PathBuf::from(format!("{}:\\", char::from(letter.to_ascii_uppercase()))),
+            ),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1835,6 +1839,24 @@ mod folder_picture_tests {
         remember_no_preview(&before);
         assert!(at(1, 96).is_none(), "found to hold none: not read again");
         assert!(at(2, 96).is_some(), "until it changes");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod drive_root_tests {
+    use super::drive_root;
+    use std::path::{Path, PathBuf};
+
+    /// Every spelling of a drive shares one root, so a `\\?\Z:\` path isn't taken for a local
+    /// disk while `Z:\` is a mapped network drive.
+    #[test]
+    fn every_spelling_of_a_drive_shares_one_root() {
+        let root = Some(PathBuf::from(r"Z:\"));
+        assert_eq!(drive_root(Path::new(r"Z:\photos\a.jpg")), root);
+        assert_eq!(drive_root(Path::new(r"z:\photos")), root);
+        assert_eq!(drive_root(Path::new(r"\\?\Z:\photos")), root);
+        assert_eq!(drive_root(Path::new(r"\\server\share\a.jpg")), None);
+        assert_eq!(drive_root(Path::new(r"relative\a.jpg")), None);
     }
 }
 
