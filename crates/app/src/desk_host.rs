@@ -51,20 +51,26 @@ pub(crate) fn follow(store: &Entity<SettingsStore>, cx: &mut App) {
         async {}
     })
     .detach();
-    let mut sent: Option<Parts> = None;
-    cx.observe(store, move |store, cx| {
-        let store = store.read(cx);
-        // Before the settings load their values are defaults: nothing is started or ended then.
-        if !store.loaded {
-            return;
-        }
-        let wanted = Parts {
+    // The parts the settings want, once they are read (before that their values are defaults:
+    // nothing is started or ended then).
+    let wanted = |store: &SettingsStore| {
+        store.loaded.then_some(Parts {
             desktop: store.settings.own_desktop,
             taskbar: store.settings.own_taskbar,
+        })
+    };
+    // Read already (a start with the settings file there): no change will tell, so now.
+    let mut sent: Option<Parts> = wanted(store.read(cx));
+    if let Some(parts) = sent {
+        let _ = tx.send(parts);
+    }
+    cx.observe(store, move |store, cx| {
+        let Some(parts) = wanted(store.read(cx)) else {
+            return;
         };
-        if sent != Some(wanted) {
-            sent = Some(wanted);
-            let _ = tx.send(wanted);
+        if sent != Some(parts) {
+            sent = Some(parts);
+            let _ = tx.send(parts);
         }
     })
     .detach();
