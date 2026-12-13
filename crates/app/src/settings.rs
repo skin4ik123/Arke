@@ -1962,15 +1962,38 @@ impl Settings {
     /// Makes `name` the current role: the role before keeps its pinned folders for later, and
     /// `name`'s come back. The first role picked keeps the folders pinned until then.
     pub(crate) fn switch_role(&mut self, name: &str) {
-        if !self.roles_on || name.is_empty() || name == self.role {
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        if !self.roles_on || name.is_empty() || same(name, &self.role) {
             return;
         }
+        // The name as the roles list writes it (case aside, it is one role).
+        let name = self
+            .role_names()
+            .into_iter()
+            .find(|n| same(n, name))
+            .unwrap_or_else(|| name.to_owned());
         if !self.role.is_empty() {
             let mine = std::mem::take(&mut self.pinned);
             self.role_pins.insert(self.role.clone(), mine);
-            self.pinned = self.role_pins.remove(name).unwrap_or_default();
+            let kept = self.role_pins.keys().find(|k| same(k, &name)).cloned();
+            self.pinned = kept
+                .and_then(|k| self.role_pins.remove(&k))
+                .unwrap_or_default();
         }
-        name.clone_into(&mut self.role);
+        self.role = name;
+    }
+
+    /// The current role as the roles list writes it; "" without roles, or when the role was
+    /// taken off the list (its pinned folders stay with it, for when it comes back).
+    pub(crate) fn current_role(&self) -> String {
+        if !self.roles_on {
+            return String::new();
+        }
+        let role = self.role.to_lowercase();
+        self.role_names()
+            .into_iter()
+            .find(|n| n.to_lowercase() == role)
+            .unwrap_or_default()
     }
 
     /// A first start's settings: the defaults, with what Prostor does differently from Arke
@@ -2521,6 +2544,29 @@ mod tests {
         s.roles_on = false;
         s.switch_role("Капитан");
         assert_eq!(s.role, "Старпом");
+    }
+
+    #[test]
+    fn roles_are_one_whatever_the_case_and_a_role_taken_off_is_none() {
+        let mut s = Settings {
+            roles_on: true,
+            roles_text: "Капитан, Старпом".into(),
+            ..Settings::default()
+        };
+        s.switch_role("капитан");
+        assert_eq!(s.role, "Капитан");
+        s.pinned.push(PathBuf::from(r"C:\Мостик"));
+        s.switch_role("СТАРПОМ");
+        assert_eq!(s.current_role(), "Старпом");
+        s.switch_role("капитан");
+        assert_eq!(s.pinned, [PathBuf::from(r"C:\Мостик")]);
+        // Written in another case on the list: still the same role.
+        s.roles_text = "КАПИТАН, Старпом".into();
+        assert_eq!(s.current_role(), "КАПИТАН");
+        // Taken off the list: none now, its folders kept for when it comes back.
+        s.roles_text = "Старпом".into();
+        assert_eq!(s.current_role(), "");
+        assert_eq!(s.pinned, [PathBuf::from(r"C:\Мостик")]);
     }
 
     use super::*;

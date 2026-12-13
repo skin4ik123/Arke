@@ -669,8 +669,9 @@ impl Launcher {
             return Vec::new();
         };
         let mut rows = vec![Row::Heading(t!("launcher.roles").into())];
+        let now = settings.current_role();
         rows.extend(settings.role_names().into_iter().map(|name| {
-            let current = name == settings.role;
+            let current = name == now;
             Row::Item {
                 title: name.clone().into(),
                 detail: current.then(|| t!("launcher.role_current").into()),
@@ -1346,9 +1347,7 @@ fn settings_of(cx: &App) -> Option<&crate::settings::Settings> {
 
 /// The role now, "" without roles (Settings › roles off, or none named).
 fn current_role(cx: &App) -> String {
-    settings_of(cx)
-        .filter(|s| s.roles_on && !s.role_names().is_empty())
-        .map_or_else(String::new, |s| s.role.clone())
+    settings_of(cx).map_or_else(String::new, crate::settings::Settings::current_role)
 }
 
 /// The footer's line about roles: the current one, or a call to pick one; `None` without roles.
@@ -1357,10 +1356,11 @@ fn role_line(cx: &App) -> Option<String> {
     if !settings.roles_on || settings.role_names().is_empty() {
         return None;
     }
-    Some(if settings.role.is_empty() {
+    let role = settings.current_role();
+    Some(if role.is_empty() {
         t!("launcher.pick_role").into_owned()
     } else {
-        t!("launcher.role_line", name = settings.role).into_owned()
+        t!("launcher.role_line", name = role).into_owned()
     })
 }
 

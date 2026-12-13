@@ -88,6 +88,7 @@ impl Catalog {
         }
         let first = !self.history_read;
         let role = self.role.clone();
+        let read_for = role.clone();
         let read = cx.background_executor().spawn(async move {
             let history = first.then(|| read_history(&role)).flatten();
             let taught = first.then(|| read_taught(&role)).flatten();
@@ -111,6 +112,13 @@ impl Catalog {
                     this.tasks = tasks;
                 }
                 this.recent = recent;
+                // The role changed while this read: its history is another role's, and the one
+                // now is read again (a read under way kept `set_role`'s refresh from starting).
+                if this.role != read_for {
+                    cx.notify();
+                    this.refresh(cx);
+                    return;
+                }
                 if let Some(history) = history {
                     this.history.absorb(&history, now());
                 }
