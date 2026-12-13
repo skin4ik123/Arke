@@ -197,6 +197,7 @@ impl Desk {
             }
         }
         cx.notify();
+        crate::desk::note_moved_by_hand();
         let stored = cx
             .background_executor()
             .spawn(async move { shell_desk::place_items(&places) });

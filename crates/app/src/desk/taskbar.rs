@@ -136,7 +136,7 @@ pub(super) fn start(cx: &mut App) -> Shared {
     if let Some(before) = before.filter(|_| same_edge) {
         crate::platform::spawn_thread("desk-icons-back", move || {
             std::thread::sleep(ICONS_BACK_AFTER);
-            crate::desk::put_items_back(&before);
+            crate::desk::put_items_back(&before, crate::desk::ITEMS_WATCH);
         });
     }
     // The time zones of Windows' additional clocks, read ahead off this thread.
@@ -577,6 +577,9 @@ pub(super) struct Bar {
     drawn: Drawn,
     /// Where the notification area's icons were drawn.
     tray_places: TrayPlaces,
+    /// The notification area icon last clicked: its tip waits until the pointer has left it, as
+    /// the program's menu or window is over it now.
+    tip_off: Option<TrayIconId>,
     /// The places the programs were last told of (see `tray`).
     told_places: TrayPlaces,
     /// Has the keyboard while a sticky list is open.
@@ -624,6 +627,7 @@ impl Bar {
             list: None,
             drawn: Rc::default(),
             tray_places: Rc::default(),
+            tip_off: None,
             tiles_room: Rc::default(),
             counting_bin: false,
             told_places: Rc::default(),
@@ -832,6 +836,7 @@ impl Bar {
     }
 
     fn run(&mut self, act: Act, cx: &mut Context<Self>) {
+        self.tips_give_way(&act);
         match act {
             Act::ArmQuit => {
                 self.arm_quit(cx);
@@ -2340,6 +2345,16 @@ impl Bar {
         )
     }
 
+    /// A list about to open for a resting pointer (a tip) gives way to what was chosen: it would
+    /// come over the program's menu a click on its icon opens, and that icon's tip waits for the
+    /// pointer to leave it.
+    fn tips_give_way(&mut self, act: &Act) {
+        self.resting = None;
+        if let Act::Tray(id, ..) = act {
+            self.tip_off = Some(*id);
+        }
+    }
+
     /// Switches the window that had the keyboard (else the one in front) to `layout`; it gets the
     /// keyboard back.
     fn switch_input(&mut self, layout: isize, cx: &mut Context<Self>) {
@@ -2742,10 +2757,16 @@ impl Bar {
             if self.resting.as_ref().is_some_and(|(k, _)| *k == key) {
                 self.resting = None;
             }
+            if self.tip_off == Some(id) {
+                self.tip_off = None;
+            }
             self.close_soon(cx);
             return;
         }
-        if tip.is_empty() || self.list.as_ref().is_some_and(|l| l.sticky) {
+        if tip.is_empty()
+            || self.tip_off == Some(id)
+            || self.list.as_ref().is_some_and(|l| l.sticky)
+        {
             return;
         }
         let rows = vec![Row::Item {

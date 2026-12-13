@@ -94,13 +94,19 @@ pub(crate) fn give_taskbar_back() {
     use crate::platform::desk::{
         native_taskbar_state, remove_strips, restore_native, taskbar_strips,
     };
-    // Where the desktop's icons are before the work area changes, to put back any it moves.
-    let before = crate::desk::items_now();
     let strips = taskbar_strips().and_then(|file| {
         let text = std::fs::read_to_string(&file).ok()?;
         let _ = std::fs::remove_file(&file);
         Some(text)
     });
+    // Where the desktop's icons are before the work area changes, to put back any it moves. A
+    // taskbar that didn't give its strip back (ended by Task Manager, a crash) left a desktop the
+    // shell laid out again: where Prostor's desktop last saw them, then.
+    let before = if strips.is_some() {
+        crate::desk::items_as_last_seen()
+    } else {
+        crate::desk::items_now()
+    };
     if let Some(text) = &strips {
         let windows: Vec<isize> = text.lines().filter_map(|l| l.trim().parse().ok()).collect();
         remove_strips(&windows);
@@ -109,7 +115,7 @@ pub(crate) fn give_taskbar_back() {
     if (strips.is_some() || restored)
         && let Some(before) = before
     {
-        crate::desk::put_items_back(&before);
+        crate::desk::put_items_back(&before, std::time::Duration::ZERO);
     }
 }
 

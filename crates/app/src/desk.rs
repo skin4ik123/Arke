@@ -21,7 +21,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -271,19 +272,103 @@ pub(crate) fn items_now() -> Option<Vec<(String, (i32, i32))>> {
     )
 }
 
+/// How long after Prostor's taskbar took its strip at the start the shell's desktop is watched for
+/// icons it moves: Windows lays the whole desktop out again after the work area changed, now and
+/// then seconds later, after a first look found every icon in place.
+pub(crate) const ITEMS_WATCH: Duration = Duration::from_secs(12);
+
+/// Icons were put back in the shell's view ([`put_items_back`], another thread): the desktop reads
+/// its layout again, else it goes on drawing, and keeping in its cache, where the shell had moved
+/// them, until F5.
+static PUT_BACK: LazyLock<(flume::Sender<()>, flume::Receiver<()>)> =
+    LazyLock::new(flume::unbounded);
+
+/// [`put_items_back`] is watching: the desktop doesn't write its cache meanwhile, which would keep
+/// a layout the shell made of its own as where the icons are.
+static SETTLING: AtomicBool = AtomicBool::new(false);
+
+/// Icons were moved by hand on the desktop while [`put_items_back`] watches: it stops, so it
+/// doesn't move them back.
+static MOVED_BY_HAND: AtomicBool = AtomicBool::new(false);
+
+/// The user moved icons on the desktop (dragged them, let files go on it).
+pub(crate) fn note_moved_by_hand() {
+    MOVED_BY_HAND.store(true, Ordering::Relaxed);
+}
+
+/// Where the shell's desktop items are now, unless the shell laid them all out again since the
+/// desktop last saw them (its cache): then where it saw them. Windows lays every icon out again,
+/// in columns, when the work area changes, and Prostor ended without putting them back (ended by
+/// Task Manager, a crash) is followed by such a layout. Only for the start after a taskbar that
+/// didn't give its strip back: a layout made by hand while Prostor didn't run stays.
+pub(crate) fn items_as_last_seen() -> Option<Vec<(String, (i32, i32))>> {
+    let now = shell_desk::layout()?;
+    let live: Vec<(String, (i32, i32))> = now
+        .items
+        .iter()
+        .map(|i| (i.parsing.clone(), i.at))
+        .collect();
+    let Some(kept) = cache::path().and_then(|p| cache::read(&p)) else {
+        return Some(live);
+    };
+    if kept.layout.spacing != now.spacing {
+        return Some(live);
+    }
+    let slack = (now.spacing.0 / 4).max(4).max(now.spacing.1 / 4);
+    let mut common = 0;
+    let mut moved = 0;
+    let seen: Vec<(String, (i32, i32))> = live
+        .iter()
+        .map(|(parsing, at)| {
+            let was = kept
+                .layout
+                .items
+                .iter()
+                .find(|k| &k.parsing == parsing)
+                .map(|k| k.at);
+            if let Some(was) = was {
+                common += 1;
+                if (was.0 - at.0).abs().max((was.1 - at.1).abs()) > slack {
+                    moved += 1;
+                }
+            }
+            (parsing.clone(), was.unwrap_or(*at))
+        })
+        .collect();
+    if common >= 4 && moved * 2 > common {
+        log::info!(
+            "desktop: {moved} of {common} icons moved since Prostor last saw them (laid out \
+             again by Windows): put back where it saw them"
+        );
+        Some(seen)
+    } else {
+        Some(live)
+    }
+}
+
 /// After the taskbars swapped: the shell's desktop items the change of the work area moved go
 /// back where they were right before (`before`, from [`items_now`]). Blocks for a moment while
-/// the shell lays its desktop out again: a background thread's work, or the quit's.
-pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
+/// the shell lays its desktop out again: a background thread's work, or the quit's. With `watch`,
+/// the desktop is looked at for that long, every icon the shell moves put back each time (a hand
+/// moving icons meanwhile ends it); without, up to three looks until one finds them in place.
+pub(crate) fn put_items_back(before: &[(String, (i32, i32))], watch: Duration) {
     // Once the work area holds still (a taskbar coming back takes a moment to keep its strip,
     // and the shell moves icons each time it changes): put back before that, they would be
-    // moved again. Then up to three looks, for what the shell moves after.
+    // moved again.
+    SETTLING.store(true, Ordering::Relaxed);
+    MOVED_BY_HAND.store(false, Ordering::Relaxed);
     let work = steady_work_areas();
     log::info!("desktop: work areas now {work:?}");
-    for _ in 0..3 {
+    let until = Instant::now() + watch;
+    let mut put = false;
+    for look in 0.. {
         std::thread::sleep(ITEMS_SETTLE);
+        if MOVED_BY_HAND.load(Ordering::Relaxed) {
+            log::info!("desktop: icons moved by hand; the shell's moves aren't watched further");
+            break;
+        }
         let Some(now) = shell_desk::layout() else {
-            return;
+            break;
         };
         // The shell sets an icon on its own grid, a few pixels off the point asked when it is
         // aligning them: within a quarter of a cell the icon is in its place. Asked again it would
@@ -304,14 +389,25 @@ pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
             })
             .cloned()
             .collect();
-        if moved.is_empty() {
-            return;
+        if !moved.is_empty() {
+            log::info!(
+                "desktop: {} icons put back where they were (up to {worst} px off, {slack} px is \
+                 in place)",
+                moved.len()
+            );
+            shell_desk::place_items(&moved);
+            put = true;
+            let _ = PUT_BACK.0.send(());
         }
-        log::info!(
-            "desktop: {} icons put back where they were (up to {worst} px off, {slack} px is in place)",
-            moved.len()
-        );
-        shell_desk::place_items(&moved);
+        let watching = Instant::now() < until;
+        if !watching && (moved.is_empty() || look >= 2) {
+            break;
+        }
+    }
+    SETTLING.store(false, Ordering::Relaxed);
+    if put {
+        // Read once more now that the cache may be written: where the icons are, as put back.
+        let _ = PUT_BACK.0.send(());
     }
 }
 
@@ -488,6 +584,20 @@ type Current = Rc<RefCell<Option<(gpui::AnyWindowHandle, WeakEntity<Desk>)>>>;
 /// again (or the window gone with the old desktop view) opens the desktop again in the new view.
 /// The screens, Explorer starting again, Windows' look and its clock go to the taskbars.
 fn follow_changes(current: Current, desktop: bool, bars: Option<taskbar::Shared>, cx: &mut App) {
+    // Icons put back in the shell's view: the desktop draws them where they are again.
+    if desktop {
+        let current = Rc::clone(&current);
+        cx.spawn(async move |cx| {
+            while PUT_BACK.1.recv_async().await.is_ok() {
+                cx.background_executor().timer(CHANGE_PAUSE).await;
+                let desk = current.borrow().as_ref().map(|(_, d)| d.clone());
+                if let Some(desk) = desk {
+                    let _ = desk.update(cx, Desk::reload);
+                }
+            }
+        })
+        .detach();
+    }
     let changes = shell_desk::watch();
     cx.spawn(async move |cx| {
         while let Ok(first) = changes.recv_async().await {
@@ -872,6 +982,10 @@ impl Desk {
     fn save_soon(&mut self, cx: &mut Context<Self>) {
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_PAUSE).await;
+            // Not a layout the shell made of its own while icons are being put back.
+            while SETTLING.load(Ordering::Relaxed) {
+                cx.background_executor().timer(SAVE_PAUSE).await;
+            }
             let Ok(Some((path, kept))) = this.update(cx, |this, _| {
                 cache::path().map(|path| {
                     let kept = cache::Kept {
@@ -1420,6 +1534,7 @@ impl Desk {
                 item.at = *at;
             }
         }
+        note_moved_by_hand();
         let stored = cx
             .background_executor()
             .spawn(async move { shell_desk::place_items(&places) });
