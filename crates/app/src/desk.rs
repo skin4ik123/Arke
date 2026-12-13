@@ -395,8 +395,10 @@ fn open_in_prostor(target: Target) -> bool {
         bench: None,
         bench_out: None,
         launched_unix_ms,
+        // A page asked for by name opens that page (`open_request::open_page`); a plain one is
+        // older versions' Win+E.
+        new_window: page.is_some(),
         page,
-        new_window: false,
     });
     let outcome = send(&request, CLIENT_TIMEOUT);
     if outcome != SendOutcome::Delivered {

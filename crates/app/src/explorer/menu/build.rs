@@ -957,7 +957,6 @@ impl Explorer {
         self.show_menu(menu, window, cx);
     }
 
-    /// Whether the menu target `path` is a symlink or junction (from the listing, no I/O).
     /// Whether every selected item is a local file Windows can print, and not too many of them:
     /// Windows' own Print takes up to 15 at once.
     fn can_print(&self, targets: &[(PathBuf, bool)]) -> bool {
@@ -988,6 +987,7 @@ impl Explorer {
             .collect()
     }
 
+    /// Whether the menu target `path` is a symlink or junction (from the listing, no I/O).
     fn target_is_link(&self, path: &std::path::Path) -> bool {
         if self.search.mode {
             return self

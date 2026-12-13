@@ -131,6 +131,8 @@ pub(super) fn start(cx: &mut App) -> Shared {
             crate::desk::put_items_back(&before);
         });
     }
+    // The time zones of Windows' additional clocks, read ahead off this thread.
+    crate::platform::spawn_thread("time-zones", shell_desk::read_time_zones);
     // After Windows' taskbar is hidden: from now on its app bar questions come to this process.
     let icons = shell_desk::host_tray();
     let tasks = shared.borrow().tasks.clone();
@@ -525,6 +527,9 @@ pub(super) struct Bar {
     /// The width the buttons had on the last frame (logical pixels; 0 before the first): those
     /// that don't fit are listed under "»".
     tiles_room: Rc<std::cell::Cell<f32>>,
+    /// Windows is counting what the Recycle Bins hold (it reads every item; a sleeping disk can
+    /// keep it a long while): one count at a time.
+    counting_bin: bool,
     _observe: [Subscription; 2],
 }
 
@@ -558,6 +563,7 @@ impl Bar {
             drawn: Rc::default(),
             tray_places: Rc::default(),
             tiles_room: Rc::default(),
+            counting_bin: false,
             told_places: Rc::default(),
             focus: cx.focus_handle(),
             _observe: [observe, follow_settings],
@@ -814,7 +820,7 @@ impl Bar {
                     if done.await {
                         // The room it made shows at once, not at the next look at the disk.
                         let _ = this.update(cx, |this, cx| {
-                            this.tasks.update(cx, |_, cx| Tasks::look_at_disk(cx));
+                            this.tasks.update(cx, Tasks::look_at_disk);
                         });
                     }
                 })
@@ -2556,44 +2562,44 @@ impl Bar {
     }
 
     /// Puts what the Recycle Bins hold on the open list's "Empty Recycle Bin" row, once Windows
-    /// has counted it; an empty bin takes the row away.
+    /// has counted it, or that they are empty.
     fn count_bin(&mut self, cx: &mut Context<Self>) {
+        if self.counting_bin {
+            return;
+        }
+        self.counting_bin = true;
         let serial = self.list.as_ref().map(|l| l.serial);
         let counted = cx
             .background_executor()
             .spawn(async { shell_desk::recycle_bin_holds() });
         cx.spawn(async move |this, cx| {
-            let Some((bytes, items)) = counted.await else {
-                return;
-            };
+            let counted = counted.await;
             let _ = this.update(cx, |this, cx| {
+                this.counting_bin = false;
+                let Some((bytes, items)) = counted else {
+                    return;
+                };
                 let Some(list) = this.list.as_mut().filter(|l| Some(l.serial) == serial) else {
                     return;
                 };
-                if items == 0 {
-                    list.rows.retain(|row| {
-                        !matches!(
-                            row,
-                            Row::Item {
-                                act: Act::EmptyBin,
-                                ..
-                            }
-                        )
-                    });
+                // The row stays where it is (a key may have lit it): only its words change.
+                let label: SharedString = if items == 0 {
+                    t!("taskbar.bin_empty").into()
                 } else {
-                    for row in &mut list.rows {
-                        if let Row::Item {
-                            label,
-                            act: Act::EmptyBin,
-                            ..
-                        } = row
-                        {
-                            *label = t!(
-                                "taskbar.empty_bin_holds",
-                                size = arke_core::format::format_size(bytes)
-                            )
-                            .into();
-                        }
+                    t!(
+                        "taskbar.empty_bin_holds",
+                        size = arke_core::format::format_size(bytes)
+                    )
+                    .into()
+                };
+                for row in &mut list.rows {
+                    if let Row::Item {
+                        label: shown,
+                        act: Act::EmptyBin,
+                        ..
+                    } = row
+                    {
+                        *shown = label.clone();
                     }
                 }
                 cx.notify();

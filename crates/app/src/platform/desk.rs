@@ -11,7 +11,7 @@ pub(crate) use arke_platform::windows::desk::bar::{
     native_thickness, remove_strips, restore_native, saved_thickness, wait_for_native_strip_gone,
 };
 pub(crate) use arke_platform::windows::desk::clock::{
-    ClockFace, Month, clock_face, month, this_month,
+    ClockFace, Month, clock_face, month, read_time_zones, this_month,
 };
 pub(crate) use arke_platform::windows::desk::drop::{
     LANDING_WAIT, Landing, set_drop_spots, take_landing,

@@ -686,11 +686,12 @@ impl Explorer {
                     .flex_1()
                     .min_w(if self.pane.split {
                         path_min_split()
-                    } else if fold.squeezed {
-                        // Everything that folds is folded and the row is still short: the box
-                        // gives up more of its minimum rather than push the buttons that never
-                        // fold (paste, new folder, the view tools) past the pane's edge, where
-                        // they were cut in half (a narrow window searching).
+                    } else if fold.squeezed && search {
+                        // Searching, everything that folds is folded and the row is still short:
+                        // the search box gives up more of its minimum rather than push the
+                        // buttons that never fold (paste, new folder, the view tools) past the
+                        // pane's edge, where they were cut in half. A path keeps its minimum: its
+                        // levels were decided for it, and the drive would be cut (#538).
                         path_min_squeezed()
                     } else {
                         path_min()

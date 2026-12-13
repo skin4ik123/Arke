@@ -3192,6 +3192,17 @@ taskbar.empty_bin:
   ru: "Очистить корзину"
   fr: "Vider la Corbeille"
   ko: "휴지통 비우기"
+taskbar.bin_empty:
+  en: "The Recycle Bin is empty"
+  zh-TW: "資源回收筒是空的"
+  zh-CN: "回收站为空"
+  de: "Der Papierkorb ist leer"
+  es: "La Papelera de reciclaje está vacía"
+  pt-BR: "A Lixeira está vazia"
+  ja: "ごみ箱は空です"
+  ru: "Корзина пуста"
+  fr: "La Corbeille est vide"
+  ko: "휴지통이 비어 있습니다"
 taskbar.empty_bin_holds:
   en: "Empty Recycle Bin (%{size})"
   zh-TW: "清理資源回收筒 (%{size})"

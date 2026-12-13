@@ -2815,11 +2815,16 @@ mod tests {
         );
     }
 
+    /// In the user's own short date and time, as File Explorer writes them ("11/14/2023 10:13 PM",
+    /// "14.11.2023 22:13", "14-Nov-23 22:13"): the day, the year and the minutes, in some order.
     #[test]
     fn formats_time() {
         let t = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let s = WinShell.format_time(t);
-        assert!(s.starts_with("2023-11-1"), "{s}");
+        assert!(
+            (s.contains("14") || s.contains("15")) && s.contains("23") && s.contains(':'),
+            "{s}"
+        );
     }
 
     #[test]
@@ -3246,7 +3251,10 @@ fn pinned_cloud_folders() -> Vec<crate::cloud_places::Pinned> {
 /// them (the user's choice first), of the extension, or of its kind of file (pictures print through
 /// Windows' own). Registry reads only, kept per extension.
 fn has_print_verb(path: &Path) -> bool {
-    static KNOWN: LazyLock<parking_lot::Mutex<HashMap<String, bool>>> =
+    /// How long an answer is kept: a program installed, or another chosen to open the type, shows
+    /// in a few minutes without a restart of the resident Prostor.
+    const KEPT: std::time::Duration = std::time::Duration::from_secs(300);
+    static PRINTABLE: LazyLock<parking_lot::Mutex<HashMap<String, (bool, std::time::Instant)>>> =
         LazyLock::new(Default::default);
     let Some(ext) = path
         .extension()
@@ -3254,11 +3262,15 @@ fn has_print_verb(path: &Path) -> bool {
     else {
         return false;
     };
-    if let Some(&known) = KNOWN.lock().get(&ext) {
+    if let Some(&(known, at)) = PRINTABLE.lock().get(&ext)
+        && at.elapsed() < KEPT
+    {
         return known;
     }
     let found = print_command_for(&ext);
-    KNOWN.lock().insert(ext, found);
+    PRINTABLE
+        .lock()
+        .insert(ext, (found, std::time::Instant::now()));
     found
 }
 

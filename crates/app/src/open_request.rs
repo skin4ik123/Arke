@@ -388,7 +388,14 @@ pub(crate) fn handle_open(
     if let Some(page) = open.page {
         // A request that keeps coming back opens nothing more; it counts as handled, or the
         // sender would open a window itself.
-        !act_on(cx, &page.target()) || open_page(cx, services, page.target())
+        // Named by the desktop (This PC, the Recycle Bin): that page. Without the mark, older
+        // versions' Win+E: where Arke starts (the last session when no window is open).
+        !act_on(cx, &page.target())
+            || if open.new_window {
+                open_page(cx, services, page.target())
+            } else {
+                open_target(cx, services, page.target(), &[], None)
+            }
     } else if bench.is_some() || open.new_window {
         open_in_front(cx, services, open.path, bench, started_at, received)
     } else if let Some(path) = open.path {

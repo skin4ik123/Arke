@@ -540,7 +540,8 @@ pub fn mark_quitting() {
     }
 }
 
-/// Whether another Prostor of this session is quitting ([`mark_quitting`]).
+/// Whether another Prostor of this session is quitting ([`mark_quitting`]): its event is there,
+/// whether or not this process may open it.
 pub fn another_is_quitting() -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
@@ -551,6 +552,7 @@ pub fn another_is_quitting() -> bool {
             let _ = unsafe { CloseHandle(handle) };
             true
         }
-        Err(_) => false,
+        // Made by an elevated Prostor, the event is there but not for us to open.
+        Err(e) => e.code() == windows::Win32::Foundation::E_ACCESSDENIED,
     }
 }

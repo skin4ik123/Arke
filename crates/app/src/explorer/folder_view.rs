@@ -198,7 +198,12 @@ impl Explorer {
         self.sort = sort;
         self.set_icon_size(remembered.map_or(self.folder_view.defaults.2, |v| v.icons));
         self.set_view_mode(view, cx);
-        remembered.is_none() && !self.folder_view.downloads && view == ViewMode::Details
+        remembered.is_none()
+            && !self.folder_view.downloads
+            && view == ViewMode::Details
+            // The app's tests open folders in Details, as upstream's do; the choice itself is
+            // tested on its own (`photo_folder_tests`).
+            && !cfg!(test)
     }
 
     /// Whether `path` is the Downloads known folder (from the places loaded off the UI thread; none

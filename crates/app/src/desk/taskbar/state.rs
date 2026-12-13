@@ -70,6 +70,9 @@ pub(super) struct Tasks {
     pub(super) tray: Vec<TrayEntry>,
     /// The system drive, when it is short of room: its root, free and total bytes.
     pub(super) low_disk: Option<(PathBuf, u64, u64)>,
+    /// Looks at the disk started, and the one whose answer is shown: an answer older than the one
+    /// shown (a slow look started before the bin was emptied) is dropped.
+    disk_looks: (u64, u64),
     /// Windows asking for attention, until they come to the front.
     pub(super) flashing: HashSet<WindowRef>,
     icons: HashMap<GroupKey, Arc<RenderImage>>,
@@ -112,6 +115,7 @@ impl Tasks {
             status: Status::default(),
             tray: Vec::new(),
             low_disk: None,
+            disk_looks: (0, 0),
             flashing: HashSet::new(),
             icons: HashMap::new(),
             asked: HashSet::new(),
@@ -579,8 +583,11 @@ impl Tasks {
     fn follow_disk(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
+                let Ok(look) = this.update(cx, |this, _| this.next_disk_look()) else {
+                    break;
+                };
                 let low = cx.background_executor().spawn(async { low_disk() }).await;
-                let Ok(()) = this.update(cx, |this, cx| this.set_low_disk(low, cx)) else {
+                let Ok(()) = this.update(cx, |this, cx| this.set_low_disk(look, low, cx)) else {
                     break;
                 };
                 cx.background_executor().timer(DISK_CHECK).await;
@@ -589,16 +596,31 @@ impl Tasks {
     }
 
     /// Looks at the system drive's free room now (the Recycle Bin was just emptied).
-    pub(super) fn look_at_disk(cx: &mut Context<Self>) {
+    pub(super) fn look_at_disk(&mut self, cx: &mut Context<Self>) {
+        let look = self.next_disk_look();
         let low = cx.background_executor().spawn(async { low_disk() });
         cx.spawn(async move |this, cx| {
             let low = low.await;
-            let _ = this.update(cx, |this, cx| this.set_low_disk(low, cx));
+            let _ = this.update(cx, |this, cx| this.set_low_disk(look, low, cx));
         })
         .detach();
     }
 
-    fn set_low_disk(&mut self, low: Option<(PathBuf, u64, u64)>, cx: &mut Context<Self>) {
+    const fn next_disk_look(&mut self) -> u64 {
+        self.disk_looks.0 += 1;
+        self.disk_looks.0
+    }
+
+    fn set_low_disk(
+        &mut self,
+        look: u64,
+        low: Option<(PathBuf, u64, u64)>,
+        cx: &mut Context<Self>,
+    ) {
+        if look < self.disk_looks.1 {
+            return;
+        }
+        self.disk_looks.1 = look;
         if self.low_disk != low {
             self.low_disk = low;
             cx.notify();

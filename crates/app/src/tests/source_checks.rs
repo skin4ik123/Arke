@@ -854,6 +854,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ("platform/windows.rs LAST", "log-once guard; never drawn"),
     ("platform/windows.rs LOGGED", "log-once guard; never drawn"),
     (
+        "platform/windows.rs PRINTABLE",
+        "whether a file type has Windows' print command, kept a few minutes; read as a menu is \
+         built, never drawn",
+    ),
+    (
         "platform/windows.rs UNELEVATED",
         "whether Arke runs elevated, read once",
     ),

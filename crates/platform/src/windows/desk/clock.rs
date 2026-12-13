@@ -78,13 +78,19 @@ fn other_clocks(utc: &SYSTEMTIME, local: &SYSTEMTIME) -> Vec<OtherClock> {
     if wanted.is_empty() {
         return Vec::new();
     }
-    let zones = TIME_ZONES.get_or_init(time_zones);
+    let Some(zones) = known_time_zones() else {
+        return Vec::new();
+    };
     wanted
         .into_iter()
         .filter_map(|(name, zone)| {
-            let info = zones
+            let Some(info) = zones
                 .iter()
-                .find(|z| zone_key(z).eq_ignore_ascii_case(&zone))?;
+                .find(|z| zone_key(z).eq_ignore_ascii_case(&zone))
+            else {
+                log::warn!("clock: no time zone {zone} for an additional clock");
+                return None;
+            };
             let mut there = SYSTEMTIME::default();
             // SAFETY: `info` and `utc` are valid for the call; `there` is written.
             unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(info), utc, &raw mut there) }.ok()?;
@@ -105,9 +111,31 @@ fn other_clocks(utc: &SYSTEMTIME, local: &SYSTEMTIME) -> Vec<OtherClock> {
         .collect()
 }
 
-/// The time zones, read once: a minute's tick on the UI thread doesn't go through them all again.
-static TIME_ZONES: std::sync::OnceLock<Vec<DYNAMIC_TIME_ZONE_INFORMATION>> =
-    std::sync::OnceLock::new();
+/// Reads the time zones ahead, off the UI thread, so the clock's first minute with an additional
+/// clock doesn't go through them all there. Background thread.
+pub fn read_time_zones() {
+    let _ = known_time_zones();
+}
+
+/// The time zones, read once they are there: a minute's tick doesn't go through them all again.
+/// `None` when Windows listed none (not kept: asked again next time).
+fn known_time_zones() -> Option<std::sync::Arc<Vec<DYNAMIC_TIME_ZONE_INFORMATION>>> {
+    if let Some(zones) = TIME_ZONES.lock().as_ref() {
+        return Some(std::sync::Arc::clone(zones));
+    }
+    // Read without the lock held: two first reads at once read twice, nothing waits on the other.
+    let zones = time_zones();
+    if zones.is_empty() {
+        return None;
+    }
+    let zones = std::sync::Arc::new(zones);
+    *TIME_ZONES.lock() = Some(std::sync::Arc::clone(&zones));
+    Some(zones)
+}
+
+/// The time zones Windows knows, once read ([`known_time_zones`]).
+static TIME_ZONES: parking_lot::Mutex<Option<std::sync::Arc<Vec<DYNAMIC_TIME_ZONE_INFORMATION>>>> =
+    parking_lot::Mutex::new(None);
 
 /// The time zones Windows knows, with their daylight saving rules.
 fn time_zones() -> Vec<DYNAMIC_TIME_ZONE_INFORMATION> {

@@ -184,8 +184,6 @@ pub(super) const fn click_command(command: MenuCommand, shift: bool) -> MenuComm
     }
 }
 
-/// The text a row with `access` draws, and where the key is in it: the label, with the key
-/// after it as `(O)` in the CJK form.
 /// Whether a row's `(K)` after the text is drawn now. The languages that write every key that way
 /// always show it; a Western label that lacks its letter shows it only with the underlines, as File
 /// Explorer would: a menu opened with the mouse says "Add to favorites", not "Add to favorites(Q)".
@@ -193,6 +191,8 @@ pub(super) fn key_after_drawn(access: Access, cues: Cues) -> bool {
     access.at.is_some() || cues.shown() || writes_key_after(&rust_i18n::locale())
 }
 
+/// The text a row with `access` draws, and where the key is in it: the label, with the key
+/// after it as `(O)` in the CJK form.
 pub(super) fn drawn_text(label: SharedString, access: Access) -> (SharedString, usize) {
     if let Some(at) = access.at {
         (label, at)

@@ -46,7 +46,7 @@ pub(crate) struct OpenRequest {
     /// Open a page instead of a folder (the Recycle Bin; "home" from older versions' Win+E)
     pub(crate) page: Option<Page>,
     /// A window of its own even in single window mode ("Open in new window", the jump list's
-    /// New window)
+    /// New window); with a `page`, that page as asked for by name (Prostor's desktop)
     pub(crate) new_window: bool,
 }
 
