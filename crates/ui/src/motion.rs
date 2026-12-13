@@ -1099,7 +1099,8 @@ mod tests {
             let mut pace = Pace::default();
             let mut now = start;
             let mut verdict = None;
-            for _ in 0..=WEIGHED {
+            // Enough frames to weigh a whole run of them after each animation's first few.
+            for _ in 0..=2 * WEIGHED {
                 for &gap in gaps {
                     now += Duration::from_millis(gap);
                     let step = pace.step(now);
