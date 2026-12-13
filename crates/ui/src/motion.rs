@@ -67,11 +67,11 @@ pub const FAST: Duration = Duration::from_millis(120);
 /// A context menu appearing.
 pub(crate) const MENU: Duration = Duration::from_millis(80);
 /// A surface entering or moving.
-pub(crate) const BASE: Duration = Duration::from_millis(180);
+pub(crate) const BASE: Duration = Duration::from_millis(240);
 /// A dismissed surface leaving.
 pub const EXIT: Duration = Duration::from_millis(120);
 /// Start's launcher rising from the taskbar.
-pub(crate) const RISE: Duration = Duration::from_millis(150);
+pub(crate) const RISE: Duration = Duration::from_millis(260);
 /// A one-off highlight fading out.
 pub const FLASH: Duration = Duration::from_millis(1600);
 /// A list row's or tile's hover highlight fading out after the pointer left it (lighting is
@@ -79,11 +79,11 @@ pub const FLASH: Duration = Duration::from_millis(1600);
 pub const HOVER_FADE: Duration = Duration::from_millis(160);
 
 /// Entrance offset for flyouts dropping from their button.
-pub const NUDGE: f32 = 4.;
+pub const NUDGE: f32 = 6.;
 /// Entrance offset for the palette.
-pub const SLIDE: f32 = 8.;
+pub const SLIDE: f32 = 12.;
 /// Entrance offset for large surfaces (Quick Look card, preview pane).
-pub const SLIDE_LG: f32 = 12.;
+pub const SLIDE_LG: f32 = 16.;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -245,9 +245,23 @@ pub(crate) fn ease_in(t: f32) -> f32 {
     t * t
 }
 
-/// Surfaces entering or moving ([`BASE`], eased out).
+/// The spring surfaces come in on, as on macOS: a little under critical damping, so a surface
+/// passes its place by a hair (about 2 %) and settles, quick enough to read as instant. 0 at the
+/// start, 1 at the end; between, it may pass 1, so use it for places, not for opacity.
+pub fn spring_soft(t: f32) -> f32 {
+    const ZETA: f32 = 0.78;
+    const OMEGA: f32 = 12.;
+    if t >= 1. {
+        return 1.;
+    }
+    let damped = OMEGA * (1. - ZETA * ZETA).sqrt();
+    let decay = (-ZETA * OMEGA * t).exp();
+    1. - decay * ((damped * t).cos() + ZETA * OMEGA / damped * (damped * t).sin())
+}
+
+/// Surfaces entering or moving ([`BASE`], on [`spring_soft`]).
 pub fn enter() -> Animation {
-    Animation::new(BASE).with_easing(ease_out)
+    Animation::new(BASE).with_easing(spring_soft)
 }
 
 /// A panel sliding in by its own width, the sidebar ([`BASE`], eased with [`ease_out_soft`]).
@@ -261,9 +275,10 @@ pub fn menu_enter() -> Animation {
     Animation::new(MENU).with_easing(ease_out)
 }
 
-/// Start's launcher rising from the taskbar ([`RISE`], eased out softly, so the rise is seen).
+/// Start's launcher rising from the taskbar ([`RISE`], on [`spring_soft`], so the rise is seen
+/// and lands softly).
 pub fn rise() -> Animation {
-    Animation::new(RISE).with_easing(ease_out_soft)
+    Animation::new(RISE).with_easing(spring_soft)
 }
 
 /// A control changing state in place ([`FAST`], eased out).
@@ -288,7 +303,8 @@ pub fn slide_in<E: Styled>(el: E, t: f32, dx: f32, dy: f32) -> E {
     if t < 1. {
         note_frame();
     }
-    el.opacity(t.clamp(0., 1.))
+    // Seen at once: the fade is done in the first part of the way, the spring finishes the move.
+    el.opacity((t * 1.4).clamp(0., 1.))
         .left(px(dx * (1. - t)))
         .top(px(dy * (1. - t)))
 }
@@ -1070,6 +1086,27 @@ mod tests {
             "passes the target a little: {peak}"
         );
         assert!((spring(0.9) - 1.).abs() < 0.02, "settled near the end");
+    }
+
+    #[test]
+    fn surfaces_land_softly_on_a_spring() {
+        assert!(spring_soft(0.).abs() < 1e-6, "starts at 0");
+        assert!((spring_soft(1.) - 1.).abs() < 1e-6, "ends at 1");
+        let peak = (0..=100)
+            .map(|i| spring_soft(i as f32 / 100.))
+            .fold(0., f32::max);
+        assert!(
+            peak > 1.005 && peak < 1.04,
+            "passes its place by a hair: {peak}"
+        );
+        assert!(
+            spring_soft(0.3) > 0.7,
+            "most of the way early, so it reads as instant"
+        );
+        assert!(
+            (spring_soft(0.8) - 1.).abs() < 0.01,
+            "settled before the end"
+        );
     }
 
     #[test]

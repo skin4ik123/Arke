@@ -13,6 +13,7 @@ mod groups;
 mod state;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -91,6 +92,12 @@ const ICONS_BACK_AFTER: Duration = Duration::from_millis(2500);
 /// How long files dragged over a button rest there before its window comes forward (to drop them
 /// into it), as on Windows' taskbar.
 const DRAG_RAISE: Duration = Duration::from_millis(600);
+
+/// A button whose program is starting bounces, as macOS's Dock does, until a window of it
+/// shows or this long has passed: one hop takes [`HOP`], [`HOP_UP`] pixels high.
+const LAUNCH_BOUNCE: Duration = Duration::from_secs(6);
+const HOP: Duration = Duration::from_millis(560);
+const HOP_UP: f32 = 7.;
 
 /// The least time between the two clicks that quit Prostor: less is a double click.
 const QUIT_PAUSE: Duration = Duration::from_millis(400);
@@ -582,6 +589,9 @@ pub(super) struct Bar {
     /// The notification area icon last clicked: its tip waits until the pointer has left it, as
     /// the program's menu or window is over it now.
     tip_off: Option<TrayIconId>,
+    /// Buttons whose program was just started from them, and when: they bounce until a window
+    /// shows ([`LAUNCH_BOUNCE`]).
+    launching: HashMap<GroupKey, Instant>,
     /// The places the programs were last told of (see `tray`).
     told_places: TrayPlaces,
     /// Has the keyboard while a sticky list is open.
@@ -630,6 +640,7 @@ impl Bar {
             drawn: Rc::default(),
             tray_places: Rc::default(),
             tip_off: None,
+            launching: HashMap::new(),
             tiles_room: Rc::default(),
             counting_bin: false,
             told_places: Rc::default(),
@@ -823,6 +834,22 @@ impl Bar {
                 }
             })
             .detach();
+        self.bounce(key, cx);
+    }
+
+    /// The button `key` bounces while its program starts; it stops once a window of it shows
+    /// (`render`) or after [`LAUNCH_BOUNCE`].
+    fn bounce(&mut self, key: &GroupKey, cx: &mut Context<Self>) {
+        self.launching.insert(key.clone(), Instant::now());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LAUNCH_BOUNCE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.launching.retain(|_, at| at.elapsed() < LAUNCH_BOUNCE);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Whether the button `key` is File Explorer's pin.
@@ -2147,6 +2174,69 @@ impl Bar {
             .into_any_element()
     }
 
+    /// A button's icon (hopping while its program starts, as on macOS's Dock) and the line under
+    /// it (a dot when the program runs, a line growing from it on a spring for the window in
+    /// front).
+    fn tile_marks(
+        &self,
+        ix: usize,
+        key: &GroupKey,
+        image: Option<Arc<RenderImage>>,
+        running: bool,
+        active: bool,
+    ) -> (AnyElement, AnyElement) {
+        let icon: AnyElement = match image {
+            Some(image) => img(image)
+                .size(px(TILE_ICON))
+                .flex_none()
+                .into_any_element(),
+            None => gpui::svg()
+                .path(Icon::Window.path())
+                .size(px(TILE_ICON))
+                .flex_none()
+                .text_color(theme::text_muted())
+                .into_any_element(),
+        };
+        let moving = crate::motion::enabled();
+        // Starting: the icon hops, as on macOS's Dock.
+        let icon = if moving && !running && self.launching.contains_key(key) {
+            div()
+                .flex_none()
+                .child(icon)
+                .with_animation(
+                    ("taskbar-hop", ix),
+                    gpui::Animation::new(HOP).repeat(),
+                    |el, t| el.top(px(-HOP_UP * 4. * t * (1. - t))),
+                )
+                .into_any_element()
+        } else {
+            icon
+        };
+        let indicator = div()
+            .absolute()
+            .bottom(px(2.))
+            .h(px(3.))
+            .rounded(theme::R_FULL)
+            .when(running, |d| {
+                d.w(px(if active { 16. } else { 6. })).bg(if active {
+                    theme::signal()
+                } else {
+                    theme::text_subtle()
+                })
+            });
+        // The window in front: its line grows from the dot, on a spring.
+        let indicator = if moving && running && active {
+            indicator
+                .with_animation(("taskbar-front", ix), crate::motion::enter(), |el, t| {
+                    el.w(px(10.0f32.mul_add(t, 6.)))
+                })
+                .into_any_element()
+        } else {
+            indicator.into_any_element()
+        };
+        (icon, indicator)
+    }
+
     /// An app's button: its icon, a short line under it while it has windows (long and in the
     /// accent while one is in front), a warm wash while one asks for attention.
     fn tile(&self, ix: usize, look: TileLook, cx: &mut Context<Self>) -> AnyElement {
@@ -2161,30 +2251,7 @@ impl Bar {
             .list
             .as_ref()
             .is_some_and(|l| l.of.as_ref() == Some(&key));
-        let icon: AnyElement = match image {
-            Some(image) => img(image)
-                .size(px(TILE_ICON))
-                .flex_none()
-                .into_any_element(),
-            None => gpui::svg()
-                .path(Icon::Window.path())
-                .size(px(TILE_ICON))
-                .flex_none()
-                .text_color(theme::text_muted())
-                .into_any_element(),
-        };
-        let indicator = div()
-            .absolute()
-            .bottom(px(2.))
-            .h(px(3.))
-            .rounded(theme::R_FULL)
-            .when(running, |d| {
-                d.w(px(if active { 16. } else { 6. })).bg(if active {
-                    theme::signal()
-                } else {
-                    theme::text_subtle()
-                })
-            });
+        let (icon, indicator) = self.tile_marks(ix, &key, image, running, active);
         let drawn = Rc::clone(&self.drawn);
         let measured_key = key.clone();
         let (click_key, hover_key, menu_key, middle_key, drag_key) =
@@ -3055,6 +3122,10 @@ impl Render for Bar {
                 },
             )
         };
+        // A program whose window showed stops bouncing.
+        self.launching.retain(|key, at| {
+            at.elapsed() < LAUNCH_BOUNCE && !looks.iter().any(|l| &l.key == key && l.running)
+        });
         div()
             .id("taskbar")
             .track_focus(&self.focus)
