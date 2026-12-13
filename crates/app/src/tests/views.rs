@@ -983,8 +983,9 @@ fn folder_menu_new_folder_in_the_plain_list_opens_the_folder(cx: &mut TestAppCon
     );
 }
 
-/// The rename box shows the name in every view: as wide as the name column in Details, and as
-/// wide as the tile at every icon size (it once shrank to its border there, #38).
+/// The rename box shows the name in every view: as wide as the name column in Details, on one
+/// line, and as wide as the tile at every icon size (it once shrank to its border there, #38),
+/// the name wrapped onto the lines it takes (#982).
 #[gpui::test]
 fn rename_box_shows_the_name_in_every_view(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -1022,14 +1023,134 @@ fn rename_box_shows_the_name_in_every_view(cx: &mut TestAppContext) {
             "{mode:?}: box {:?}, wanted at least {least:?}",
             shown.size
         );
-        assert_eq!(
-            shown.size.height,
-            crate::theme::s_24(),
-            "{mode:?}: one line"
-        );
+        let rows = view.update(cx, |v, cx| {
+            v.renaming.as_ref().map(|r| r.input.read(cx).rows_drawn())
+        });
+        if mode.0 == ViewMode::Details {
+            assert_eq!(
+                shown.size.height,
+                crate::theme::s_24(),
+                "{mode:?}: one line"
+            );
+            assert_eq!(rows, Some(1), "{mode:?}: one line");
+        } else {
+            // Wider than any tile's line at the test's text widths: on more than one.
+            assert!(
+                rows.is_some_and(|rows| rows > 1) && shown.size.height > crate::theme::s_24(),
+                "{mode:?}: the name wrapped, {rows:?} rows in a box {:?}",
+                shown.size
+            );
+        }
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
+}
+
+/// Under an icon the rename box shows a long name whole, on as many lines as it takes, and grows
+/// down as more is typed, up to its cap (then it scrolls inside), as in File Explorer (#982).
+/// Enter still commits, the whole name; Details keeps the box on one line.
+#[gpui::test]
+fn the_rename_box_under_an_icon_wraps_and_grows(cx: &mut TestAppContext) {
+    // 118 characters with spaces where a line can break.
+    let long = format!("{}.txt", "quarterly report draft ".repeat(5).trim_end());
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", vec![file(&long, 1), file("zz.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\w");
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    let rows = |cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.renaming
+                .as_ref()
+                .map_or(0, |r| r.input.read(cx).rows_drawn())
+        })
+    };
+    let box_h = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("rename-box")
+            .expect("rename box drawn")
+            .size
+            .height
+    };
+
+    // Details: one line, as before.
+    cx.simulate_keystrokes("home f2");
+    cx.run_until_parked();
+    assert_eq!(rows(cx), 1, "Details keeps one line");
+    assert_eq!(box_h(cx), crate::theme::s_24());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Medium icons: the whole name, on several lines, the box as wide as the tile.
+    cx.simulate_keystrokes("ctrl-shift-3");
+    cx.run_until_parked();
+    assert_eq!(icons_of(&view, cx).0, ViewMode::Icons);
+    cx.simulate_keystrokes("home f2");
+    cx.run_until_parked();
+    let first = rows(cx);
+    let tall = box_h(cx);
+    assert!(first > 2, "a 118-character name on {first} rows");
+    assert!(
+        tall > crate::theme::s_24() * 2.,
+        "the box grew down: {tall:?}"
+    );
+    let tile = view.update(cx, |v, _| v.tile().w);
+    let wide = cx.debug_bounds("rename-box").expect("drawn").size.width;
+    assert!(wide >= tile - px(16.), "as wide as the tile: {wide:?}");
+    // The name without its extension is selected, as on one line.
+    let selected = view.update(cx, |v, cx| {
+        v.renaming.as_ref().map(|r| {
+            let input = r.input.read(cx);
+            input.text()[input.selection()].to_owned()
+        })
+    });
+    assert_eq!(selected.as_deref(), long.strip_suffix(".txt"));
+
+    // A short name: one line, the box back to its usual height.
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(rows(cx), 1);
+    assert_eq!(box_h(cx), crate::theme::s_24());
+    // Typing on: the box grows with the name, line by line.
+    let mut last = (1, crate::theme::s_24());
+    for _ in 0..6 {
+        cx.simulate_input(" more words here");
+        cx.run_until_parked();
+        let now = (rows(cx), box_h(cx));
+        assert!(now.0 >= last.0 && now.1 >= last.1, "{now:?} after {last:?}");
+        last = now;
+    }
+    assert!(last.0 > 2, "{last:?}");
+    // Past the cap the rows go on but the box stops growing (the text scrolls inside it).
+    cx.simulate_input(&" and more".repeat(20));
+    cx.run_until_parked();
+    let capped = box_h(cx);
+    assert!(rows(cx) > crate::explorer::RENAME_MAX_LINES);
+    cx.simulate_input(" end");
+    cx.run_until_parked();
+    assert_eq!(box_h(cx), capped, "no taller past the cap");
+
+    // Enter commits the whole name typed, not just what one line shows.
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(&long.replace("draft", "final"));
+    cx.simulate_keystrokes("enter");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while shell.ops().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "rename never reached the shell"
+        );
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Rename {
+            path: PathBuf::from(r"C:\w").join(&long),
+            new_name: long.replace("draft", "final").into(),
+        }]
+    );
 }
 
 /// Clicking inside the rename box moves the caret and keeps renaming. The press used to reach the

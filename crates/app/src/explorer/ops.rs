@@ -1979,11 +1979,13 @@ impl Explorer {
         let text = stem.to_string();
         let hidden_ext = hidden_ext.to_owned();
         let max_len = arke_core::path::NAME_MAX.saturating_sub(hidden_ext.len());
+        let wrap = self.rename_wrap();
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
             // No name can be longer, so typing or pasting stops there, as in File Explorer's
             // rename box (#645); the hidden extension counts.
             input.set_max_len(max_len);
+            input.set_wrap(wrap, cx);
             input.set_text(text, cx);
             input.select_range(range, cx);
             input
@@ -2023,6 +2025,22 @@ impl Explorer {
         self.error = None;
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// How the rename box wraps in the view shown: under an icon, the whole name on as many lines
+    /// as it takes, as in File Explorer (#982); in a row or over a photo, one line.
+    pub(super) fn rename_wrap(&self) -> Option<usize> {
+        (self.view_mode == super::ViewMode::Icons).then_some(super::RENAME_MAX_LINES)
+    }
+
+    /// The view changed while renaming: the box takes the new view's shape.
+    pub(super) fn rename_view_changed(&self, cx: &mut Context<Self>) {
+        if let Some(renaming) = self.renaming.as_ref() {
+            let wrap = self.rename_wrap();
+            renaming
+                .input
+                .update(cx, |input, cx| input.set_wrap(wrap, cx));
+        }
     }
 
     /// Live check while typing: shows or clears the message under the box.

@@ -26,9 +26,9 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    KnownHere, NamePress, cloud_badge, copy_flash, date_cell, entry_visual, folder_with_pictures,
-    hit_location, hover_layer, kind_icon, listed_visual, lists_shares, location_box, name_cell,
-    names_in, rename_box_h, row_wash, size_cell, video_badge,
+    KnownHere, NamePress, RenamePlace, cloud_badge, copy_flash, date_cell, entry_visual,
+    folder_with_pictures, hit_location, hover_layer, kind_icon, listed_visual, lists_shares,
+    location_box, name_cell, names_in, rename_box_h, row_wash, size_cell, video_badge,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -449,7 +449,7 @@ impl Explorer {
                 entry,
                 rename_input,
                 self.shown_name_of(entry),
-                true,
+                RenamePlace::Row,
                 Some(press),
                 rename_box_h(self.row_height()),
             ))
@@ -699,7 +699,8 @@ impl Explorer {
 
     /// Rows of grid tiles: each row is a contiguous run of items (when grouped, a group's last row
     /// may be partial).
-    /// A tile's name (two lines at most), or its rename box.
+    /// A tile's name (two lines at most), or its rename box: the whole name on as many lines as
+    /// it takes, over the tiles below (#982).
     fn tile_label(
         &self,
         ix: usize,
@@ -712,7 +713,7 @@ impl Explorer {
                 entry,
                 Some(rename),
                 SharedString::default(),
-                false,
+                RenamePlace::Tile,
                 None,
                 theme::s_24(),
             ),

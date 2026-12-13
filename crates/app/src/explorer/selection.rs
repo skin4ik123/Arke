@@ -168,6 +168,7 @@ impl Explorer {
         }
         self.view_mode = mode;
         self.photos_view_changed(mode);
+        self.rename_view_changed(cx);
         // Grouped by a date, folders go into the date sections only outside column view.
         self.ensure_sorted(cx);
         self.icons.recenter |= mode == ViewMode::Icons;

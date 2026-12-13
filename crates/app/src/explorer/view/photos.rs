@@ -30,7 +30,7 @@ use super::super::layout;
 use super::super::photos::Laid;
 use super::super::photos::dates::{Period, Timeline, short_month};
 use super::super::{DropPlace, Explorer, Look};
-use super::cells::{copy_flash, kind_icon, name_cell};
+use super::cells::{RenamePlace, copy_flash, kind_icon, name_cell};
 use super::list::{flash_at, sideways_is_not_down};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -375,7 +375,7 @@ impl Explorer {
                         entry,
                         Some(rename),
                         SharedString::default(),
-                        false,
+                        RenamePlace::Caption,
                         None,
                         theme::s_24(),
                     ))

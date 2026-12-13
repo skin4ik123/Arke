@@ -164,65 +164,102 @@ pub(super) fn names_in(entries: &[Entry], range: Range<usize>) -> Vec<Arc<str>> 
 /// Listener for a press on an item's name.
 pub(super) type NamePress = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 
+/// The most rows the rename box under an icon grows to; a longer name scrolls inside it (#982).
+/// Ten rows of a tile's 12 px text show a name of about 120 characters whole at medium icons.
+pub(crate) const RENAME_MAX_LINES: usize = 10;
+
+/// Where a rename box sits, which decides its shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RenamePlace {
+    /// A Details or column row: one line, pulled left by its inset, so the text stays exactly
+    /// where the name was drawn instead of jumping right when renaming starts.
+    Row,
+    /// Over a photo on the photo wall: one line across the tile.
+    Caption,
+    /// Under an icon: as wide as the tile, the name wrapped onto as many centered rows as it
+    /// takes, the box growing down over the items below as File Explorer's does (#982).
+    Tile,
+}
+
 /// Name text, or the inline rename box with its problem message (if any) underneath.
 ///
-/// `in_row`: Details rows pull the box left by its inset, so the text stays exactly where the
-/// name was drawn instead of jumping right when renaming starts (grid tiles center the name, so
-/// they don't need it). In a tile the box spans the tile's width: tiles center their children,
-/// so without a width it would shrink to its border and hide the name (#38).
+/// `place`: see [`RenamePlace`]. Off a row the box spans the tile's width: tiles center their
+/// children, so without a width it would shrink to its border and hide the name (#38). Under an
+/// icon it keeps `box_h` of the tile's layout, and what it grows past that covers the items below
+/// ([`OverItems`]); the text wraps there only while the input is set to (`TextInput::set_wrap`,
+/// see `Explorer::rename_wrap`).
 ///
 /// `on_press`: a press on the name itself (not the space after it), for click-to-rename (#89).
 pub(super) fn name_cell(
     entry: &Entry,
     rename: Option<(Entity<TextInput>, Option<NameError>)>,
     shown: SharedString,
-    in_row: bool,
+    place: RenamePlace,
     on_press: Option<NamePress>,
     box_h: Pixels,
 ) -> AnyElement {
     match rename {
-        Some((input, problem)) => div()
-            .debug_selector(|| "rename-box".to_owned())
-            // Tab and Shift+Tab here go to the next and previous item (`explorer/ops.rs`).
-            .key_context("RenameBox")
-            // Presses stay in the box: the row under it would take focus back to the list, which
-            // commits the rename, and a double-click would open the file (#69).
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-            .relative()
-            .map(|d| {
-                if in_row {
-                    d.flex_1().ml(-rename_inset())
+        Some((input, problem)) => {
+            let rename_box = div()
+                .debug_selector(|| "rename-box".to_owned())
+                // Tab and Shift+Tab here go to the next and previous item (`explorer/ops.rs`).
+                .key_context("RenameBox")
+                // Presses stay in the box: the row under it would take focus back to the list,
+                // which commits the rename, and a double-click would open the file (#69).
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .map(|d| match place {
+                    RenamePlace::Row => d.relative().flex_1().ml(-rename_inset()).h(box_h),
+                    RenamePlace::Caption => d.relative().w_full().flex_none().h(box_h),
+                    // Over the items below: the pointer reaches none of them through it, and the
+                    // text is the tile label's size, so the name breaks where the label did.
+                    RenamePlace::Tile => d
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .min_h(box_h)
+                        .text_size(theme::fs_12())
+                        .block_mouse_except_scroll(),
+                })
+                .min_w_0()
+                // Shorter than its usual 24 (a compact row): a tighter line keeps the text whole.
+                .when(box_h < theme::s_24(), |d| {
+                    d.line_height(gpui::relative(theme::LH_TIGHT))
+                })
+                .px(rename_inset() - px(1.))
+                .flex()
+                .items_center()
+                .rounded(theme::r_4())
+                .bg(theme::surface())
+                .border_1()
+                .border_color(if problem.is_some() {
+                    theme::danger()
                 } else {
-                    d.w_full().flex_none()
-                }
-            })
-            .min_w_0()
-            .h(box_h)
-            // Shorter than its usual 24 (a compact row): a tighter line keeps the text whole.
-            .when(box_h < theme::s_24(), |d| d.line_height(gpui::relative(theme::LH_TIGHT)))
-            .px(rename_inset() - px(1.))
-            .flex()
-            .items_center()
-            .rounded(theme::r_4())
-            .bg(theme::surface())
-            .border_1()
-            .border_color(if problem.is_some() {
-                theme::danger()
-            } else {
-                theme::signal_line()
-            })
-            // Screen readers name the box "Rename".
-            .when(crate::a11y::active(), |d| {
-                d.child(crate::a11y::label_scope(t!("menu.rename").into_owned().into()))
-            })
-            .child(input)
-            .when(crate::a11y::active(), |d| {
-                d.child(crate::a11y::end_label_scope())
-            })
-            .children(problem.map(rename_balloon))
-            .into_any_element(),
+                    theme::signal_line()
+                })
+                // Screen readers name the box "Rename".
+                .when(crate::a11y::active(), |d| {
+                    d.child(crate::a11y::label_scope(t!("menu.rename").into_owned().into()))
+                })
+                .child(input)
+                .when(crate::a11y::active(), |d| {
+                    d.child(crate::a11y::end_label_scope())
+                })
+                .children(problem.map(rename_balloon));
+            match place {
+                RenamePlace::Row | RenamePlace::Caption => rename_box.into_any_element(),
+                // The tile's layout keeps the one line's height; the box over it grows down.
+                RenamePlace::Tile => div()
+                    .relative()
+                    .w_full()
+                    .flex_none()
+                    .h(box_h)
+                    .child(OverItems::new(rename_box))
+                    .into_any_element(),
+            }
+        }
         None => div()
             .flex_1()
             .min_w_0()
@@ -274,6 +311,77 @@ fn rename_balloon(problem: NameError) -> impl IntoElement {
         )
         .with_priority(1),
     )
+}
+
+/// Its child laid out in place but drawn after everything else, as `gpui::deferred` draws, so the
+/// rename box under an icon covers the tiles below it, which are drawn later; unlike `deferred`,
+/// clipped to the list as the tile is, so where it grows past the list's edge it doesn't cover
+/// the bars around the list.
+pub(super) struct OverItems {
+    child: Option<AnyElement>,
+}
+
+impl OverItems {
+    fn new(child: impl IntoElement) -> Self {
+        Self {
+            child: Some(child.into_any_element()),
+        }
+    }
+}
+
+impl gpui::Element for OverItems {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        let layout = match self.child.as_mut() {
+            Some(child) => child.request_layout(window, cx),
+            None => window.request_layout(gpui::Style::default(), [], cx),
+        };
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+        if let Some(child) = self.child.take() {
+            let offset = window.element_offset();
+            let clip = window.content_mask();
+            window.defer_draw(child, offset, 0, Some(clip));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
 }
 
 /// Item visual: thumbnail or system icon if available (thumbnails fill `image_size`), else the
