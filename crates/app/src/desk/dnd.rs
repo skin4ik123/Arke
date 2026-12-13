@@ -1,5 +1,6 @@
 //! Dragging on the desktop, as on the shell's: icons dragged over the empty desktop stand where
-//! they are let go (the shell's own view keeps the places, its grid and auto arrange included);
+//! they are let go (on the shell's grid when its "Align icons to grid" is on, never past the work
+//! area; the shell's own view keeps the places, its auto arrange included);
 //! let go on a folder they move into it, on the Recycle Bin they are deleted to it, on a program
 //! they are opened with it. Over another program's window the drag is handed to Windows drag and
 //! drop, so the files can go into any program.
@@ -188,7 +189,8 @@ impl Desk {
             .filter(|i| dragged.names.contains(&i.parsing))
             .map(|i| (i.parsing.clone(), (i.at.0 + dx, i.at.1 + dy)))
             .collect();
-        // Drawn there at once; the shell's places (snapped to its grid) come with the next read.
+        let places = self.on_grid(places);
+        // Drawn there at once; the shell's places come with the next read.
         for item in &mut self.layout.items {
             if let Some((_, at)) = places.iter().find(|(n, _)| *n == item.parsing) {
                 item.at = *at;

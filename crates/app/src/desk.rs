@@ -1040,21 +1040,50 @@ impl Desk {
         cx.notify();
     }
 
-    /// What keeps an item's top left corner (the view's physical pixels) where its whole cell is
-    /// on the desktop: items dragged or dropped near an edge stay on the screen.
-    fn keep_inside(&self) -> impl Fn((i32, i32)) -> (i32, i32) + use<> {
-        let (width, height) = shell_desk::client_size(self.view).unwrap_or((i32::MAX, i32::MAX));
+    /// Where items' top left corners may be (the view's physical pixels) for their whole cells to
+    /// stand in the work area of the screen `near` is on (the screen less the taskbars), as on
+    /// the shell's desktop: none under a taskbar or past the screen's edge, where Windows would
+    /// move them on its own later (the work area changing, Explorer starting again).
+    fn icon_area(&self, near: (i32, i32)) -> Area {
         let (cell_w, cell_h) = self.layout.spacing;
-        let right = width.saturating_sub(cell_w.max(1)).max(0);
-        let bottom = height.saturating_sub(cell_h.max(1)).max(0);
-        move |(x, y)| (x.clamp(0, right), y.clamp(0, bottom))
+        let (cell_w, cell_h) = (cell_w.max(1), cell_h.max(1));
+        let whole = shell_desk::client_size(self.view).unwrap_or((i32::MAX, i32::MAX));
+        let fallback = Area {
+            left: 0,
+            top: 0,
+            right: whole.0.saturating_sub(cell_w).max(0),
+            bottom: whole.1.saturating_sub(cell_h).max(0),
+        };
+        let Some((ox, oy)) = shell_desk::client_origin(self.view) else {
+            return fallback;
+        };
+        let on_screen = (near.0.saturating_add(ox), near.1.saturating_add(oy));
+        let screens = shell_desk::screens();
+        let screen = screens
+            .iter()
+            .find(|s| {
+                let (l, t, r, b) = s.whole;
+                (l..r).contains(&on_screen.0) && (t..b).contains(&on_screen.1)
+            })
+            .or_else(|| screens.iter().find(|s| s.primary))
+            .or_else(|| screens.first());
+        let Some(screen) = screen else {
+            return fallback;
+        };
+        let (l, t, r, b) = screen.work;
+        let (left, top) = (l - ox, t - oy);
+        Area {
+            left,
+            top,
+            right: (r - ox - cell_w).max(left),
+            bottom: (b - oy - cell_h).max(top),
+        }
     }
 
     /// The move (`dx`, `dy`) of items whose top left corners are `ats`, made no longer than keeps
-    /// the whole group on the desktop: near an edge it stops there as one, its items apart as
+    /// the whole group in the work area: near an edge it stops there as one, its items apart as
     /// they were (each kept inside on its own, they would pile up along the edge).
     fn keep_group_inside(&self, ats: &[(i32, i32)], (dx, dy): (i32, i32)) -> (i32, i32) {
-        let inside = self.keep_inside();
         let (Some(left), Some(top), Some(right), Some(bottom)) = (
             ats.iter().map(|a| a.0).min(),
             ats.iter().map(|a| a.1).min(),
@@ -1063,14 +1092,46 @@ impl Desk {
         ) else {
             return (dx, dy);
         };
-        let (max_x, max_y) = inside((i32::MAX, i32::MAX));
-        let shift = |low: i32, high: i32, by: i32, max: i32| {
+        let area = self.icon_area((left.saturating_add(dx), top.saturating_add(dy)));
+        let shift = |low: i32, high: i32, by: i32, min: i32, max: i32| {
             // Keep the far edge in, then the near one (a group wider than the desktop keeps its
             // start in view).
             let by = by.min(max.saturating_sub(high));
-            by.max(-low)
+            by.max(min.saturating_sub(low))
         };
-        (shift(left, right, dx, max_x), shift(top, bottom, dy, max_y))
+        (
+            shift(left, right, dx, area.left, area.right),
+            shift(top, bottom, dy, area.top, area.bottom),
+        )
+    }
+
+    /// `places` (items and their new top left corners) on the shell's grid when its "Align icons
+    /// to grid" is on (and "Auto arrange" off, which places them itself): each in the cell
+    /// nearest to where it was let go, or the nearest free one when another item has that,
+    /// inside the work area, as on the shell's desktop. Windows doesn't snap places set by a
+    /// program, so this does.
+    fn on_grid(&self, places: Vec<(String, (i32, i32))>) -> Vec<(String, (i32, i32))> {
+        let snaps = self
+            .view_state
+            .is_some_and(|v| v.align_to_grid && !v.auto_arrange);
+        let Some((_, first)) = places.first().filter(|_| snaps) else {
+            return places;
+        };
+        let area = self.icon_area(*first);
+        let others: Vec<(i32, i32)> = self
+            .layout
+            .items
+            .iter()
+            .filter(|i| !places.iter().any(|(n, _)| *n == i.parsing))
+            .map(|i| i.at)
+            .collect();
+        let wanted: Vec<(i32, i32)> = places.iter().map(|(_, at)| *at).collect();
+        let snapped = grid_places(&wanted, &others, self.layout.spacing, area);
+        places
+            .into_iter()
+            .zip(snapped)
+            .map(|((name, _), at)| (name, at))
+            .collect()
     }
 
     /// Files from another program let go on the empty desktop: as their items come, they move
@@ -1122,14 +1183,14 @@ impl Desk {
         // the whole block of them on the desktop.
         let columns = i32::try_from(all.div_ceil(8)).unwrap_or(1).max(1);
         let rows = i32::try_from(all.min(8)).unwrap_or(1).max(1);
-        let (max_x, max_y) = self.keep_inside()((i32::MAX, i32::MAX));
+        let area = self.icon_area(at);
         let first = (
             (at.0 - icon / 2)
-                .min(max_x.saturating_sub((columns - 1) * cell_w))
-                .max(0),
+                .min(area.right.saturating_sub((columns - 1) * cell_w))
+                .max(area.left),
             (at.1 - icon / 2)
-                .min(max_y.saturating_sub((rows - 1) * cell_h))
-                .max(0),
+                .min(area.bottom.saturating_sub((rows - 1) * cell_h))
+                .max(area.top),
         );
         let places: Vec<(String, (i32, i32))> = come
             .into_iter()
@@ -1143,6 +1204,7 @@ impl Desk {
                 (parsing, at)
             })
             .collect();
+        let places = self.on_grid(places);
         for item in &mut self.layout.items {
             if let Some((_, at)) = places.iter().find(|(n, _)| *n == item.parsing) {
                 item.at = *at;
@@ -1812,5 +1874,148 @@ impl Render for Desk {
             .when(self.shown.diagnostics, |d| {
                 d.child(self.diagnostics_view(scale))
             })
+    }
+}
+
+/// Where items' top left corners may be, in the shell view's physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Area {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+/// Rings of cells searched around the one wanted for a free one.
+const FREE_CELL_RINGS: i32 = 64;
+
+/// The top left corners on the grid of cells `spacing` apart for items let go at `wanted`, the
+/// items staying put at `others`: each in the cell nearest to where it was let go, or the nearest
+/// free one, inside `area`. The grid lies where the items staying put are (their corners modulo
+/// the spacing); with none, it starts at the area's corner.
+fn grid_places(
+    wanted: &[(i32, i32)],
+    others: &[(i32, i32)],
+    spacing: (i32, i32),
+    area: Area,
+) -> Vec<(i32, i32)> {
+    let (sx, sy) = (spacing.0.max(1), spacing.1.max(1));
+    let origin = {
+        let mut counts: std::collections::HashMap<(i32, i32), usize> =
+            std::collections::HashMap::new();
+        for &(x, y) in others {
+            *counts
+                .entry((x.rem_euclid(sx), y.rem_euclid(sy)))
+                .or_default() += 1;
+        }
+        counts
+            .into_iter()
+            .max_by_key(|&(offset, n)| (n, std::cmp::Reverse(offset)))
+            .map_or_else(
+                || (area.left.rem_euclid(sx), area.top.rem_euclid(sy)),
+                |(o, _)| o,
+            )
+    };
+    let at = |(col, row): (i32, i32)| (origin.0 + col * sx, origin.1 + row * sy);
+    // The cells wholly inside the area.
+    let first_col = (area.left - origin.0).div_euclid(sx)
+        + i32::from((area.left - origin.0).rem_euclid(sx) != 0);
+    let first_row =
+        (area.top - origin.1).div_euclid(sy) + i32::from((area.top - origin.1).rem_euclid(sy) != 0);
+    let last_col = (area.right - origin.0).div_euclid(sx).max(first_col);
+    let last_row = (area.bottom - origin.1).div_euclid(sy).max(first_row);
+    let nearest = |v: i32, o: i32, s: i32| {
+        let from = v - o;
+        from.div_euclid(s) + i32::from(from.rem_euclid(s) * 2 >= s)
+    };
+    let mut taken: std::collections::HashSet<(i32, i32)> = others
+        .iter()
+        .map(|&(x, y)| (nearest(x, origin.0, sx), nearest(y, origin.1, sy)))
+        .collect();
+    wanted
+        .iter()
+        .map(|&(x, y)| {
+            let want = (
+                nearest(x, origin.0, sx).clamp(first_col, last_col),
+                nearest(y, origin.1, sy).clamp(first_row, last_row),
+            );
+            let cell = (0..=FREE_CELL_RINGS)
+                .find_map(|ring| {
+                    let mut ring_cells: Vec<(i32, i32)> = (-ring..=ring)
+                        .flat_map(|dc| (-ring..=ring).map(move |dr| (dc, dr)))
+                        .filter(|&(dc, dr)| dc.abs().max(dr.abs()) == ring)
+                        .map(|(dc, dr)| (want.0 + dc, want.1 + dr))
+                        .filter(|&(c, r)| {
+                            (first_col..=last_col).contains(&c)
+                                && (first_row..=last_row).contains(&r)
+                                && !taken.contains(&(c, r))
+                        })
+                        .collect();
+                    // Nearest first; on a tie, down the column first, as the shell fills it.
+                    ring_cells.sort_by_key(|&(c, r)| {
+                        let (dc, dr) = (c - want.0, r - want.1);
+                        (dc * dc + dr * dr, dc.abs(), r, c)
+                    });
+                    ring_cells.first().copied()
+                })
+                .unwrap_or(want);
+            taken.insert(cell);
+            at(cell)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::{Area, grid_places};
+
+    const AREA: Area = Area {
+        left: 0,
+        top: 0,
+        right: 900,
+        bottom: 600,
+    };
+
+    #[test]
+    fn an_icon_let_go_between_cells_takes_the_nearest() {
+        // Cells 100 x 120 from (10, 2), where the others stand.
+        let others = [(10, 2), (10, 122)];
+        assert_eq!(
+            grid_places(&[(352, 300)], &others, (100, 120), AREA),
+            [(310, 242)]
+        );
+        assert_eq!(
+            grid_places(&[(371, 310)], &others, (100, 120), AREA),
+            [(410, 362)]
+        );
+    }
+
+    #[test]
+    fn a_cell_taken_sends_it_to_the_nearest_free_one() {
+        let others = [(10, 2), (10, 122), (110, 2)];
+        // Let go on the second icon of the first column: below it.
+        assert_eq!(
+            grid_places(&[(12, 125)], &others, (100, 120), AREA),
+            [(10, 242)]
+        );
+        // Two let go on the same cell: the second goes next to the first.
+        let two = grid_places(&[(410, 242), (412, 244)], &others, (100, 120), AREA);
+        assert_eq!(two[0], (410, 242));
+        assert_ne!(two[1], two[0]);
+    }
+
+    #[test]
+    fn no_icon_stands_past_the_work_area() {
+        let others = [(10, 2)];
+        // Past the right and bottom (under the taskbar): the last whole cells.
+        assert_eq!(
+            grid_places(&[(2000, 2000)], &others, (100, 120), AREA),
+            [(810, 482)]
+        );
+        // Past the left and top: the first cell is taken, so the one below it.
+        assert_eq!(
+            grid_places(&[(-300, -50)], &others, (100, 120), AREA),
+            [(10, 122)]
+        );
     }
 }

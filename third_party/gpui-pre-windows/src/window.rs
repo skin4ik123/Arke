@@ -1182,8 +1182,14 @@ impl PlatformWindow for WindowsWindow {
         self.state.is_fullscreen()
     }
 
-    fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
-        self.state.callbacks.request_frame.set(Some(callback));
+    fn on_request_frame(&self, mut callback: Box<dyn FnMut(RequestFrameOptions)>) {
+        // Arke: a frame that takes long (laying out and drawing a big view) is logged, to tell a
+        // window slow to answer by its frames from one slow by its event handlers.
+        self.state.callbacks.request_frame.set(Some(Box::new(move |options| {
+            let started = std::time::Instant::now();
+            callback(options);
+            note_slow("frame", started);
+        })));
     }
 
     // Arke: GPUI calls the frame waker whenever a window needs a frame, so the vsync thread can
@@ -1207,7 +1213,12 @@ impl PlatformWindow for WindowsWindow {
         // `begin_modal_drag`).
         self.state.callbacks.input.set(Some(Box::new(move |input| {
             let _dispatching = DispatchingInput::enter();
-            callback(input)
+            // Arke: an input the app takes long over is logged by its kind (see `note_slow`).
+            let kind = input_kind(&input);
+            let started = std::time::Instant::now();
+            let result = callback(input);
+            note_slow(kind, started);
+            result
         })));
     }
 
@@ -1696,6 +1707,32 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         });
 
         Ok(())
+    }
+}
+
+/// Arke: how long the app may take over one input or one frame before the log notes it: a window
+/// that answers clicks late on one computer only tells which it is then.
+const SLOW_UI: Duration = Duration::from_millis(300);
+
+/// Arke: logs `what` when it took [`SLOW_UI`] or longer since `started`.
+fn note_slow(what: &str, started: std::time::Instant) {
+    let took = started.elapsed();
+    if took >= SLOW_UI {
+        log::warn!("slow {what}: {} ms", took.as_millis());
+    }
+}
+
+/// Arke: the kind of `input`, for [`note_slow`].
+fn input_kind(input: &PlatformInput) -> &'static str {
+    match input {
+        PlatformInput::KeyDown(_) => "key down",
+        PlatformInput::KeyUp(_) => "key up",
+        PlatformInput::MouseDown(_) => "mouse down",
+        PlatformInput::MouseUp(_) => "mouse up",
+        PlatformInput::MouseMove(_) => "mouse move",
+        PlatformInput::Scroll(_) => "scroll",
+        PlatformInput::FileDrop(_) => "file drop",
+        _ => "input",
     }
 }
 

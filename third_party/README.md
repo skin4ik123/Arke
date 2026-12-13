@@ -473,6 +473,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   (`GetMessageTime`) are compared instead, as Windows' own controls do (they wrap after 49
   days). Tests: `test_double_click_interval`,
   `a_double_click_counts_from_the_presses_not_from_when_they_are_handled`.
+- Slow handling logged (`src/window.rs` `note_slow`, in `on_input` and `on_request_frame`): an
+  input the app takes 300 ms or longer over is logged by its kind (`slow mouse down: 1200 ms`),
+  and so is a frame that long. A window that answers clicks late on one computer only (Prostor
+  on a ship's PC) then tells from its log whether its handlers or its frames are slow.
 
 ## accesskit_windows 0.34.0
 
