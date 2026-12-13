@@ -303,7 +303,7 @@ pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
 }
 
 /// How long [`steady_work_areas`] waits at most, and how long the work areas must hold still.
-const WORK_AREA_WAIT: Duration = Duration::from_secs(4);
+const WORK_AREA_WAIT: Duration = Duration::from_millis(2500);
 const WORK_AREA_STILL: Duration = Duration::from_millis(700);
 
 /// The screens' work areas once they held still for [`WORK_AREA_STILL`] (or after
@@ -607,6 +607,8 @@ struct Desk {
     failed_reads: u32,
     /// The screens changed: the shell's layout isn't read until then (`changed`).
     hold_layout_until: Option<Instant>,
+    /// How many times the screens changed, so only the latest change's reads end the hold.
+    screens_changes: u32,
     /// Where the left button went down on an item, for a drag's move.
     press_at: Option<Point<Pixels>>,
     /// A drag of the desktop's items is with Windows drag and drop now (over another program).
@@ -747,6 +749,7 @@ impl Desk {
             refocus: false,
             failed_reads: 0,
             hold_layout_until: None,
+            screens_changes: 0,
             press_at: None,
             handed_out: false,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
@@ -929,6 +932,9 @@ impl Desk {
             // monitor woken, a resolution changed) has the shell lay the icons out for a moment
             // on what screens were left, then put them back; those moments aren't drawn.
             self.hold_layout_until = Some(Instant::now() + SCREENS_HOLD);
+            // Another change of the screens during the wait makes this one's reads its.
+            self.screens_changes = self.screens_changes.wrapping_add(1);
+            let change = self.screens_changes;
             let (me, view) = (self.me, self.view);
             cx.spawn(async move |this, cx| {
                 for pause in std::iter::once(Duration::ZERO).chain(SCREENS_SETTLE) {
@@ -948,10 +954,14 @@ impl Desk {
                 for pause in SCREENS_READS {
                     cx.background_executor().timer(pause).await;
                     let read = this.update(cx, |this, cx| {
+                        if this.screens_changes != change {
+                            return false;
+                        }
                         this.hold_layout_until = None;
                         this.reload(cx);
+                        true
                     });
-                    if read.is_err() {
+                    if !matches!(read, Ok(true)) {
                         return;
                     }
                 }

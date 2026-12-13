@@ -1,4 +1,4 @@
-Window events that come while the App is borrowed run once it is free, not dropped; frames asked for then are drawn after; window control hit tests answer with the last answer.
+Window events that come while the App is borrowed run once it is free (retried a few times), not dropped; frames asked for then are drawn after; window control hit tests answer without the App.
 
 Changes not in any patch yet: move each into the patch it belongs to (third_party/README.md).
 
@@ -37,7 +37,7 @@ index 24aeff467b744a04aa5e766745f3d5cfd335c4aa..ae9200ecf06f666cf0f48d27ff7ca528
          self.app
              .upgrade()
 diff --git a/src/window.rs b/src/window.rs
-index c536a207f5082fd41640a8a4e02650b291647f9c..47ad926740ea1cd5fc1e76ca3ff611ee0708c220 100644
+index c536a207f5082fd41640a8a4e02650b291647f9c..f5876b9cba5e1bfe12e1ed333feaeacfa303afd3 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -1922,6 +1922,8 @@ impl Window {
@@ -259,7 +259,7 @@ index c536a207f5082fd41640a8a4e02650b291647f9c..47ad926740ea1cd5fc1e76ca3ff611ee
                      .update(&mut cx, |_, window, _cx| {
                          for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
                              if window.mouse_hit_test.ids.contains(&hitbox.id) {
-@@ -2322,13 +2357,20 @@ impl Window {
+@@ -2322,12 +2357,19 @@ impl Window {
                          )
                      })
                      .log_err()
@@ -271,29 +271,16 @@ index c536a207f5082fd41640a8a4e02650b291647f9c..47ad926740ea1cd5fc1e76ca3ff611ee
          });
          platform_window.on_hit_test_window_control_at({
              let mut cx = cx.to_async();
-+            let last = Rc::new(Cell::new(None));
              Box::new(move |position| {
--                handle
-+                // Arke: as above.
++                // Arke: asked while the App is borrowed, no control (the last answer was for
++                // another point); it must be answered at once, so it can't wait.
 +                if cx.app_is_borrowed() {
-+                    return last.get();
++                    return None;
 +                }
-+                let answer = handle
+                 handle
                      .update(&mut cx, |_, window, _cx| {
                          // Arke (#658): what is at the point asked about, in the frame on screen.
-                         let hit = window.rendered_frame.hit_test(position);
-@@ -2346,7 +2388,9 @@ impl Window {
-                         )
-                     })
-                     .log_err()
--                    .unwrap_or(None)
-+                    .unwrap_or(None);
-+                last.set(answer);
-+                answer
-             })
-         });
-         platform_window.on_hit_test_native_view({
-@@ -8487,6 +8531,42 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
+@@ -8487,6 +8529,62 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
      }
  }
  
@@ -320,13 +307,33 @@ index c536a207f5082fd41640a8a4e02650b291647f9c..47ad926740ea1cd5fc1e76ca3ff611ee
 +    if pending.replace(true) {
 +        return;
 +    }
-+    let (pending, mut later) = (Rc::clone(pending), cx.clone());
-+    cx.foreground_executor()
-+        .clone()
++    run_later(handle, cx.clone(), Rc::clone(pending), what, Rc::new(f), LATE_TRIES);
++}
++
++/// Arke: how many times a late run waits again for the App (an executor pumped from inside a
++/// nested update can run it while the App is still borrowed).
++const LATE_TRIES: u8 = 5;
++
++/// Arke: the late run of [`update_or_later`].
++fn run_later(
++    handle: AnyWindowHandle,
++    cx: crate::AsyncApp,
++    pending: Rc<Cell<bool>>,
++    what: &'static str,
++    f: Rc<dyn Fn(&mut Window, &mut App)>,
++    tries: u8,
++) {
++    let executor = cx.foreground_executor().clone();
++    executor
 +        .spawn(async move {
++            let mut cx = cx;
++            if cx.app_is_borrowed() && tries > 0 {
++                run_later(handle, cx, pending, what, f, tries - 1);
++                return;
++            }
 +            pending.set(false);
 +            handle
-+                .update(&mut later, |_, window, cx| f(window, cx))
++                .update(&mut cx, |_, window, cx| f(window, cx))
 +                .with_context(|| format!("{what} (late) for window {:?}", handle.window_id()))
 +                .log_err();
 +        })

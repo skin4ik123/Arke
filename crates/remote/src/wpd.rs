@@ -32,7 +32,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemAlloc,
     CoTaskMemFree, IStream, STGC_DEFAULT, STGM_READ,
 };
-use windows::Win32::System::Variant::{VT_DATE, VT_LPWSTR};
+use windows::Win32::System::Variant::{VT_DATE, VT_ERROR, VT_LPWSTR};
 use windows::core::{GUID, HRESULT, Interface as _, PCWSTR, PWSTR};
 
 use crate::error::{RemoteError, RemoteResult};
@@ -50,6 +50,9 @@ const BATCH: usize = 64;
 const MAX_THUMBNAIL: u64 = 4 * 1024 * 1024;
 /// A piece of a file written to a device at a time.
 const WRITE_CHUNK: usize = 256 * 1024;
+/// How long the device's side waits for the next piece of a file being written (read from a slow
+/// network drive, say) before taking the file back.
+const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
 
 mod bulk;
 
@@ -558,6 +561,16 @@ impl Open {
         };
         let (count, at_once) = (ids.len(), bulk.len());
         let mut out = Vec::with_capacity(count);
+        // What this folder held before is forgotten (the phone may have changed it on its own:
+        // a file deleted, taken again under the same name): its items' ids are the ones now.
+        let inside = if path == "/" {
+            "/".to_owned()
+        } else {
+            format!("{path}/")
+        };
+        self.ids
+            .retain(|p, _| !p.starts_with(&inside) || p.len() == inside.len());
+        self.listed.retain(|p| !p.starts_with(&inside));
         for id in ids {
             let child = match bulk.remove(&id) {
                 Some(child) => child,
@@ -715,7 +728,7 @@ impl Open {
         let written = (|| {
             loop {
                 // No piece in time, or none to come: the copy stopped (cancelled, failed).
-                let Ok(piece) = pieces.recv_timeout(CHUNK_TIMEOUT) else {
+                let Ok(piece) = pieces.recv_timeout(PIECE_TIMEOUT) else {
                     return Err(RemoteError::Cancelled);
                 };
                 if piece.is_empty() {
@@ -744,13 +757,25 @@ impl Open {
             return Err(err);
         }
         // SAFETY: as above.
-        unsafe { stream.Commit(STGC_DEFAULT) }.map_err(wpd_error)?;
-        // Its id, so the file resolves without its folder listed again.
-        if let Ok(data) = stream.cast::<IPortableDeviceDataStream>()
+        if let Err(err) = unsafe { stream.Commit(STGC_DEFAULT) } {
             // SAFETY: as above.
-            && let Some(id) = unsafe { data.GetObjectID() }.ok().and_then(take_string)
+            let _ = unsafe { stream.Revert() };
+            self.relist_parent(path);
+            return Err(wpd_error(err));
+        }
+        // Its id, so the file resolves without its folder listed again.
+        match stream
+            .cast::<IPortableDeviceDataStream>()
+            .ok()
+            // SAFETY: as above.
+            .and_then(|data| unsafe { data.GetObjectID() }.ok())
+            .and_then(take_string)
         {
-            self.ids.insert(full, id);
+            Some(id) => {
+                self.ids.insert(full, id);
+            }
+            // Not known: its folder is listed again when next asked, so the name counts as taken.
+            None => self.relist_parent(path),
         }
         Ok(())
     }
@@ -764,16 +789,18 @@ impl Open {
         let ids = id_collection(&id)?;
         let mut results: Option<IPortableDevicePropVariantCollection> = None;
         // SAFETY: a COM call on the WPD thread; the out pointer is valid.
-        unsafe {
+        let deleted = unsafe {
             self.content.Delete(
                 PORTABLE_DEVICE_DELETE_WITH_RECURSION.0.cast_unsigned(),
                 &ids,
                 &raw mut results,
             )
-        }
-        .map_err(wpd_error)?;
+        };
+        // Whatever happened, what the folder holds is asked again.
         self.forget(path);
-        Ok(())
+        self.relist_parent(path);
+        deleted.map_err(wpd_error)?;
+        first_result(results.as_ref()).map_err(wpd_error)
     }
 
     /// Renames or moves the item at `from` to `to` (a free name), on this device. Not a storage.
@@ -796,25 +823,26 @@ impl Open {
             let mut results: Option<IPortableDevicePropVariantCollection> = None;
             // SAFETY: a COM call on the WPD thread; `into` is NUL-terminated and outlives it,
             // and the out pointer is valid.
-            unsafe {
+            let moved = unsafe {
                 self.content
                     .Move(&ids, PCWSTR(into.as_ptr()), &raw mut results)
             }
-            .map_err(wpd_error)?;
-        }
-        if name != new_name {
-            let renamed = self.set_name(&id, new_name);
-            if renamed.is_err() && parent != new_parent {
-                // Moved but not renamed: what is where now is known again by listing.
-                self.forget(from);
+            .and_then(|()| first_result(results.as_ref()));
+            if let Err(err) = moved {
+                self.relist_parent(from);
+                return Err(wpd_error(err));
             }
-            renamed?;
         }
+        let renamed = if name == new_name {
+            Ok(())
+        } else {
+            self.set_name(&id, new_name)
+        };
+        // Whatever happened, the folders it left and came to are listed again when next asked.
         self.forget(from);
-        // The folders it left and came to are listed again when next asked for.
-        self.listed.remove(&format!("/{}", parent.join("/")));
-        self.listed.remove(&format!("/{}", new_parent.join("/")));
-        Ok(())
+        self.relist_parent(from);
+        self.relist_parent(to);
+        renamed
     }
 
     /// Gives the object `id` the file name `name`.
@@ -850,6 +878,15 @@ impl Open {
         Ok(())
     }
 
+    /// Has the folder `path` is in listed again when next asked for (what it holds changed in a
+    /// way not followed here).
+    fn relist_parent(&mut self, path: &str) {
+        let names = segments(path);
+        if let Some((_, parent)) = names.split_last() {
+            self.listed.remove(&format!("/{}", parent.join("/")));
+        }
+    }
+
     /// Forgets the ids under `path` (it was deleted, renamed or moved).
     fn forget(&mut self, path: &str) {
         let full = format!("/{}", segments(path).join("/"));
@@ -858,6 +895,35 @@ impl Open {
             .retain(|p, _| *p != full && !p.starts_with(&inside));
         self.listed
             .retain(|p| *p != full && !p.starts_with(&inside));
+    }
+}
+
+/// The outcome for the first object of a call that takes several (Delete, Move): the call itself
+/// succeeds (`S_FALSE`) when some objects were refused, each object's code is in its results.
+fn first_result(
+    results: Option<&IPortableDevicePropVariantCollection>,
+) -> windows::core::Result<()> {
+    let Some(results) = results else {
+        return Ok(());
+    };
+    let mut count = 0u32;
+    // SAFETY: a COM call on the WPD thread; `count` outlives it.
+    unsafe { results.GetCount(&raw mut count) }?;
+    if count == 0 {
+        return Ok(());
+    }
+    let mut value = PROPVARIANT::default();
+    // SAFETY: as above; `value` is written by the call and cleared below.
+    unsafe { results.GetAt(0, &raw mut value) }?;
+    // SAFETY: a PROPVARIANT the call filled; reading its type tag is always valid.
+    let inner = unsafe { &value.Anonymous.Anonymous };
+    // SAFETY: the type says the error code is the field set.
+    let code = (inner.vt == VT_ERROR).then(|| HRESULT(unsafe { inner.Anonymous.scode }));
+    // SAFETY: `value` was filled by GetAt and isn't used after this.
+    let _ = unsafe { PropVariantClear(&raw mut value) };
+    match code {
+        Some(code) if code.is_err() => Err(windows::core::Error::from_hresult(code)),
+        _ => Ok(()),
     }
 }
 

@@ -243,6 +243,14 @@ pub fn hide_native(saved: &Path) -> bool {
         if std::fs::write(saved, text).is_err() {
             return false;
         }
+    } else if native_state(main) & ABS_AUTOHIDE == 0
+        && let Some(thickness) = native_thickness()
+        && let Ok(text) = std::fs::read_to_string(saved)
+        && let Some(state) = text.lines().next()
+    {
+        // A file left from before (an Arke that ended without putting the taskbar back), the
+        // taskbar shown now: its thickness now is the one to keep (another scale, another size).
+        let _ = std::fs::write(saved, format!("{}\n{thickness}", state.trim()));
     }
     let state = native_state(main);
     set_native_state(main, (state & ABS_ALWAYSONTOP) | ABS_AUTOHIDE);

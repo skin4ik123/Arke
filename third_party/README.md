@@ -647,9 +647,10 @@ With them, tests read what a screen reader is given through `Window::debug_a11y_
   App then, logged "RefCell already borrowed" and dropped the event: a moved or resized window
   (Prostor's taskbar, its desktop) kept its old bounds, an activation or hover change was lost.
   Resize, move, insets, button layout, active, visibility and hover changes now run once the
-  update holding the App is over (a burst as one run, with the latest status); a frame asked for
-  then is drawn after (the window is refreshed); a window control hit test, which must be
-  answered at once, gets the last answer.
+  update holding the App is over (a burst as one run, with the latest status; a run that finds
+  the App still borrowed waits again, five times at most); a frame asked for then is drawn after
+  (the window is refreshed); a window control hit test, which must be answered at once, gets the
+  last answer (at a point: none).
 
 The `examples`, `tests` and `benches` folders and their
 `Cargo.toml` entries are left out. Offered upstream; drop this copy once a gpui-pre has it.
