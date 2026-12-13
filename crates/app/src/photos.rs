@@ -108,6 +108,7 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
                 stage: size(px(1.), px(1.)),
                 loading: None,
                 note: None,
+                info: false,
                 focus: cx.focus_handle(),
             };
             viewer.load(window, cx);
@@ -144,6 +145,8 @@ struct Shown {
     width: u32,
     /// The picture's own size (it is decoded smaller for the screen).
     original: (u32, u32),
+    /// When and with what it was taken, as its EXIF says ("13.05.2026 13:22 · Pixel 9 · f/1.7").
+    taken: Option<String>,
 }
 
 /// The viewer's window.
@@ -169,6 +172,8 @@ pub(crate) struct PhotoViewer {
     loading: Option<Task<()>>,
     /// A word for the user ("This picture can't be turned").
     note: Option<SharedString>,
+    /// The capture info shows over the picture (I).
+    info: bool,
     focus: FocusHandle,
 }
 
@@ -429,6 +434,10 @@ impl PhotoViewer {
             "r" => self.turn(!shift, window, cx),
             "delete" => self.delete(window, cx),
             "f11" | "f" => window.toggle_fullscreen(),
+            "i" => {
+                self.info = !self.info;
+                cx.notify();
+            }
             "escape" => {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
@@ -542,6 +551,14 @@ impl PhotoViewer {
                         ),
                     )
                     .child(
+                        tool("photo-info", Icon::Info, t!("photos.info").into()).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                this.info = !this.info;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
                         tool(
                             "photo-full-screen",
                             if fullscreen {
@@ -582,17 +599,26 @@ fn decode(services: &Services, path: &Path, side: u32) -> Option<Shown> {
             .video_thumbnail(path, side)
             .ok()
             .flatten()
-            .map(|t| (t, None))
+            .map(|t| (t, None, None))
     } else if arke_core::raw::is_raw_extension(&ext) {
-        arke_core::thumbs::raw_photo(&*services.fs, path, side)
-            .map(|p| (p.image, Some((p.width, p.height))))
+        arke_core::thumbs::raw_photo(&*services.fs, path, side).map(|p| {
+            (
+                p.image,
+                Some((p.width, p.height)),
+                taken_line(p.info.as_ref()),
+            )
+        })
     } else {
         let bytes = services.fs.read(path, MAX_PHOTO_BYTES).ok()?;
-        arke_core::thumbs::decode_photo(&bytes, side)
-            .ok()
-            .map(|p| (p.image, Some((p.width, p.height))))
+        arke_core::thumbs::decode_photo(&bytes, side).ok().map(|p| {
+            (
+                p.image,
+                Some((p.width, p.height)),
+                taken_line(p.info.as_ref()),
+            )
+        })
     };
-    let Some((picture, original)) = picture else {
+    let Some((picture, original, taken)) = picture else {
         log::info!("photos: {} not read", path.display());
         return None;
     };
@@ -606,7 +632,19 @@ fn decode(services: &Services, path: &Path, side: u32) -> Option<Shown> {
         image: crate::media::to_render_image(picture)?,
         width,
         original,
+        taken,
     })
+}
+
+/// The capture line from a photo's EXIF: when, the camera, the exposure, as far as it says.
+fn taken_line(info: Option<&arke_core::exif::PhotoInfo>) -> Option<String> {
+    let info = info?;
+    let parts: Vec<&str> = [&info.taken, &info.camera, &info.exposure]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 impl Render for PhotoViewer {
@@ -635,6 +673,10 @@ impl Render for PhotoViewer {
         let failed = self.failed.is_some() && self.shown().is_none();
         let bar = self.bar(window, cx);
         let note = self.note.clone();
+        let taken = self
+            .info
+            .then(|| self.shown().and_then(|s| s.taken.clone()))
+            .flatten();
         div()
             .id("photo-viewer")
             .track_focus(&self.focus)
@@ -645,7 +687,8 @@ impl Render for PhotoViewer {
             .overflow_hidden()
             .ui_font()
             .text_color(theme::text())
-            .bg(theme::stage())
+            // Black around the picture, as photo viewers and Prostor's video player show it.
+            .bg(theme::video_stage())
             .child(
                 gpui::canvas(
                     {
@@ -728,6 +771,21 @@ impl Render for PhotoViewer {
                 cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.drag = None),
             )
             .child(bar)
+            .when_some(taken, |d, taken| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(theme::s_12())
+                        .left(theme::s_12())
+                        .px(theme::s_12())
+                        .py(theme::s_6())
+                        .rounded(theme::r_8())
+                        .bg(theme::video_scrim())
+                        .text_color(theme::video_ink())
+                        .text_size(theme::fs_12())
+                        .child(taken),
+                )
+            })
             .when_some(note, |d, note| {
                 d.child(
                     div()

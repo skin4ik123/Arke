@@ -2829,6 +2829,17 @@ photos.cant_show:
   ru: "Эту картинку не удалось показать"
   fr: "Impossible d’afficher cette image"
   ko: "이 그림을 표시할 수 없습니다"
+photos.info:
+  en: "Details"
+  zh-TW: "詳細資料"
+  zh-CN: "详细信息"
+  de: "Details"
+  es: "Detalles"
+  pt-BR: "Detalhes"
+  ja: "詳細"
+  ru: "Сведения"
+  fr: "Détails"
+  ko: "세부 정보"
 taskbar.close_window:
   en: "Close window"
   zh-TW: "關閉視窗"
