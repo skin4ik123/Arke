@@ -1148,7 +1148,7 @@ fn the_rename_box_under_an_icon_wraps_and_grows(cx: &mut TestAppContext) {
         shell.ops(),
         [FileOp::Rename {
             path: PathBuf::from(r"C:\w").join(&long),
-            new_name: long.replace("draft", "final").into(),
+            new_name: long.replace("draft", "final"),
         }]
     );
 }
