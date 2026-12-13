@@ -148,6 +148,20 @@ pub(super) struct Look {
     pub(super) fading: Option<u64>,
 }
 
+/// Whether `item` is a plain folder drawn as Prostor draws folders, as Windows 11's, on Windows 10
+/// (whose own folder icons are of the older look); a folder that is an archive or a shortcut keeps
+/// its own icon, and so does every item on Windows 11.
+fn own_folder(item: &DeskItem) -> bool {
+    const NOT_FOLDERS: [&str; 7] = ["zip", "cab", "7z", "rar", "lnk", "url", "library-ms"];
+    item.kind == ItemKind::Folder
+        && shell_desk::windows_10()
+        && !item.parsing.starts_with("::")
+        && std::path::Path::new(&item.parsing)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_none_or(|e| !NOT_FOLDERS.iter().any(|n| e.eq_ignore_ascii_case(n)))
+}
+
 /// A file's type on its icon (DOCX, PDF...), so the type reads at a glance (docs/fork/ROADMAP.md):
 /// part of the icon, whether the label shows the extension or not, so the desktop looks the same
 /// on every PC.
@@ -235,10 +249,19 @@ impl Desk {
                     .flex()
                     .items_end()
                     .justify_center()
-                    .children(image.map(|image| {
-                        let drawn = geometry.drawn(&image);
-                        img(image).w(drawn.width).h(drawn.height).flex_none()
-                    }))
+                    .map(|d| {
+                        if own_folder(item) {
+                            d.child(crate::explorer::kind_icon(
+                                arke_core::filetype::FileKind::Folder,
+                                geometry.icon,
+                            ))
+                        } else {
+                            d.children(image.map(|image| {
+                                let drawn = geometry.drawn(&image);
+                                img(image).w(drawn.width).h(drawn.height).flex_none()
+                            }))
+                        }
+                    })
                     .children(type_badge(item)),
             )
             .child(label_block(item, &look, bounds, geometry.icon))

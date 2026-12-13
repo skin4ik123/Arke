@@ -1,0 +1,43 @@
+# Prostor's motion
+
+Artur (13.12.2026): «все анимации наши, крутые, в стиле мак ос и быстрые и дешёвые», worked out
+carefully, for 60, 75, 120 and 144 Hz screens. This is how Prostor moves, and why.
+
+## What moves, and how
+
+| Surface | Time | Curve | Travel | Opacity |
+|---|---|---|---|---|
+| Context menu, submenu, dropdown, tooltip (`menu_enter` + `fade_in`) | 160 ms | `spring_soft` | settles 5 px from above | full by half way |
+| Flyout, dialog, toast, card, panel (`enter` + `slide_in`) | 240 ms | `spring_soft` | 6 / 12 / 16 px (`NUDGE`, `SLIDE`, `SLIDE_LG`) | full by 70 % |
+| Start's launcher (`rise`) | 260 ms | `spring_soft` | rises from the taskbar | as above |
+| A folder's contents after navigating (`Cue::arrive`) | 240 ms | `spring_soft` | 28 px: from the right going in or forward, the left going back or up, below elsewhere | from 25 %, full by 40 % |
+| Taskbar: program starting from its button | 560 ms a hop, until a window shows (6 s at most) | parabola | 7 px up | — |
+| Taskbar: the window in front's line | 240 ms | `spring_soft` | grows 6 → 16 px | — |
+| Leaving (menus, flyouts) (`exit`) | 120 ms | linear fade, eased-in move | small | linear |
+| Hover highlight fading after the pointer left | 160 ms | linear | — | linear |
+
+`spring_soft` is a spring a little under critical damping (ζ 0.78, ω 12 over the animation's
+time): 98 % of the way at 30 % of the time, passing the target by about 2 % and settled by 80 %.
+That is the macOS feel without bounce: things arrive fast and land softly.
+
+## Principles
+
+1. **Time, not frames.** Every animation is a function of the time since it started (GPUI's
+   `Animation`, or a `Cue`'s clock), so it takes the same time at 60 Hz and 144 Hz; a faster screen
+   only draws more steps of it. Nothing counts frames.
+2. **Cheap properties only.** Offsets and opacity: no layout changes (sizes animate only on tiny
+   elements such as the taskbar's line), no blur, no scale (GPUI can't scale a subtree).
+3. **Seen at once.** Opacity is full early; the spring finishes the move. Nothing fades from or
+   to blank where the user is looking (a folder's contents start at 25 %).
+4. **Arrival follows the way gone.** Into a folder from the right, back or up from the left.
+5. **Never in the way.** Choosing something closes at once; only dismissing fades. Elements are
+   laid out in their final place from the first frame, so a click during an animation lands.
+6. **Off when it should be.** Windows' "Animation effects" off, Settings › Animations › Off, or a
+   computer that can't draw it smoothly (Auto: more than 9 of 30 frames late, a menu's or tip's
+   first three frames not counted because Windows takes a moment to show their window).
+
+## Still to do
+
+- Tabs switching, the Home page and settings pages arriving as folders do.
+- Windows' own window animations (opening, minimizing, switching) are Windows'; replacing them is
+  a separate project, on Artur's word.
