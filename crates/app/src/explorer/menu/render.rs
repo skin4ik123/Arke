@@ -11,7 +11,9 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::access::{Cues, button_key, button_text_access, click_command, drawn_text};
+use super::access::{
+    Cues, button_key, button_text_access, click_command, drawn_text, key_after_drawn,
+};
 use super::{ContextMenu, LEVEL_STRIDE, LevelPopup, MenuCommand, MenuEntry, MenuItem};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -24,7 +26,7 @@ use crate::theme::{self, UiFont as _};
 /// A row's text with its access key underlined, when the underlines are shown. The CJK form
 /// writes the key after the text, as `(O)`, which is there whether underlined or not.
 pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cues) -> AnyElement {
-    let Some(access) = access else {
+    let Some(access) = access.filter(|access| key_after_drawn(*access, cues)) else {
         return label.into_any_element();
     };
     let (text, at) = drawn_text(label, access);

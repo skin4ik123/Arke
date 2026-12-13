@@ -1643,6 +1643,27 @@ impl Shell for WinShell {
         crate::platform::windows::eject::is_ejectable(root)
     }
 
+    fn is_flash_drive(&self, root: &Path) -> bool {
+        let Some(letter) = root
+            .to_str()
+            .filter(|r| r.len() == 3 && r.ends_with(":\\"))
+            .and_then(|r| r.chars().next())
+            .filter(char::is_ascii_alphabetic)
+            .map(|c| c.to_ascii_uppercase())
+        else {
+            return false;
+        };
+        let root_w = wide(root);
+        // SAFETY: root_w is NUL-terminated. GetDriveTypeW reads local mount info only.
+        match unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) } {
+            DRIVE_REMOVABLE => !looks_like_floppy(letter, dos_device(letter).as_deref()),
+            // Many flash drives and every USB disk say they are fixed: the bus tells them apart
+            // (one query of the volume, no disk access).
+            DRIVE_FIXED => crate::platform::windows::eject::is_ejectable(root),
+            _ => false,
+        }
+    }
+
     fn is_optical(&self, root: &Path) -> bool {
         let root_w = wide(root);
         // SAFETY: root_w is NUL-terminated. GetDriveTypeW reads local mount info only.

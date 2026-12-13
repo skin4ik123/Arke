@@ -837,8 +837,8 @@ impl Bar {
         }
     }
 
-    /// A click on the clock: this month's calendar over it, the time in UTC and the way to
-    /// Windows' date and time settings. (Windows' own calendar opens from its taskbar's clock,
+    /// A click on the clock: this month's calendar over it, the time in UTC and in Windows'
+    /// additional clocks, and the ways to Windows' date and time settings. (Windows' own calendar opens from its taskbar's clock,
     /// which is hidden.)
     fn open_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let face = self.tasks.read(cx).clock.clone();
@@ -861,8 +861,30 @@ impl Bar {
             act: Act::Copy(format!("{} UTC", face.utc)),
             closes: None,
         });
+        // Windows' additional clocks (home, the office ashore): set in its Date and Time dialog.
+        for other in &face.others {
+            rows.push(Row::Item {
+                label: format!("{}  {}", other.name, other.time).into(),
+                glyph: None,
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Copy(format!("{} {}", other.time, other.name)),
+                closes: None,
+            });
+        }
         rows.push(Row::Line);
         rows.push(Self::date_time_settings());
+        rows.push(Row::Item {
+            label: t!("taskbar.other_clocks").into(),
+            glyph: Some(Icon::Clock),
+            image: None,
+            bold: false,
+            lit: false,
+            // The Date and Time dialog at its "Additional Clocks" page.
+            act: Act::Run("control.exe", "timedate.cpl,,1".to_owned()),
+            closes: None,
+        });
         self.open_list(None, rows, true, Some(window.mouse_position()), window, cx);
     }
 

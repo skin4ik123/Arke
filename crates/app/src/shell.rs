@@ -1387,6 +1387,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = root;
         false
     }
+    /// Whether the drive at `root` is a flash drive, a memory card or a USB disk (not a floppy, not
+    /// a disc): the files menu offers to copy onto it. Fast enough to call while opening a menu.
+    fn is_flash_drive(&self, root: &Path) -> bool {
+        let _ = root;
+        false
+    }
     /// Whether the drive at `root` is an optical drive (CD, DVD, a mounted disc image): no disc
     /// access, fast enough to call while opening a menu.
     fn is_optical(&self, root: &Path) -> bool {

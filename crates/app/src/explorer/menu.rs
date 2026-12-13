@@ -166,6 +166,8 @@ pub(crate) enum MenuCommand {
     MoveToNewFolder,
     /// Split view: copy the selection to the other pane's folder (Alt+C).
     CopyToPeer,
+    /// Copy the selection onto the flash drive with this letter.
+    CopyToDrive(char),
     /// Split view: move the selection to the other pane's folder (Alt+M).
     MoveToPeer,
     /// Use this image as the Arke background.
@@ -307,7 +309,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::OpenWith(_) | C::OpenWithType(_) | C::ChooseApp => Icon::OpenWith,
         C::ImportSettings => Icon::Settings,
         C::SetBackground => Icon::Image,
-        C::KeepOnDevice => Icon::Drive,
+        C::KeepOnDevice | C::CopyToDrive(_) => Icon::Drive,
         C::OpenFileLocation | C::OpenHitLocation | C::GoToLinkTarget => Icon::Folder,
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,

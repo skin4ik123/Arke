@@ -635,6 +635,17 @@ menu.copy_to_other_pane:
   ru: "Копировать в другую панель"
   fr: "Copier vers l'autre volet"
   ko: "다른 창으로 복사"
+menu.copy_to_drive:
+  en: "Copy to %{drive}"
+  zh-TW: "複製到 %{drive}"
+  zh-CN: "复制到 %{drive}"
+  de: "Auf %{drive} kopieren"
+  es: "Copiar a %{drive}"
+  pt-BR: "Copiar para %{drive}"
+  ja: "%{drive} にコピー"
+  ru: "Копировать на %{drive}"
+  fr: "Copier sur %{drive}"
+  ko: "%{drive}(으)로 복사"
 menu.move_to_other_pane:
   en: Move to other pane
   zh-TW: 移到另一個窗格
@@ -2686,6 +2697,17 @@ taskbar.date_time_settings:
   ru: "Настройка даты и времени"
   fr: "Ajuster la date et l’heure"
   ko: "날짜 및 시간 조정"
+taskbar.other_clocks:
+  en: "Clocks for other time zones"
+  zh-TW: "其他時區的時鐘"
+  zh-CN: "其他时区的时钟"
+  de: "Uhren für andere Zeitzonen"
+  es: "Relojes de otras zonas horarias"
+  pt-BR: "Relógios de outros fusos horários"
+  ja: "他のタイム ゾーンの時計"
+  ru: "Часы других часовых поясов"
+  fr: "Horloges d’autres fuseaux horaires"
+  ko: "다른 표준 시간대의 시계"
 taskbar.copy_date_time:
   en: "Copy date and time"
   zh-TW: "複製日期和時間"

@@ -107,6 +107,8 @@ features = [
     "Win32_System_SystemServices",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
+    # The taskbar clock's other time zones (Windows' "Additional clocks")
+    "Win32_System_Time",
     "Win32_System_Shutdown",
     "Win32_System_SystemInformation",
     "Win32_System_Variant",

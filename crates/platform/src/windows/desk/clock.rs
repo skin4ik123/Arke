@@ -1,5 +1,5 @@
 //! The taskbar's clock: the time and date as the user has Windows write them (12 or 24 hours, the
-//! date's order), and the time in UTC.
+//! date's order), the time in UTC, and the clocks Windows was asked to show beside its own.
 
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
@@ -7,7 +7,12 @@ use windows::Win32::Globalization::{
     GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK, LOCALE_SSHORTESTDAYNAME1,
     TIME_NOSECONDS,
 };
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+use windows::Win32::System::Time::{
+    DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation,
+    SystemTimeToTzSpecificLocalTimeEx,
+};
 use windows::core::PCWSTR;
 
 /// What the clock shows now.
@@ -23,6 +28,17 @@ pub struct ClockFace {
     pub long_date: String,
     /// Seconds until the minute changes.
     pub next_minute: u64,
+    /// Windows' "Additional clocks" (Date & time settings, up to two), in their order.
+    pub others: Vec<OtherClock>,
+}
+
+/// A clock Windows was asked to show beside the local one: the name given to it and the time there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OtherClock {
+    /// The name given in Windows' settings ("Home"), or its time zone's when none was.
+    pub name: String,
+    /// The time there, the date before it when the day there isn't today here.
+    pub time: String,
 }
 
 /// The clock now.
@@ -37,7 +53,85 @@ pub fn clock_face() -> ClockFace {
         utc: format!("{:02}:{:02}", utc.wHour, utc.wMinute),
         long_date: date_text(&local, DATE_LONGDATE),
         next_minute: u64::from(60u16.saturating_sub(local.wSecond).max(1)),
+        others: other_clocks(&utc, &local),
     }
+}
+
+/// Where Windows keeps its additional clocks: a key per clock, `1` and `2`.
+const OTHER_CLOCKS: &str = r"Control Panel\TimeDate\AdditionalClocks";
+
+/// Windows' additional clocks that are on, at `utc`. Two registry reads a minute when none is
+/// on; the time zones are only listed when one is.
+fn other_clocks(utc: &SYSTEMTIME, local: &SYSTEMTIME) -> Vec<OtherClock> {
+    let wanted: Vec<(Option<String>, String)> = ["1", "2"]
+        .iter()
+        .filter_map(|n| {
+            let key = format!(r"{OTHER_CLOCKS}\{n}");
+            (crate::windows::read_reg_dword(HKEY_CURRENT_USER, &key, "Enable")? == 1)
+                .then_some(())?;
+            let zone = crate::windows::read_reg_string(HKEY_CURRENT_USER, &key, "TzRegKeyName")?;
+            let name = crate::windows::read_reg_string(HKEY_CURRENT_USER, &key, "DisplayName")
+                .filter(|name| !name.trim().is_empty());
+            Some((name, zone))
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let zones = TIME_ZONES.get_or_init(time_zones);
+    wanted
+        .into_iter()
+        .filter_map(|(name, zone)| {
+            let info = zones
+                .iter()
+                .find(|z| zone_key(z).eq_ignore_ascii_case(&zone))?;
+            let mut there = SYSTEMTIME::default();
+            // SAFETY: `info` and `utc` are valid for the call; `there` is written.
+            unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(info), utc, &raw mut there) }.ok()?;
+            let today =
+                (there.wYear, there.wMonth, there.wDay) == (local.wYear, local.wMonth, local.wDay);
+            let time = if today {
+                time_text(&there)
+            } else {
+                format!(
+                    "{} {}",
+                    date_text(&there, DATE_SHORTDATE),
+                    time_text(&there)
+                )
+            };
+            let name = name.unwrap_or_else(|| wide_text(&info.StandardName));
+            Some(OtherClock { name, time })
+        })
+        .collect()
+}
+
+/// The time zones, read once: a minute's tick on the UI thread doesn't go through them all again.
+static TIME_ZONES: std::sync::OnceLock<Vec<DYNAMIC_TIME_ZONE_INFORMATION>> =
+    std::sync::OnceLock::new();
+
+/// The time zones Windows knows, with their daylight saving rules.
+fn time_zones() -> Vec<DYNAMIC_TIME_ZONE_INFORMATION> {
+    let mut zones = Vec::new();
+    for index in 0..1000 {
+        let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        // SAFETY: `zone` is written; a non-zero answer (ERROR_NO_MORE_ITEMS) ends the list.
+        if unsafe { EnumDynamicTimeZoneInformation(index, &raw mut zone) } != 0 {
+            break;
+        }
+        zones.push(zone);
+    }
+    zones
+}
+
+/// A time zone's registry name ("Russian Standard Time"), which the additional clocks keep.
+fn zone_key(zone: &DYNAMIC_TIME_ZONE_INFORMATION) -> String {
+    wide_text(&zone.TimeZoneKeyName)
+}
+
+/// A fixed UTF-16 buffer up to its first NUL.
+fn wide_text(buffer: &[u16]) -> String {
+    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..end])
 }
 
 /// `at` (local time) as File Explorer writes a date in its lists: the user's short date and their

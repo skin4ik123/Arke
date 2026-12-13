@@ -115,6 +115,8 @@ pub(crate) const fn next(state: VolState, event: DevEvent) -> (VolState, &'stati
     use VolState as S;
     match (state, event) {
         (S::Gone, _) => (S::Gone, &[]),
+        // Pulled out without a safe removal: tabs on it have nothing left to show.
+        (S::Open | S::Locked, E::Removed) => (S::Gone, &[LeaveTabs, Forget]),
         (_, E::Removed) => (S::Gone, &[Forget]),
         (S::Open, E::QueryRemove) => (S::Removing, &[Release, LeaveTabs]),
         (S::Locked | S::Dismounted, E::QueryRemove) => (S::Removing, &[LeaveTabs]),
@@ -561,7 +563,27 @@ mod tests {
             (S::Gone, vec![Step::Release, Step::LeaveTabs, Step::Forget])
         );
         // Nothing more after the device is gone.
-        assert_eq!(run(&[E::Removed, E::Mount]), (S::Gone, vec![Step::Forget]));
+        assert_eq!(
+            run(&[E::Removed, E::Mount]),
+            (S::Gone, vec![Step::LeaveTabs, Step::Forget])
+        );
+    }
+
+    #[test]
+    fn a_drive_pulled_out_unasked_moves_its_tabs_once() {
+        assert_eq!(
+            run(&[E::Removed]),
+            (S::Gone, vec![Step::LeaveTabs, Step::Forget])
+        );
+        assert_eq!(
+            run(&[E::Lock, E::Removed]),
+            (S::Gone, vec![Step::Release, Step::LeaveTabs, Step::Forget])
+        );
+        // Tabs already left when it was dismounted.
+        assert_eq!(
+            run(&[E::Dismount, E::Removed]),
+            (S::Gone, vec![Step::Release, Step::LeaveTabs, Step::Forget])
+        );
     }
 
     #[test]

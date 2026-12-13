@@ -20,9 +20,12 @@ use crate::assets::Icon;
 use crate::explorer::drop_policy::{Choice, Offers, Transfer};
 use crate::explorer::{Explorer, PendingDrop, ViewMode};
 use crate::settings::SettingsStore;
+use crate::shell::PlaceKind;
 
 /// An early menu older than this isn't shown: the press was let go somewhere unheard of.
 const EARLY_MENU_FOR: Duration = Duration::from_secs(3);
+/// Most flash drives offered in a files menu; more are rare and would crowd it.
+const MAX_FLASH_DRIVES: usize = 3;
 
 impl Explorer {
     /// Right-click on an item: if it isn't selected, select only it (like Explorer), then open the
@@ -744,6 +747,19 @@ impl Explorer {
                 C::MoveToPeer,
             ));
         }
+        // Flash drives and memory cards plugged in, in sight: taking files away on one is what
+        // the ship PCs do most, and Windows has it only under "Send to".
+        let drives = self.flash_drives_for(targets);
+        if !drives.is_empty() && self.pane.peer.is_none() {
+            entries.push(MenuEntry::Separator);
+        }
+        for (letter, name) in drives {
+            entries.push(item(
+                t!("menu.copy_to_drive", drive = name),
+                None,
+                C::CopyToDrive(letter),
+            ));
+        }
         entries.push(MenuEntry::Separator);
         if single && *is_dir {
             entries.push(item(
@@ -935,6 +951,26 @@ impl Explorer {
     }
 
     /// Whether the menu target `path` is a symlink or junction (from the listing, no I/O).
+    /// The flash drives the selection can be copied onto (letter, name as the sidebar shows it):
+    /// local items only, and not the drive they are on.
+    fn flash_drives_for(&self, targets: &[(PathBuf, bool)]) -> Vec<(char, String)> {
+        if targets.iter().any(|(p, _)| arke_core::remote::is_remote(p)) {
+            return Vec::new();
+        }
+        let shell = &self.services.shell;
+        self.places
+            .iter()
+            .filter(|place| matches!(place.kind, PlaceKind::Drive { remote: false, .. }))
+            .filter(|place| !targets.iter().any(|(p, _)| p.starts_with(&place.path)))
+            .filter(|place| shell.is_flash_drive(&place.path))
+            .filter_map(|place| {
+                let letter = place.path.to_str()?.chars().next()?;
+                Some((letter, place.label.clone()))
+            })
+            .take(MAX_FLASH_DRIVES)
+            .collect()
+    }
+
     fn target_is_link(&self, path: &std::path::Path) -> bool {
         if self.search.mode {
             return self
@@ -1123,6 +1159,7 @@ const fn local_only(command: &MenuCommand) -> bool {
         command,
         C::OpenTerminal
             | C::Compress
+            | C::CopyToDrive(_)
             | C::ExtractToFolder
             | C::ExtractHere
             | C::SetBackground
