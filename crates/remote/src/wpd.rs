@@ -823,10 +823,18 @@ impl Open {
         let values: IPortableDeviceValues =
             unsafe { CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER) }
                 .map_err(wpd_error)?;
-        let (id_w, name_w) = (wide(id), wide(name));
-        for key in [WPD_OBJECT_ORIGINAL_FILE_NAME, WPD_OBJECT_NAME] {
-            // SAFETY: a COM call on the WPD thread; the values keep a copy of the name.
-            unsafe { values.SetStringValue(&raw const key, PCWSTR(name_w.as_ptr())) }
+        // The file name whole, the shown name without its extension (as `new_object` sets them).
+        let shown = std::path::Path::new(name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(name);
+        let (id_w, name_w, shown_w) = (wide(id), wide(name), wide(shown));
+        for (key, text) in [
+            (WPD_OBJECT_ORIGINAL_FILE_NAME, &name_w),
+            (WPD_OBJECT_NAME, &shown_w),
+        ] {
+            // SAFETY: a COM call on the WPD thread; the values keep a copy of the text.
+            unsafe { values.SetStringValue(&raw const key, PCWSTR(text.as_ptr())) }
                 .map_err(wpd_error)?;
         }
         // SAFETY: a COM call on the WPD thread; `id_w` is NUL-terminated and outlives it.
@@ -880,7 +888,15 @@ fn new_object(parent: &str, name: &str, size: Option<u64>) -> RemoteResult<IPort
     let values: IPortableDeviceValues =
         unsafe { CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER) }
             .map_err(wpd_error)?;
-    let (parent_w, name_w) = (wide(parent), wide(name));
+    // The file name whole, and the shown name without its extension, as Windows' own copies to
+    // a device set them (some devices take the shown name for the title of the file).
+    let shown = match size {
+        Some(_) => std::path::Path::new(name)
+            .file_stem()
+            .map_or(name, |stem| stem.to_str().unwrap_or(name)),
+        None => name,
+    };
+    let (parent_w, name_w, shown_w) = (wide(parent), wide(name), wide(shown));
     let text = |key: &PROPERTYKEY, value: &[u16]| {
         // SAFETY: a COM call on the WPD thread; `value` is NUL-terminated and outlives it (the
         // values keep a copy).
@@ -892,7 +908,7 @@ fn new_object(parent: &str, name: &str, size: Option<u64>) -> RemoteResult<IPort
     };
     let set = || -> windows::core::Result<()> {
         text(&WPD_OBJECT_PARENT_ID, &parent_w)?;
-        text(&WPD_OBJECT_NAME, &name_w)?;
+        text(&WPD_OBJECT_NAME, &shown_w)?;
         text(&WPD_OBJECT_ORIGINAL_FILE_NAME, &name_w)?;
         match size {
             Some(size) => {
