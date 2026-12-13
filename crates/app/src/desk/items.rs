@@ -31,9 +31,10 @@ const BOX_BOTTOM: f32 = 1.;
 /// How far (logical pixels, either way) the pointer may move between the press and the release
 /// of a slow second click for it still to rename.
 const RENAME_STILL: f32 = 4.;
-/// How wide the rename box is: centered on the icon, past the cell, as the shell's grows, but
-/// kept on the screen at its left edge.
-const RENAME_W: f32 = 170.;
+/// The rename box's room around the name typed (its border and a little space), and how many
+/// cells wide it grows at most (a longer name scrolls in it).
+const RENAME_PAD: f32 = 10.;
+const RENAME_CELLS: f32 = 2.;
 /// The icons' size when the shell's view doesn't say (Windows' "Medium icons").
 const MEDIUM_ICONS: i32 = 48;
 /// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
@@ -134,8 +135,8 @@ pub(super) enum Chosen {
 /// How an item looks now.
 #[derive(Clone, Default)]
 pub(super) struct Look {
-    /// It is being renamed: the box in place of its label.
-    pub(super) rename: Option<gpui::Entity<crate::text_input::TextInput>>,
+    /// It is being renamed: the box in place of its label, and the width of the name in it.
+    pub(super) rename: Option<(gpui::Entity<crate::text_input::TextInput>, Pixels)>,
     /// What a drag started on it carries.
     pub(super) drag: Option<super::dnd::DraggedDesk>,
     pub(super) chosen: Chosen,
@@ -240,7 +241,7 @@ impl Desk {
                     }))
                     .children(type_badge(item)),
             )
-            .child(label_block(item, &look, rename_shift(bounds.origin.x, bounds.size.width)))
+            .child(label_block(item, &look, bounds, geometry.icon))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -468,29 +469,27 @@ impl Desk {
     }
 }
 
-/// How far the rename box moves right so it doesn't pass the screen's left edge: it overhangs
-/// the cell (`cell` wide, starting at `left`) by half its extra width on each side.
-fn rename_shift(left: Pixels, cell: Pixels) -> Pixels {
-    let overhang = (theme::scaled_px(RENAME_W) - cell) / 2.;
-    (overhang - left).max(px(0.))
-}
-
 /// The label under an item's icon, white with a soft shadow (two lines and an ellipsis unless its
 /// whole name shows), or the rename box in its place.
-fn label_block(item: &DeskItem, look: &Look, shift: Pixels) -> AnyElement {
-    if let Some(input) = look.rename.clone() {
-        // Wider than the cell, centered on the icon, as the shell's box: a name fits as typed.
+fn label_block(item: &DeskItem, look: &Look, cell: Bounds<Pixels>, icon: Pixels) -> AnyElement {
+    if let Some((input, typed)) = look.rename.clone() {
+        // As Windows' box: as wide as the name in it (no narrower than the icon, at most two
+        // cells), centered under the icon, kept on the screen at its left edge.
+        let width = (typed + px(RENAME_PAD))
+            .max(icon + px(RENAME_PAD))
+            .min(cell.size.width * RENAME_CELLS);
+        let left = ((cell.size.width - width) / 2.).max(-cell.origin.x);
         return div()
-            .mt(px(LABEL_GAP))
-            .w(theme::scaled_px(RENAME_W))
-            .flex_none()
-            .relative()
-            .left(shift)
-            .px(px(1.))
+            .absolute()
+            .top(px(BOX_TOP + LABEL_GAP) + icon)
+            .left(left)
+            .w(width)
+            .px(px(3.))
             .bg(theme::paper())
             .border_1()
             .border_color(theme::signal())
             .text_size(theme::fs_12())
+            .line_height(px(LABEL_LINE))
             .text_color(theme::text())
             .child(input)
             .into_any_element();

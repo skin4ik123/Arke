@@ -2124,12 +2124,27 @@ impl Bar {
                 .flex_none()
                 .text_color(theme::text())
         };
+        // Windows 10 has a flyout for each (its Win+A is the action center): a click on the
+        // network or the sound opens that one, as on its own taskbar.
+        let own_flyouts = shell_desk::windows_10();
         Self::tool("taskbar-quick-settings", cx)
             .px(theme::s_8())
             .gap(theme::s_8())
             .when_some(network, |d, network| {
-                d.child(div()
+                d.child(
+                    div()
+                        .id("taskbar-network")
                         .relative()
+                        .when(own_flyouts, |d| {
+                            d.on_click(|_, _, cx| {
+                                cx.stop_propagation();
+                                cx.background_executor()
+                                    .spawn(async {
+                                        shell_desk::open_uri("ms-availablenetworks:");
+                                    })
+                                    .detach();
+                            })
+                        })
                         .child(glyph(network))
                         // No internet, only the local network: a dot, as Windows marks it.
                         .when(limited, |d| {
@@ -2144,9 +2159,27 @@ impl Bar {
                                     .border_1()
                                     .border_color(theme::frame_solid()),
                             )
-                        }))
+                        }),
+                )
             })
-            .when_some(sound, |d, sound| d.child(glyph(sound)))
+            .when_some(sound, |d, sound| {
+                d.child(
+                    div()
+                        .id("taskbar-sound")
+                        .when(own_flyouts, |d| {
+                            d.on_click(|event, window, cx| {
+                                cx.stop_propagation();
+                                let at = crate::popup::to_screen(window, event.position());
+                                cx.background_executor()
+                                    .spawn(async move {
+                                        shell_desk::open_volume_flyout(at);
+                                    })
+                                    .detach();
+                            })
+                        })
+                        .child(glyph(sound)),
+                )
+            })
             .when(network.is_none() && sound.is_none(), |d| {
                 d.child(glyph(Icon::Settings))
             })

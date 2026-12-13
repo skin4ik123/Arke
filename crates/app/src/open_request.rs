@@ -292,6 +292,29 @@ fn open_target_in(
     shown.is_ok().then_some(window)
 }
 
+/// A page asked for by name (the desktop's This PC or Recycle Bin): that page, in the window a
+/// folder would open in, or a window of its own; never what "New windows open to" says (which
+/// is for Arke starting, Win+E).
+fn open_page(cx: &mut App, services: &Services, target: Target) -> bool {
+    if let Some(host) = tab_host(cx)
+        && show_in_tab(cx, host, target.clone(), Vec::new(), None)
+    {
+        return true;
+    }
+    let asked = Some(Asked {
+        target,
+        select: Vec::new(),
+    });
+    let Some(window) = open_explorer_window(cx, services, asked, None, Instant::now(), None) else {
+        return false;
+    };
+    let shown = window.update(cx, |_, window, _| bring_to_front(window, None));
+    if shown.is_ok() {
+        cx.activate(true);
+    }
+    shown.is_ok()
+}
+
 /// The window a folder from another program, Win+E or Arke started again open in as a tab: the
 /// one used last, else the newest. `None` (open a window) when no window is open or single window
 /// mode is off.
@@ -365,7 +388,7 @@ pub(crate) fn handle_open(
     if let Some(page) = open.page {
         // A request that keeps coming back opens nothing more; it counts as handled, or the
         // sender would open a window itself.
-        !act_on(cx, &page.target()) || open_target(cx, services, page.target(), &[], None)
+        !act_on(cx, &page.target()) || open_page(cx, services, page.target())
     } else if bench.is_some() || open.new_window {
         open_in_front(cx, services, open.path, bench, started_at, received)
     } else if let Some(path) = open.path {

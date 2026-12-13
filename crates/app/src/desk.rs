@@ -1247,6 +1247,7 @@ impl Desk {
         &self,
         geometry: Geometry,
         focused: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let cursor = self.pick.cursor().map(str::to_owned);
@@ -1273,7 +1274,11 @@ impl Desk {
                     ring: on_cursor && focused && self.keys_used,
                     whole_name: selected && on_cursor && focused,
                     fading: self.hover_fade(&item.parsing),
-                    rename: self.rename_box(&item.parsing),
+                    rename: self.rename_box(&item.parsing).map(|input| {
+                        let typed = input.read(cx).text().to_owned();
+                        let width = rename::text_width(window, &typed);
+                        (input, width)
+                    }),
                     drag: Some(self.drag_of(&item.parsing)),
                 };
                 let image = self.icons.get(&item.parsing).cloned();
@@ -1750,7 +1755,7 @@ impl Render for Desk {
             scale,
         }
         .elements();
-        let items = self.item_views(geometry, focused, cx);
+        let items = self.item_views(geometry, focused, window, cx);
         let marquee = self.marquee.as_ref().map(|m| {
             let area = m.area();
             div()

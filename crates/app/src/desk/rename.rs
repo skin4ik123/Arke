@@ -111,6 +111,30 @@ impl Desk {
     }
 }
 
+/// How wide `text` is in the rename box's type (for the box to fit it).
+pub(super) fn text_width(window: &gpui::Window, text: &str) -> gpui::Pixels {
+    if text.is_empty() {
+        return gpui::px(0.);
+    }
+    let run = gpui::TextRun {
+        len: text.len(),
+        font: crate::theme::ui_font_at(gpui::FontWeight::NORMAL),
+        color: gpui::Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(
+            gpui::SharedString::from(text.to_owned()),
+            crate::theme::fs_12(),
+            &[run],
+            None,
+        )
+        .width
+}
+
 /// How much of `name` (the name being edited) is selected at first: the part before the
 /// extension when the name shows it (`parsing` is the item's path), else all of it.
 fn stem_len(name: &str, parsing: &str) -> usize {

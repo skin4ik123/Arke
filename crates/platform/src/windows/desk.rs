@@ -372,6 +372,35 @@ fn open_with_verb(parsing: &str, verb: Option<PCWSTR>) -> bool {
     unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
 }
 
+/// Whether this is Windows 10 (a build before 22000): its sound and network have flyouts of
+/// their own on the taskbar, and Win+A is its action center, not quick settings.
+pub fn windows_10() -> bool {
+    static TEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TEN.get_or_init(|| {
+        crate::windows::read_reg_string(
+            windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            "CurrentBuildNumber",
+        )
+        .and_then(|build| build.trim().parse::<u32>().ok())
+        .is_some_and(|build| build < 22_000)
+    })
+}
+
+/// Windows' volume slider (the flyout `SndVol.exe -f` shows), placed by the point `at` (screen
+/// pixels) as Windows 10's taskbar places it by its sound icon. Whether it started.
+pub fn open_volume_flyout(at: (i32, i32)) -> bool {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let x = u32::try_from(at.0.max(0)).unwrap_or(0) & 0xFFFF;
+    let y = u32::try_from(at.1.max(0)).unwrap_or(0) & 0xFFFF;
+    std::process::Command::new("SndVol.exe")
+        .args(["-f", &((y << 16) | x).to_string()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .is_ok()
+}
+
 /// Opens `uri` (`ms-settings:display`, a web address) with what handles it.
 pub fn open_uri(uri: &str) -> bool {
     let Ok(_com) = Com::init() else {
