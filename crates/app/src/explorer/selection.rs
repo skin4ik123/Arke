@@ -538,7 +538,9 @@ impl Explorer {
             return;
         }
         // A key between the clicks and the rename: no rename (#89).
-        self.press.rename_wait = None;
+        if self.press.rename_wait.take().is_some() {
+            log::info!("slow click: rename called off by a key");
+        }
         self.space_preview(cx);
     }
 
@@ -813,6 +815,23 @@ impl Explorer {
             && self.selection.contains(&entry.name)
         {
             self.press.rename = Some(entry.name);
+        } else if on_name
+            && self.selection.len() == 1
+            && self
+                .view()
+                .and_then(|v| v.get(ix).map(|e| self.selection.contains(&e.name)))
+                .unwrap_or(false)
+        {
+            // A press on the name of the only selected item that won't rename: why, for a slow
+            // second click that did nothing (#89).
+            log::info!(
+                "slow click: no rename (list focused {list_was_focused}, clicks {}, first mouse {}, \
+                 renaming {}, search {})",
+                event.click_count,
+                event.first_mouse,
+                self.renaming.is_some(),
+                self.search.mode
+            );
         }
         if self.search.mode {
             self.search_press(ix, m, event.click_count);
@@ -882,6 +901,10 @@ impl Explorer {
                 .and_then(|v| v.get(ix).map(|e| Arc::clone(&e.name)))
                 .is_none_or(|n| n != name)
         {
+            log::info!(
+                "slow click: no rename on release (clicks {})",
+                event.click_count()
+            );
             return;
         }
         let wait = crate::platform::sys::double_click_time();
@@ -897,6 +920,12 @@ impl Explorer {
                     && this.selection.contains(&name)
                 {
                     this.start_rename(name, window, cx);
+                } else {
+                    log::info!(
+                        "slow click: no rename after the wait (list focused {}, selected {})",
+                        this.list_focus.is_focused(window),
+                        this.selection.len()
+                    );
                 }
             });
         }));
@@ -1158,7 +1187,9 @@ impl Explorer {
             return;
         }
         // A key between the clicks and the rename: no rename (#89).
-        self.press.rename_wait = None;
+        if self.press.rename_wait.take().is_some() {
+            log::info!("slow click: rename called off by a key");
+        }
         // A dialog over the list owns the keyboard (#565).
         if self.confirm_dialog.is_open() {
             return;

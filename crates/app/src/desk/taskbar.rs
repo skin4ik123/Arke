@@ -37,7 +37,7 @@ use crate::platform::types::WindowRef;
 use crate::settings::TaskbarEdge;
 use crate::theme::{self, UiFont as _};
 use groups::GroupKey;
-use state::Tasks;
+use state::{Input, Tasks};
 
 /// The taskbar's height in pixels at 100 %, as Windows 11's.
 const BAR_H: f32 = 48.;
@@ -449,6 +449,8 @@ enum Act {
     Settings(&'static str),
     /// Put this text on the clipboard.
     Copy(String),
+    /// Switch the window that had the keyboard to this keyboard layout.
+    Input(isize),
     /// Empty every Recycle Bin, Windows asking first.
     EmptyBin,
     /// Prostor's launcher, as the Start button opens it.
@@ -838,6 +840,12 @@ impl Bar {
             Act::Quit(at) if at.elapsed() < QUIT_PAUSE => return,
             _ => {}
         }
+        // Another keyboard language for the window that had the keyboard (or the one in front),
+        // which gets it back, as Windows' language bar does.
+        if let Act::Input(layout) = act {
+            self.switch_input(layout, cx);
+            return;
+        }
         // Acts that open nothing give the keyboard back to the window that had it.
         if matches!(act, Act::Copy(_) | Act::TogglePin(_))
             && let Some(window) = self.list.as_ref().and_then(|l| l.keyboard_from)
@@ -897,8 +905,8 @@ impl Bar {
                 })
                 .detach();
             }
-            // Kept in the list above.
-            Act::ArmQuit => {}
+            // Kept in the list above; switched above.
+            Act::ArmQuit | Act::Input(_) => {}
             Act::Quit(_) => self.run(Act::Ask(Request::Quit), cx),
             Act::Ask(request) => {
                 // Its window comes forward: this process had the click.
@@ -2303,6 +2311,80 @@ impl Bar {
     /// Quick settings (Windows': network, sound and the rest), showing the network and the sound
     /// as they are: a cable, Wi-Fi or a mobile network (marked when it doesn't reach the
     /// internet), or none; the speakers, or muted.
+    /// The keyboard language of the window in front (ENG, RUS), with two or more set up: a click
+    /// lists them to switch, as Windows' language bar does; Win+Space and Alt+Shift still work.
+    fn input_indicator(input: &Input, upright: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let current = input.current()?;
+        let tip: SharedString = format!("{}\n{}", current.name, t!("taskbar.input_tip")).into();
+        Some(
+            Self::tool("taskbar-input", cx)
+                .px(theme::s_8())
+                .when(upright, |d| d.px(theme::s_2()))
+                .text_size(theme::fs_13())
+                .child(current.short.clone())
+                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                    let tip = tip.clone();
+                    this.hover_tool(
+                        "input",
+                        tip,
+                        Act::Settings("ms-settings:regionlanguage"),
+                        *hovered,
+                        window,
+                        cx,
+                    );
+                }))
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.open_input_list(window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// Switches the window that had the keyboard (else the one in front) to `layout`; it gets the
+    /// keyboard back.
+    fn switch_input(&mut self, layout: isize, cx: &mut Context<Self>) {
+        let target = self
+            .list
+            .as_ref()
+            .and_then(|l| l.keyboard_from)
+            .or_else(|| self.tasks.read(cx).active);
+        self.close_list(cx);
+        shell_desk::switch_input(layout, target);
+        if let Some(target) = target {
+            shell_desk::bring_forward(target);
+        }
+    }
+
+    /// The keyboard languages set up, the current one lit, and Windows' language settings.
+    fn open_input_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.tasks.read(cx).input.clone();
+        let current = input.current().map(|l| l.layout);
+        let mut rows: Vec<Row> = input
+            .languages
+            .iter()
+            .map(|language| Row::Item {
+                label: format!("{}   {}", language.short, language.name).into(),
+                glyph: None,
+                image: None,
+                bold: Some(language.layout) == current,
+                lit: Some(language.layout) == current,
+                act: Act::Input(language.layout),
+                closes: None,
+            })
+            .collect();
+        rows.push(Row::Line);
+        rows.push(Row::Item {
+            label: t!("taskbar.input_settings").into(),
+            glyph: Some(Icon::Settings),
+            image: None,
+            bold: false,
+            lit: false,
+            act: Act::Settings("ms-settings:regionlanguage"),
+            closes: None,
+        });
+        self.open_list(None, rows, true, Some(window.mouse_position()), window, cx);
+    }
+
     fn quick_settings(status: Status, cx: &mut Context<Self>) -> AnyElement {
         let network = match (status.reach, status.medium) {
             (Some(Reach::None), _) => Some(Icon::NetOff),
@@ -2843,6 +2925,10 @@ impl Bar {
 }
 
 impl Render for Bar {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the bar's parts in order, each its own function"
+    )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Moved to a screen at another scale (or its scale changed): the strip again, as thick
         // as the bar is there.
@@ -2874,7 +2960,7 @@ impl Render for Bar {
             .read(cx)
             .settings
             .taskbar_utc;
-        let (looks, tray, status, face, low_disk) = {
+        let (looks, tray, status, face, low_disk, input) = {
             let tasks = self.tasks.read(cx);
             let looks: Vec<TileLook> = tasks
                 .groups
@@ -2907,6 +2993,11 @@ impl Render for Bar {
                 tasks.status,
                 tasks.clock.clone(),
                 tasks.low_disk.clone(),
+                if self.screen.primary {
+                    tasks.input.clone()
+                } else {
+                    Input::default()
+                },
             )
         };
         div()
@@ -2942,6 +3033,7 @@ impl Render for Bar {
             .children(low_disk.map(|(root, free, total)| Self::low_disk(root, free, total, cx)))
             .child(Self::halves(upright, cx))
             .child(self.tray(tray, cx))
+            .children(Self::input_indicator(&input, upright, cx))
             .child(Self::quick_settings(status, cx))
             .child(Self::clock(&face, utc, upright, cx))
             .child(Self::notifications(cx))

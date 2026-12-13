@@ -609,6 +609,10 @@ mod drag_source {
                 Answer::Drop => DRAGDROP_S_DROP,
                 Answer::Cancel => DRAGDROP_S_CANCEL,
                 Answer::Home => {
+                    log::info!(
+                        "drag out: the pointer is back over Arke ({}), handing back",
+                        super::cursor_window_note(self.home)
+                    );
                     self.returned.set(true);
                     DRAGDROP_S_CANCEL
                 }

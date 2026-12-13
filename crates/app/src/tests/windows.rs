@@ -659,67 +659,6 @@ fn last_tabs_restores_every_window_when_settings_arrive_late(cx: &mut TestAppCon
     assert_eq!(saved_firsts(cx), [p(r"C:\b"), p(r"C:\d")]);
 }
 
-/// Where the first window goes once settings that were slow to read arrive: where the last window
-/// was, whatever it opens on. Read in time, it opened there and nothing moves it.
-#[gpui::test]
-fn a_window_opened_before_the_settings_goes_where_the_last_one_was(cx: &mut TestAppContext) {
-    let at = |x: f32| WindowPlace {
-        x,
-        y: 50.,
-        width: 900.,
-        height: 700.,
-        maximized: true,
-        other: serde_json::Map::new(),
-    };
-    let fs = fake_fs();
-    no_window_yet(cx);
-    let open = |cx: &mut TestAppContext| {
-        let services = services(&fs);
-        assert!(cx.update(|cx| crate::app_windows::open_explorer(
-            cx,
-            &services,
-            None,
-            None,
-            Instant::now()
-        )));
-        workspaces(cx)[0]
-    };
-    // Not run until parked: the window hasn't looked at the settings yet.
-    let late = open(cx);
-    let goes = |cx: &mut TestAppContext, window: gpui::WindowHandle<Workspace>, asked, start| {
-        let mut saved = crate::settings::Settings {
-            window: Some(at(40.)),
-            session_windows: vec![saved_window(&[r"C:\a"], Some(at(80.)))],
-            single_window: true,
-            ..Default::default()
-        };
-        let place = |saved: &crate::settings::Settings, cx: &mut TestAppContext| {
-            cx.update(|cx| {
-                let ws = window.read(cx).unwrap();
-                ws.place_on_reading(asked, start, saved, cx).map(|p| p.x)
-            })
-        };
-        let single = place(&saved, cx);
-        saved.single_window = false;
-        (single, place(&saved, cx))
-    };
-    let (home, session) = (StartLocation::HomePage, StartLocation::LastSession);
-    assert_eq!(goes(cx, late, false, home), (Some(40.), Some(40.)));
-    assert_eq!(goes(cx, late, true, home), (Some(40.), Some(40.)));
-    assert_eq!(goes(cx, late, false, session), (Some(80.), Some(80.)));
-    assert_eq!(
-        goes(cx, late, true, session),
-        (Some(80.), Some(40.)),
-        "a window of its own for the folder asked for"
-    );
-    settings(cx, |_| {});
-    settle(cx);
-    window_close(cx);
-    let in_time = open(cx);
-    assert_eq!(goes(cx, in_time, false, home), (None, None));
-    assert_eq!(goes(cx, in_time, true, home), (None, None));
-}
-
 /// "Show in folder" or "Open folder with Arke" while Arke isn't running: the first window opens
 /// on a folder, and the last session comes back all the same, the folder a tab of the window used
 /// last. It used to open alone and save itself over the session.

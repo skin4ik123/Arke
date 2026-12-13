@@ -220,7 +220,9 @@ impl EntityInputHandler for Explorer {
             cx.notify();
         }
         // As for a key: none between the clicks and the rename (#89).
-        self.press.rename_wait = None;
+        if self.press.rename_wait.take().is_some() {
+            log::info!("slow click: rename called off by text from the input method");
+        }
         if text.is_empty() || text.chars().any(char::is_control) || !self.takes_composed_text() {
             return;
         }
@@ -260,7 +262,9 @@ impl EntityInputHandler for Explorer {
         cx: &mut Context<Self>,
     ) {
         // The keys composing it are a key press each: none between the clicks and the rename.
-        self.press.rename_wait = None;
+        if self.press.rename_wait.take().is_some() {
+            log::info!("slow click: rename called off by text from the input method");
+        }
         if !self.takes_composed_text() {
             return;
         }

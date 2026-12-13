@@ -12,6 +12,7 @@ pub mod apps;
 pub mod bar;
 pub mod clock;
 pub mod drop;
+pub mod input;
 pub mod laid;
 pub mod pins;
 pub mod previews;

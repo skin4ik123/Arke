@@ -16,6 +16,9 @@ pub(crate) use arke_platform::windows::desk::clock::{
 pub(crate) use arke_platform::windows::desk::drop::{
     LANDING_WAIT, Landing, set_drop_spots, take_landing,
 };
+pub(crate) use arke_platform::windows::desk::input::{
+    InputLanguage, input_languages, input_now, switch_input,
+};
 pub(crate) use arke_platform::windows::desk::laid::put_back_laid;
 pub(crate) use arke_platform::windows::desk::pins::{
     Pin, pin, pin_file, pinnable, pins, pins_stamp, shortcut_target, unpin,

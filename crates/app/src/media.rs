@@ -227,8 +227,7 @@ fn log_no_windows_thumbnail(path: &Path) {
     static LOGGED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
     let ext = path
         .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_else(String::new, |e| e.to_string_lossy().to_lowercase());
     if LOGGED.lock().insert(ext.clone()) {
         log::info!(
             "thumbnail: Windows made none of {} (first .{ext}; is a provider for the type installed?)",

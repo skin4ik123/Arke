@@ -345,8 +345,8 @@ impl Explorer {
             .as_ref()
             .filter(|image| is_picture(image, icon, scale));
         let video = file_kind(entry) == FileKind::Video || maybe_transport_stream(entry);
-        let pictured = picture.is_some()
-            || awaits_picture(file_kind(entry) == FileKind::Image, state.unread);
+        let pictured =
+            picture.is_some() || awaits_picture(file_kind(entry) == FileKind::Image, state.unread);
         let body: AnyElement = match (picture, &image) {
             (Some(picture), _) => tile_picture(Arc::clone(picture), state.size)
                 .debug_selector(move || format!("photo-{ix}-picture"))

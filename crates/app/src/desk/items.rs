@@ -148,18 +148,13 @@ pub(super) struct Look {
     pub(super) fading: Option<u64>,
 }
 
-/// A file's type on its icon (DOCX, PDF...) when its label leaves the extension out, as Windows'
-/// does unless extensions are shown: the type reads at a glance (docs/fork/ROADMAP.md).
+/// A file's type on its icon (DOCX, PDF...), so the type reads at a glance (docs/fork/ROADMAP.md):
+/// part of the icon, whether the label shows the extension or not, so the desktop looks the same
+/// on every PC.
 fn type_badge(item: &DeskItem) -> Option<AnyElement> {
     let path = std::path::Path::new(&item.parsing);
     let extension = path.extension()?.to_str()?;
     let color = theme::type_badge(extension)?;
-    let shown = path
-        .file_name()
-        .is_some_and(|name| name.to_string_lossy() == item.name);
-    if shown {
-        return None;
-    }
     Some(
         div()
             .absolute()

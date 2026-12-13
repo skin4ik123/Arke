@@ -1,6 +1,7 @@
 //! What every taskbar shows, kept in one place for all screens: the windows (heard through the
 //! shell's hook, read again only for what changed), the pins, the window in front, the windows
-//! asking for attention, the apps' icons, the clock, and the screens a window covers whole.
+//! asking for attention, the apps' icons, the clock, the keyboard language, and the screens a
+//! window covers whole.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -12,7 +13,8 @@ use gpui::{Context, RenderImage, Task};
 
 use super::groups::{Group, GroupKey, groups};
 use crate::platform::desk::{
-    self as shell_desk, AppId, ClockFace, Pin, Status, TaskEvent, TaskWindow, TrayIcon, TrayIconId,
+    self as shell_desk, AppId, ClockFace, InputLanguage, Pin, Status, TaskEvent, TaskWindow,
+    TrayIcon, TrayIconId,
 };
 use crate::platform::types::WindowRef;
 
@@ -40,6 +42,14 @@ const PINS_CHECK: Duration = Duration::from_secs(10);
 
 /// How often the network's reach and the sound are read for the quick settings button.
 const STATUS_CHECK: Duration = Duration::from_secs(2);
+
+/// How often the keyboard language of the window in front is read: Alt+Shift shows on the bar at
+/// once, as on Windows' own. A cheap read (no window is asked).
+const INPUT_CHECK: Duration = Duration::from_millis(250);
+
+/// The languages set up are read again every this many [`INPUT_CHECK`]s (and at once when the
+/// window in front has one not among them).
+const LANGUAGES_AGAIN: u32 = 40;
 
 /// How often the system drive's free room is looked at.
 const DISK_CHECK: Duration = Duration::from_mins(5);
@@ -80,6 +90,8 @@ pub(super) struct Tasks {
     /// Buttons whose icon couldn't be read, and when: asked again after [`ICON_RETRY`].
     icon_failed: HashMap<GroupKey, Instant>,
     pub(super) clock: ClockFace,
+    /// The keyboard language of the window in front, and those set up.
+    pub(super) input: Input,
     /// The screens (their ids) a window in front covers whole.
     pub(super) covered: HashSet<isize>,
     /// The pins were read, and the pins' folder's modified time then.
@@ -104,6 +116,7 @@ impl Tasks {
             Self::follow_status(cx),
             Self::follow_disk(cx),
             Self::follow_list(cx),
+            Self::follow_input(cx),
         ];
         let mut this = Self {
             own: std::process::id(),
@@ -121,6 +134,7 @@ impl Tasks {
             asked: HashSet::new(),
             icon_failed: HashMap::new(),
             clock: shell_desk::clock_face(),
+            input: Input::default(),
             covered: HashSet::new(),
             pins_read: false,
             pins_seen: None,
@@ -648,6 +662,47 @@ impl Tasks {
         }
     }
 
+    /// Reads the keyboard language of the window in front every [`INPUT_CHECK`], and the languages
+    /// set up now and then.
+    fn follow_input(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut checks = 0u32;
+            let mut seen = None;
+            loop {
+                let now = shell_desk::input_now();
+                let Ok(()) = this.update(cx, |this, cx| {
+                    // A layout not among those read: read them again, once for it.
+                    let new = now != seen
+                        && now.is_some_and(|now| {
+                            !this.input.languages.iter().any(|l| l.layout == now)
+                        });
+                    seen = now;
+                    let languages = if checks == 0 || new {
+                        checks = LANGUAGES_AGAIN;
+                        Some(shell_desk::input_languages())
+                    } else {
+                        None
+                    };
+                    checks -= 1;
+                    let mut input = Input {
+                        now,
+                        languages: languages.unwrap_or_else(|| this.input.languages.clone()),
+                    };
+                    if input.languages.len() < 2 {
+                        input.now = None;
+                    }
+                    if this.input != input {
+                        this.input = input;
+                        cx.notify();
+                    }
+                }) else {
+                    break;
+                };
+                cx.background_executor().timer(INPUT_CHECK).await;
+            }
+        })
+    }
+
     /// Reads the network's reach and the sound every [`STATUS_CHECK`], off the UI thread.
     fn follow_status(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
@@ -667,6 +722,28 @@ impl Tasks {
                 };
                 cx.background_executor().timer(STATUS_CHECK).await;
             }
+        })
+    }
+}
+
+/// The keyboard language of the window in front and the languages set up. The taskbar shows it
+/// with two or more set up, as Windows' does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Input {
+    /// The layout of the window in front (`None` with fewer than two languages).
+    pub(super) now: Option<isize>,
+    pub(super) languages: Vec<InputLanguage>,
+}
+
+impl Input {
+    /// The language the window in front types in: its layout, else one of the same language (a
+    /// layout loaded by a program only).
+    pub(super) fn current(&self) -> Option<&InputLanguage> {
+        let now = self.now?;
+        self.languages.iter().find(|l| l.layout == now).or_else(|| {
+            self.languages
+                .iter()
+                .find(|l| l.layout & 0xFFFF == now & 0xFFFF)
         })
     }
 }
