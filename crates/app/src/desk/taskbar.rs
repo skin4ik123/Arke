@@ -573,7 +573,17 @@ impl Bar {
             .iter()
             .find(|s| s.primary)
             .map_or(scale, |s| s.scale);
-        let thickness = bar_thickness(shell_desk::native_thickness(), primary_scale, scale);
+        // As thick as Windows' taskbar was while shown (written down before it was hidden), so
+        // the work area stays as it was and the desktop's icons don't move when it comes back.
+        let native = shell_desk::native_taskbar_state()
+            .and_then(|saved| shell_desk::saved_thickness(&saved))
+            .or_else(shell_desk::native_thickness);
+        let thickness = bar_thickness(native, primary_scale, scale);
+        if self.strip.is_none() {
+            log::info!(
+                "taskbar: strip {thickness} px (Windows' taskbar {native:?} px, scale {scale})"
+            );
+        }
         // A strip already kept moves (no gap for maximized windows to grow into meanwhile).
         let kept = if let Some(strip) = &self.strip {
             strip.place(Edge::Bottom, self.screen.whole, thickness)

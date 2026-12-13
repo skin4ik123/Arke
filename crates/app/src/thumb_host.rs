@@ -168,19 +168,21 @@ fn make(kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
             let drawn = max_side.saturating_mul(pdf_oversample(max_side));
             crate::platform::sys::render_pdf_page(path, 0, (drawn, drawn))
                 .ok()
-                .map(|r| arke_core::thumbs::shrink(r.image, max_side))
+                .map(|r| arke_core::thumbs::shrink_as_light(r.image, max_side))
         }
         Kind::Details | Kind::DocProps | Kind::SetDocProp => None,
     }
 }
 
-/// How many times bigger a PDF page of `max_side` is drawn before it is shrunk to it: three times
-/// for icons, twice for larger thumbnails, as it is for the big ones.
+/// How many times bigger a PDF page of `max_side` is drawn before it is shrunk to it: Windows
+/// draws small print bolder the smaller the page, so an icon's page is drawn six times as large
+/// (a page full of text came out as black bars at three), larger thumbnails less.
 #[cfg(not(test))]
 const fn pdf_oversample(max_side: u32) -> u32 {
     match max_side {
-        0..=128 => 3,
-        129..=256 => 2,
+        0..=128 => 6,
+        129..=256 => 3,
+        257..=512 => 2,
         _ => 1,
     }
 }

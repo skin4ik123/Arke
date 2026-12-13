@@ -8,7 +8,7 @@ pub(crate) use arke_platform::windows::desk::apps::{
 };
 pub(crate) use arke_platform::windows::desk::bar::{
     Edge, Strip, hide_native, hold_native_again, hold_native_hidden, let_native_go,
-    native_thickness, remove_strips, restore_native, wait_for_native_strip_gone,
+    native_thickness, remove_strips, restore_native, saved_thickness, wait_for_native_strip_gone,
 };
 pub(crate) use arke_platform::windows::desk::clock::{
     ClockFace, Month, clock_face, month, this_month,

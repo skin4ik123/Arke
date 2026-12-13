@@ -110,6 +110,11 @@ const TYPING_PAUSE: Duration = Duration::from_millis(1000);
 /// view again (the view is sized after the change is told).
 const SCREENS_SETTLE: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
 
+/// How long after the screens changed the shell's layout isn't drawn, and the pauses before it is
+/// read then (after the last of [`SCREENS_SETTLE`]: at 3 s and 5 s).
+const SCREENS_HOLD: Duration = Duration::from_secs(3);
+const SCREENS_READS: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
+
 /// How long after the last change the cache is written.
 const SAVE_PAUSE: Duration = Duration::from_secs(2);
 
@@ -270,9 +275,12 @@ pub(crate) fn items_now() -> Option<Vec<(String, (i32, i32))>> {
 /// back where they were right before (`before`, from [`items_now`]). Blocks for a moment while
 /// the shell lays its desktop out again: a background thread's work, or the quit's.
 pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
-    // Twice: the shell may still be laying its desktop out after the first look (a taskbar
-    // coming back takes a moment to keep its strip).
-    for _ in 0..2 {
+    // Once the work area holds still (a taskbar coming back takes a moment to keep its strip,
+    // and the shell moves icons each time it changes): put back before that, they would be
+    // moved again. Then up to three looks, for what the shell moves after.
+    let work = steady_work_areas();
+    log::info!("desktop: work areas now {work:?}");
+    for _ in 0..3 {
         std::thread::sleep(ITEMS_SETTLE);
         let Some(now) = shell_desk::layout() else {
             return;
@@ -292,6 +300,35 @@ pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
         log::info!("desktop: {} icons put back where they were", moved.len());
         shell_desk::place_items(&moved);
     }
+}
+
+/// How long [`steady_work_areas`] waits at most, and how long the work areas must hold still.
+const WORK_AREA_WAIT: Duration = Duration::from_secs(4);
+const WORK_AREA_STILL: Duration = Duration::from_millis(700);
+
+/// The screens' work areas once they held still for [`WORK_AREA_STILL`] (or after
+/// [`WORK_AREA_WAIT`]).
+fn steady_work_areas() -> Vec<(i32, i32, i32, i32)> {
+    let areas = || {
+        shell_desk::screens()
+            .into_iter()
+            .map(|s| s.work)
+            .collect::<Vec<_>>()
+    };
+    let started = Instant::now();
+    let mut last = areas();
+    let mut still_since = Instant::now();
+    while started.elapsed() < WORK_AREA_WAIT {
+        std::thread::sleep(Duration::from_millis(150));
+        let now = areas();
+        if now != last {
+            last = now;
+            still_since = Instant::now();
+        } else if still_since.elapsed() >= WORK_AREA_STILL {
+            break;
+        }
+    }
+    last
 }
 
 /// The user's own folder (the desktop's item with the account's name).
@@ -568,6 +605,8 @@ struct Desk {
     refocus: bool,
     /// Reads of the shell's layout in a row that found nothing.
     failed_reads: u32,
+    /// The screens changed: the shell's layout isn't read until then (`changed`).
+    hold_layout_until: Option<Instant>,
     /// Where the left button went down on an item, for a drag's move.
     press_at: Option<Point<Pixels>>,
     /// A drag of the desktop's items is with Windows drag and drop now (over another program).
@@ -707,6 +746,7 @@ impl Desk {
             renaming: None,
             refocus: false,
             failed_reads: 0,
+            hold_layout_until: None,
             press_at: None,
             handed_out: false,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
@@ -885,6 +925,10 @@ impl Desk {
             // Fitted outside this update: the move and size Windows tells the window of at once
             // would find the app busy here and be lost. Now, and again once the shell has sized
             // its view to the new screens (or work area), with its layout read then too.
+            // The layout is read only once the shell is done with it: a screen coming back (a
+            // monitor woken, a resolution changed) has the shell lay the icons out for a moment
+            // on what screens were left, then put them back; those moments aren't drawn.
+            self.hold_layout_until = Some(Instant::now() + SCREENS_HOLD);
             let (me, view) = (self.me, self.view);
             cx.spawn(async move |this, cx| {
                 for pause in std::iter::once(Duration::ZERO).chain(SCREENS_SETTLE) {
@@ -894,11 +938,20 @@ impl Desk {
                     if let Some(me) = me {
                         shell_desk::embed(me, view);
                     }
-                    let fitted = this.update(cx, |this, cx| {
+                    let fitted = this.update(cx, |this, _| {
                         this.origin = shell_desk::client_origin(this.view).unwrap_or(this.origin);
-                        this.reload(cx);
                     });
                     if fitted.is_err() {
+                        return;
+                    }
+                }
+                for pause in SCREENS_READS {
+                    cx.background_executor().timer(pause).await;
+                    let read = this.update(cx, |this, cx| {
+                        this.hold_layout_until = None;
+                        this.reload(cx);
+                    });
+                    if read.is_err() {
                         return;
                     }
                 }
@@ -934,6 +987,13 @@ impl Desk {
     /// is kept when its file didn't change; the shell's own items (the Recycle Bin, full or empty)
     /// are read again, which costs no disk. The selection forgets what is gone.
     fn reload(&mut self, cx: &mut Context<Self>) {
+        // The screens just changed: read once the shell is done (`changed`).
+        if self
+            .hold_layout_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
         let read = cx.background_executor().spawn(async move {
             let layout = shell_desk::layout()?;
             let view = shell_desk::view_state();

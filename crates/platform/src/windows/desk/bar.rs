@@ -226,6 +226,9 @@ pub fn hide_native(saved: &Path) -> bool {
         return false;
     };
     // A file left by an Arke that ended without putting them back holds how they really were.
+    // With the state, how thick the taskbar is while shown: hidden ("hide automatically"),
+    // Windows 11's taskbar window doesn't keep its size, and Arke's strip must be as thick as
+    // the one Windows' takes back when it ends, or the desktop's icons move then.
     if !saved.exists() {
         let state = native_state(main);
         if let Some(dir) = saved.parent()
@@ -233,7 +236,11 @@ pub fn hide_native(saved: &Path) -> bool {
         {
             return false;
         }
-        if std::fs::write(saved, state.to_string()).is_err() {
+        let text = match native_thickness() {
+            Some(thickness) if state & ABS_AUTOHIDE == 0 => format!("{state}\n{thickness}"),
+            _ => state.to_string(),
+        };
+        if std::fs::write(saved, text).is_err() {
             return false;
         }
     }
@@ -354,7 +361,11 @@ pub fn restore_native(saved: &Path) -> bool {
         log::warn!("taskbar: no Windows taskbar to give back yet; kept for the next try");
         return false;
     };
-    let state = text.trim().parse::<u32>().unwrap_or(ABS_ALWAYSONTOP);
+    let state = text
+        .lines()
+        .next()
+        .and_then(|line| line.trim().parse::<u32>().ok())
+        .unwrap_or(ABS_ALWAYSONTOP);
     // Arke hides Windows' taskbar by turning "hide automatically" on. With it off now, the
     // taskbar isn't as Arke left it: the user set it since (an old file, from an Arke that
     // ended without putting it back), and their setting stays.
@@ -394,9 +405,21 @@ pub fn restore_native(saved: &Path) -> bool {
 const RESTORE_TRIES: u32 = 10;
 const RESTORE_PAUSE_MS: u64 = 200;
 
+/// How thick Windows' main taskbar was while shown, as [`hide_native`] wrote it down in `saved`
+/// before hiding it; `None` when it wasn't (an older file, or a taskbar that hid itself already).
+pub fn saved_thickness(saved: &Path) -> Option<i32> {
+    let text = std::fs::read_to_string(saved).ok()?;
+    text.lines()
+        .nth(1)?
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|&px| px > 0)
+}
+
 /// How thick Windows' main taskbar is, in physical pixels: Arke's keeps the same strip, so the
 /// work area, and with it where the shell keeps the desktop's icons, stays as it was. Read from
-/// its window, which keeps its size while hidden.
+/// its window; while it is hidden, [`saved_thickness`] is the one to go by.
 pub fn native_thickness() -> Option<i32> {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
     let main = *native_bars().first()?;

@@ -343,6 +343,69 @@ pub fn shrink(thumb: Thumbnail, max_side: u32) -> Thumbnail {
     }
 }
 
+/// `thumb` (a page drawn larger, black on white) shrunk to fit in `max_side` × `max_side`, its
+/// pixels averaged as light adds up rather than as their stored values: thin dark lines of small
+/// print come out the light grey they look like from afar, as in Windows' own thumbnails, not
+/// the dark bars plain averaging makes of a page full of text. Never enlarged.
+pub fn shrink_as_light(thumb: Thumbnail, max_side: u32) -> Thumbnail {
+    if thumb.width <= max_side && thumb.height <= max_side {
+        return thumb;
+    }
+    let to_linear: Vec<f32> = (0..=255u8)
+        .map(|v| {
+            let c = f32::from(v) / 255.;
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        })
+        .collect();
+    let linear: Vec<f32> = thumb
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            [
+                to_linear[usize::from(p[0])],
+                to_linear[usize::from(p[1])],
+                to_linear[usize::from(p[2])],
+                f32::from(p[3]) / 255.,
+            ]
+        })
+        .collect();
+    let Some(image) = image::Rgba32FImage::from_raw(thumb.width, thumb.height, linear) else {
+        return shrink(thumb, max_side);
+    };
+    let small = fit(DynamicImage::ImageRgba32F(image), max_side).into_rgba32f();
+    let to_srgb = |c: f32| {
+        let c = c.clamp(0., 1.);
+        let v = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1. / 2.4) - 0.055
+        };
+        (v * 255.).round() as u8
+    };
+    let rgba = small
+        .pixels()
+        .flat_map(|p| {
+            [
+                to_srgb(p[0]),
+                to_srgb(p[1]),
+                to_srgb(p[2]),
+                (p[3].clamp(0., 1.) * 255.).round() as u8,
+            ]
+        })
+        .collect();
+    Thumbnail {
+        width: small.width(),
+        height: small.height(),
+        rgba,
+    }
+}
+
 /// `image` shrunk to fit in `max_side` × `max_side`; never enlarged.
 fn fit(image: DynamicImage, max_side: u32) -> DynamicImage {
     // thumbnail() uses a faster downscaler than resize(), better for many thumbnails.
@@ -665,6 +728,32 @@ mod tests {
         let mut out = Cursor::new(Vec::new());
         img.write_to(&mut out, ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn small_print_shrinks_to_light_grey() {
+        // A page of 1 px black lines with 3 px of white between (a quarter dark): plain
+        // averaging gives 191, as light adds up it is about 225, as Windows shows such a page.
+        let (w, h) = (60u32, 80u32);
+        let mut rgba = Vec::new();
+        for y in 0..h {
+            for _ in 0..w {
+                let v = if y % 4 == 0 { 0 } else { 255 };
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let page = Thumbnail {
+            width: w,
+            height: h,
+            rgba,
+        };
+        let plain = shrink(page.clone(), 20);
+        let light = shrink_as_light(page, 20);
+        assert_eq!((light.width, light.height), (15, 20));
+        let mid = |t: &Thumbnail| t.rgba[(10 * t.width as usize + 7) * 4];
+        assert!(mid(&plain) < 200, "plain {}", mid(&plain));
+        assert!(mid(&light) > 215, "as light {}", mid(&light));
+        assert_eq!(light.rgba[3], 255);
     }
 
     #[test]
