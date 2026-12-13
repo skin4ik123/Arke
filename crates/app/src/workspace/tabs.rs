@@ -262,6 +262,12 @@ impl Workspace {
         if ix < self.tabs.len() {
             if ix != self.active {
                 self.opener_run = None;
+                // The tab's contents arrive from its side: a tab to the right from the right.
+                let far = crate::motion::ARRIVE * 0.6;
+                let from = if ix > self.active { far } else { -far };
+                self.tabs[ix]
+                    .view()
+                    .update(cx, |view, cx| view.arrive_from((from, 0.), cx));
             }
             self.active = ix;
             self.focus_active(window, cx);

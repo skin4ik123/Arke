@@ -72,6 +72,14 @@ impl Explorer {
 
     /// Sends a navigation request and returns immediately. The switch happens when the first result
     /// arrives.
+    /// The list's contents arrive from (`dx`, `dy`) now, as a folder gone to does: a tab
+    /// switched to.
+    pub(crate) fn arrive_from(&mut self, from: (f32, f32), cx: &mut Context<Self>) {
+        self.arrival_from = from;
+        self.arrival.fire();
+        cx.notify();
+    }
+
     pub(crate) fn navigate(&mut self, path: PathBuf, kind: NavKind, cx: &mut Context<Self>) {
         self.navigate_selecting(path, kind, None, cx);
     }
