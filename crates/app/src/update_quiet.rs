@@ -541,6 +541,9 @@ pub(crate) fn quit_noted() -> bool {
 /// Notes why Arke is about to quit.
 pub(crate) fn note_quit(reason: QuitReason) {
     QUIT_REASON.store(reason as u8, Ordering::Relaxed);
+    // Until this process is gone (its desktop putting icons back takes seconds), a background start
+    // waits for it rather than hand over to it and be gone with it.
+    crate::platform::sys::mark_quitting();
 }
 
 /// The download to put in place when Arke quits.

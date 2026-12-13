@@ -1,6 +1,6 @@
 ﻿; Prostor's installer (from Arke's) (Inno Setup 6.7.4 or later; 6.6 brought dark mode).
 ;
-;   iscc /DAppVersion=0.1.16 /DArch=x64 /DSourceExe=..\prostor.exe /O..\dist installer\prostor.iss
+;   iscc /DAppVersion=0.1.17 /DArch=x64 /DSourceExe=..\prostor.exe /O..\dist installer\prostor.iss
 ;
 ; `cargo xtask build` runs this when Inno Setup is installed. It installs for the current user by
 ; default (%LOCALAPPDATA%\Programs\Prostor, no administrator approval); the first dialog also offers
@@ -207,7 +207,8 @@ begin
   begin
     { Whether it runs, asked before it quits (find exits with 0 when the name is listed). }
     WasRunning := Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq prostor.exe" /NH | find /I "prostor.exe"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
-    { Returns once Arke is gone (up to 10 s); whatever is left is closed by Windows. }
+    { Returns once Arke is gone (up to 30 s: its desktop puts the icons back first); whatever is
+      left is closed by Windows. }
     Exec(ExpandConstant('{app}\prostor.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
 end;

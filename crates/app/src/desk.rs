@@ -285,19 +285,32 @@ pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
         let Some(now) = shell_desk::layout() else {
             return;
         };
+        // The shell sets an icon on its own grid, a few pixels off the point asked when it is
+        // aligning them: within a quarter of a cell the icon is in its place. Asked again it would
+        // only be set the same way, a pass of seconds each time.
+        let slack = (now.spacing.0 / 4).max(4).max(now.spacing.1 / 4);
+        let mut worst = 0;
         let moved: Vec<(String, (i32, i32))> = before
             .iter()
             .filter(|(parsing, at)| {
                 now.items
                     .iter()
-                    .any(|item| &item.parsing == parsing && item.at != *at)
+                    .filter(|item| &item.parsing == parsing)
+                    .any(|item| {
+                        let off = (item.at.0 - at.0).abs().max((item.at.1 - at.1).abs());
+                        worst = worst.max(off);
+                        off > slack
+                    })
             })
             .cloned()
             .collect();
         if moved.is_empty() {
             return;
         }
-        log::info!("desktop: {} icons put back where they were", moved.len());
+        log::info!(
+            "desktop: {} icons put back where they were (up to {worst} px off, {slack} px is in place)",
+            moved.len()
+        );
         shell_desk::place_items(&moved);
     }
 }

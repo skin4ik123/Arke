@@ -36,14 +36,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::Entry;
 use arke_core::filetype::{
-    FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail,
-    can_device_thumbnail, can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail,
-    can_pdf_thumbnail, can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file,
-    maybe_transport_stream, shows_type_icon, sniffed_kind, wants_system_icon,
+    FileKind, can_audio_thumbnail, can_design_thumbnail, can_device_thumbnail,
+    can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail, can_pdf_thumbnail,
+    can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file, maybe_transport_stream,
+    shows_type_icon, sniffed_kind, wants_system_icon,
 };
 use arke_core::loader::Loader;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
-use arke_core::thumbs::{SOURCE_SIZES, THUMBNAIL_SIZE, Thumbnail, decode_thumbnail};
+use arke_core::thumbs::{
+    SOURCE_SIZES, THUMBNAIL_SIZE, Thumbnail, decode_thumbnail, picture_thumbnail,
+};
 use gpui::{
     App, AppContext, Context, Entity, EntityId, Global, RenderImage, Subscription, Task, WindowId,
 };
@@ -675,10 +677,9 @@ fn folder_pictures(fs: &dyn arke_core::Fs, dir: &Path, px: u32) -> Option<Thumbn
             size: entry.size,
             px,
         };
+        // A big JPEG's EXIF preview when it is big enough, read with the file's first bytes alone.
         let photo = thumb_cache().load(&key, || {
-            fs.read(&path, MAX_THUMBNAIL_SOURCE)
-                .ok()
-                .and_then(|bytes| decode_thumbnail(&bytes, px.max(1)).ok())
+            picture_thumbnail(fs, &path, px.max(1), None).ok()?.ok()
         });
         photos.extend(photo);
     }
@@ -908,9 +909,13 @@ impl MediaStore {
                     None if raw => {
                         arke_core::thumbs::raw_thumbnail(fs.as_ref(), &key.path, key.px.max(1))
                     }
+                    // A picture: a big JPEG's EXIF preview when it is big enough, read alone
+                    // (128 KB instead of the whole photo, which a hard disk feels); otherwise the
+                    // whole file.
                     None => {
-                        let bytes = fs.read(&key.path, MAX_THUMBNAIL_SOURCE).ok()?;
-                        let thumb = decode_thumbnail(&bytes, key.px.max(1)).ok();
+                        let thumb = picture_thumbnail(fs.as_ref(), &key.path, key.px.max(1), None)
+                            .ok()?
+                            .ok();
                         if thumb.is_none() {
                             // Too big to decode here (#824), or a kind of file the decoder doesn't
                             // know (#751): asked of Windows from now on.

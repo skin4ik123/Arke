@@ -342,7 +342,9 @@ fn app_main(mut args: Args) {
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
-        match instance::quit_resident_of(&exe, Duration::from_secs(10)) {
+        // Its desktop puts the icons back before it goes (a few seconds): killed by the installer
+        // before that, they would stay where Windows moved them.
+        match instance::quit_resident_of(&exe, Duration::from_secs(30)) {
             instance::Quit::Gone => log::info!("--quit: resident Arke gone"),
             instance::Quit::StillRunning => log::info!("--quit: resident Arke still running"),
             instance::Quit::OtherCopy(other) => log::info!(
@@ -388,7 +390,7 @@ fn app_main(mut args: Args) {
         // Background launch: if a resident process exists we're not needed; otherwise become
         // resident without a window. Started by COM, the folders come through the class.
         // Elevated, there is nothing to do (see above).
-        match instance::listen() {
+        match instance::listen().or_else(|| take_over_from_quitting(args.embedding)) {
             Some(_) if elevated => return,
             Some(listener) => Some(listener),
             None if args.embedding => {
@@ -669,4 +671,25 @@ fn app_main(mut args: Args) {
             cx.activate(true);
         }
     });
+}
+
+/// A background start finding the resident Prostor quitting (its desktop puts the icons back for a
+/// few seconds, an update's restart comes meanwhile): waits for it to go, then takes its place.
+/// Handed over to it, the start would be gone with it. `None` when none is quitting, or it is
+/// still there after a minute.
+fn take_over_from_quitting(embedding: bool) -> Option<instance::Listener> {
+    if embedding || !platform::sys::another_is_quitting() {
+        return None;
+    }
+    log::info!("background start: the resident Prostor is quitting, waiting for it to go");
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(250));
+        if let Some(listener) = instance::listen() {
+            log::info!("background start: the quitting Prostor is gone, resident now");
+            return Some(listener);
+        }
+    }
+    log::warn!("background start: the quitting Prostor is still there after a minute");
+    None
 }

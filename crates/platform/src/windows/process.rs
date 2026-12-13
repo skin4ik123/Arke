@@ -523,3 +523,34 @@ pub fn set_thread_background_priority() -> Result<(), impl std::fmt::Display> {
     // SAFETY: `thread` is this thread's pseudo handle.
     unsafe { SetThreadPriority(thread, THREAD_MODE_BACKGROUND_BEGIN) }
 }
+
+/// The event a quitting Prostor holds until its process is gone, in this session.
+fn quitting_name() -> windows::core::HSTRING {
+    windows::core::HSTRING::from(format!(r"Local\{}.quitting", arke_core::product::PIPE))
+}
+
+/// Marks this process as quitting until it ends (the handle goes with the process): a background
+/// start meanwhile waits for it to go instead of handing over to it ([`another_is_quitting`]).
+pub fn mark_quitting() {
+    use windows::Win32::System::Threading::CreateEventW;
+    // SAFETY: plain call with a NUL-terminated name. The handle is left open on purpose: Windows
+    // closes it when the process ends, which is what the mark is about.
+    if let Ok(handle) = unsafe { CreateEventW(None, true, false, &quitting_name()) } {
+        let _ = handle;
+    }
+}
+
+/// Whether another Prostor of this session is quitting ([`mark_quitting`]).
+pub fn another_is_quitting() -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
+    // SAFETY: plain call with a NUL-terminated name; the handle opened is closed right away.
+    match unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &quitting_name()) } {
+        Ok(handle) => {
+            // SAFETY: the handle was just opened for us.
+            let _ = unsafe { CloseHandle(handle) };
+            true
+        }
+        Err(_) => false,
+    }
+}
