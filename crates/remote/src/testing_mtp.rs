@@ -43,6 +43,21 @@ impl Node {
         Some(node)
     }
 
+    /// The folder at `path`, to change.
+    fn folder_mut(&mut self, path: &[&str]) -> RemoteResult<&mut BTreeMap<String, Self>> {
+        let mut node = self;
+        for name in path {
+            match node {
+                Self::Folder(items) => node = items.get_mut(*name).ok_or(RemoteError::NotFound)?,
+                Self::File(_) => return Err(RemoteError::NotFound),
+            }
+        }
+        match node {
+            Self::Folder(items) => Ok(items),
+            Self::File(_) => Err(RemoteError::Server("not a folder".into())),
+        }
+    }
+
     fn object(name: &str, node: &Self) -> Object {
         Object {
             name: name.to_owned(),
@@ -102,6 +117,36 @@ impl FakeDevices {
         }
         f(&root)
     }
+
+    /// Puts `node` at `path` on the device `key` (`replace`: over what is there).
+    fn put(&self, key: &str, path: &str, node: Node, replace: bool) -> RemoteResult<()> {
+        self.change(key, |root| {
+            let names = segments(path);
+            let (name, parent) = names.split_last().ok_or(RemoteError::ReadOnly)?;
+            let folder = root.folder_mut(parent)?;
+            if folder.contains_key(*name) && !replace {
+                return Err(RemoteError::Exists);
+            }
+            folder.insert((*name).to_owned(), node);
+            Ok(())
+        })
+    }
+
+    /// Runs `f` on the files of the device `key`, to change them.
+    fn change<T>(
+        &self,
+        key: &str,
+        f: impl FnOnce(&mut Node) -> RemoteResult<T>,
+    ) -> RemoteResult<T> {
+        let mut devices = self.devices.lock();
+        let result = match devices.iter_mut().find(|(d, _, _)| d.key == key) {
+            None => Err(RemoteError::DeviceGone),
+            Some((_, _, true)) => Err(RemoteError::Locked),
+            Some((_, root, false)) => f(root),
+        };
+        drop(devices);
+        result
+    }
 }
 
 impl Portable for FakeDevices {
@@ -154,6 +199,69 @@ impl Portable for FakeDevices {
             sink.add_bytes(chunk.len() as u64);
         }
         Ok(n as u64)
+    }
+
+    fn mkdir(&self, device: &str, path: &str) -> RemoteResult<()> {
+        self.put(device, path, Node::Folder(BTreeMap::new()), false)
+    }
+
+    fn write(
+        &self,
+        device: &str,
+        path: &str,
+        reader: &mut dyn std::io::Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        let mut bytes = Vec::new();
+        let mut chunk = [0u8; 4];
+        loop {
+            if sink.cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            let n = reader.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+            sink.add_bytes(n as u64);
+        }
+        if bytes.len() as u64 != len {
+            return Err(RemoteError::Server("short file".into()));
+        }
+        self.put(device, path, Node::File(bytes), false)
+    }
+
+    fn rename(&self, device: &str, from: &str, to: &str) -> RemoteResult<()> {
+        self.change(device, |root| {
+            let (from_names, to_names) = (segments(from), segments(to));
+            let (Some((name, parent)), Some((new_name, new_parent))) =
+                (from_names.split_last(), to_names.split_last())
+            else {
+                return Err(RemoteError::ReadOnly);
+            };
+            if root.folder_mut(new_parent)?.contains_key(*new_name) {
+                return Err(RemoteError::Exists);
+            }
+            let node = root
+                .folder_mut(parent)?
+                .remove(*name)
+                .ok_or(RemoteError::NotFound)?;
+            root.folder_mut(new_parent)?
+                .insert((*new_name).to_owned(), node);
+            Ok(())
+        })
+    }
+
+    fn delete(&self, device: &str, path: &str) -> RemoteResult<()> {
+        self.change(device, |root| {
+            let names = segments(path);
+            let (name, parent) = names.split_last().ok_or(RemoteError::ReadOnly)?;
+            root.folder_mut(parent)?
+                .remove(*name)
+                .map(|_| ())
+                .ok_or(RemoteError::NotFound)
+        })
     }
 }
 
@@ -266,38 +374,41 @@ mod tests {
         assert_eq!(names, ["ok.txt"]);
     }
 
-    /// Nothing on the phone changes in this version.
+    /// Files and folders are copied onto the phone, renamed and moved on it, deleted from it.
     #[test]
-    fn nothing_on_a_phone_is_changed() {
+    fn a_phone_takes_copies_and_deletions() {
         let (_, remotes) = phone();
         let dcim = url("mtp://pixel-7-3fa2c1/Internal shared storage/DCIM");
+        remotes.mkdir(&dcim.join("Trip")).unwrap();
+        let note = dcim.join("Trip").join("note.txt");
+        let mut text: &[u8] = b"hold 3 clean";
+        remotes
+            .upload_file(Path::new("note.txt"), &note, &mut text, 12, &NoProgress)
+            .unwrap();
+        assert_eq!(remotes.stat(&note).unwrap().size, 12);
+        // A name taken isn't written over.
+        let mut again: &[u8] = b"x";
+        assert!(
+            remotes
+                .upload_file(Path::new("note.txt"), &note, &mut again, 1, &NoProgress)
+                .is_err()
+        );
+        remotes.create_empty(&dcim.join("empty.txt")).unwrap();
         let photo = dcim.join("IMG_0001.jpg");
+        // Renamed in its folder, then moved to another one.
+        let renamed = dcim.join("Trip").join("hold 3.txt");
+        remotes.rename(&note, &renamed).unwrap();
+        let moved = dcim.join("hold 3.txt");
+        remotes.rename(&renamed, &moved).unwrap();
+        assert_eq!(remotes.stat(&moved).unwrap().size, 12);
+        assert!(remotes.stat(&renamed).is_err());
+        // Never over an item.
         assert!(matches!(
-            remotes.mkdir(&dcim.join("new")),
-            Err(RemoteError::ReadOnly)
+            remotes.rename(&moved, &dcim.join("empty.txt")),
+            Err(RemoteError::Exists)
         ));
-        assert!(matches!(
-            remotes.delete(&photo, &NoProgress),
-            Err(RemoteError::ReadOnly)
-        ));
-        assert!(matches!(
-            remotes.rename(&photo, &dcim.join("b.jpg")),
-            Err(RemoteError::ReadOnly)
-        ));
-        assert!(matches!(
-            remotes.upload_file(
-                Path::new("a"),
-                &dcim.join("a"),
-                &mut std::io::empty(),
-                0,
-                &NoProgress
-            ),
-            Err(RemoteError::ReadOnly)
-        ));
-        assert!(matches!(
-            remotes.create_empty(&dcim.join("a")),
-            Err(RemoteError::ReadOnly)
-        ));
+        remotes.delete(&photo, &NoProgress).unwrap();
+        assert!(remotes.stat(&photo).is_err());
     }
 
     /// A locked phone and a pulled cable say what happened.

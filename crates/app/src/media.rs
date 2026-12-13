@@ -344,7 +344,19 @@ impl MediaKey {
                 px,
             });
         }
-        if shows_type_icon(entry)
+        // A file with a picture of its own (a photo, a video, a PDF's page, an album's cover)
+        // shows it where thumbnails are shown, Windows' type icons or not, as in File Explorer;
+        // its type's icon where they aren't, or once it turns out to have none.
+        let own_picture = thumbnail_px.is_some()
+            && (can_thumbnail(entry)
+                || can_pdf_thumbnail(entry)
+                || can_video_thumbnail(entry)
+                || can_audio_thumbnail(entry)
+                || can_office_thumbnail(entry)
+                || can_oversized_thumbnail(entry))
+            && !has_no_preview(&path, entry);
+        if !own_picture
+            && shows_type_icon(entry)
             && !entry.is_cloud_placeholder()
             && icon_is_per_file(entry.extension())
         {
@@ -358,7 +370,7 @@ impl MediaKey {
                 px: 0,
             });
         }
-        if let Some(key) = Self::type_icon(entry) {
+        if !own_picture && let Some(key) = Self::type_icon(entry) {
             return Some(key);
         }
         let (kind, px) = if wants_system_icon(entry) {

@@ -187,16 +187,27 @@ remote.cert:
   fr: "Le certificat du serveur n'est pas approuvé"
   ko: "서버의 인증서를 신뢰할 수 없습니다"
 remote.read_only:
-  en: Arke can only read from phones for now
-  zh-TW: Arke 目前只能讀取手機上的檔案
-  zh-CN: Arke 目前只能读取手机上的文件
-  de: Arke kann von Telefonen vorerst nur lesen
-  es: Por ahora Arke solo puede leer de los teléfonos
-  pt-BR: Por enquanto o Arke só consegue ler de celulares
-  ja: 現在、Arke はスマートフォンからの読み取りにのみ対応しています
-  ru: "Пока Arke может только читать данные с телефонов"
-  fr: "Arke ne peut que lire depuis les téléphones pour l'instant"
-  ko: "현재 Arke는 휴대폰에서 읽기만 지원합니다"
+  en: This can't be done on a phone yet
+  zh-TW: 這項操作目前還不能在手機上進行
+  zh-CN: 目前还不能在手机上进行此操作
+  de: Das geht auf einem Telefon noch nicht
+  es: Esto aún no se puede hacer en un teléfono
+  pt-BR: Isso ainda não pode ser feito em um celular
+  ja: この操作はまだスマートフォン上ではできません
+  ru: "Это пока нельзя сделать на телефоне"
+  fr: "Cette opération n'est pas encore possible sur un téléphone"
+  ko: "이 작업은 아직 휴대폰에서 할 수 없습니다"
+remote.iphone_read_only:
+  en: An iPhone only gives its photos over the cable; files go onto it through Apple's app (Apple Devices or iTunes)
+  zh-TW: iPhone 透過傳輸線只提供照片；要把檔案放進 iPhone，請使用 Apple 的 App（Apple 裝置或 iTunes）
+  zh-CN: iPhone 通过数据线只提供照片；要把文件放进 iPhone，请使用 Apple 的应用（Apple 设备或 iTunes）
+  de: Ein iPhone gibt über das Kabel nur seine Fotos heraus; Dateien kommen über Apples App (Apple-Geräte oder iTunes) darauf
+  es: Un iPhone solo entrega sus fotos por el cable; los archivos se pasan a él con la app de Apple (Dispositivos Apple o iTunes)
+  pt-BR: Um iPhone só entrega as fotos pelo cabo; arquivos vão para ele pelo app da Apple (Dispositivos Apple ou iTunes)
+  ja: iPhone はケーブル経由では写真しか渡しません。ファイルを入れるには Apple のアプリ（Apple デバイスまたは iTunes）を使います
+  ru: "iPhone по кабелю отдаёт только свои фото; файлы на него передаются через приложение Apple («Устройства Apple» или iTunes)"
+  fr: "Un iPhone ne donne que ses photos par le câble ; les fichiers s'y mettent avec l'app d'Apple (Appareils Apple ou iTunes)"
+  ko: "iPhone은 케이블로 사진만 내보냅니다. 파일은 Apple 앱(Apple 기기 또는 iTunes)으로 넣습니다"
 remote.locked:
   en: The phone denied access. Unlock it and choose File transfer on it
   zh-TW: 手機拒絕存取。請解鎖手機，並在手機上選擇「檔案傳輸」

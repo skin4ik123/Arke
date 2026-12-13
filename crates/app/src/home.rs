@@ -933,7 +933,7 @@ impl HomePage {
                 .items_center()
                 .gap(theme::s_12())
                 .when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
-                .cursor_pointer()
+                .when(crate::prefs::single_click(), gpui::Styled::cursor_pointer)
                 .when(self.selected_recent.as_ref() == Some(&file.path), |d| {
                     d.bg(theme::selection())
                 })
@@ -1158,7 +1158,7 @@ impl HomePage {
             .bg(card_bg(selected))
             .border_1()
             .border_color(theme::line())
-            .cursor_pointer()
+            .when(crate::prefs::single_click(), gpui::Styled::cursor_pointer)
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
             .child(match self.favorite_images.get(path) {
                 // The folder's own icon from its desktop.ini, in its own colors.
@@ -1325,7 +1325,7 @@ impl HomePage {
             .bg(card_bg(selected))
             .border_1()
             .border_color(theme::line())
-            .cursor_pointer()
+            .when(crate::prefs::single_click(), gpui::Styled::cursor_pointer)
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
             .child(crate::assets::tinted(
                 icon,

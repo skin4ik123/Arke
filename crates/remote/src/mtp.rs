@@ -6,9 +6,13 @@
 //! keeps the ids it has seen by path, so a path resolves without listing every folder above it
 //! each time.
 //!
-//! This first version only reads: browsing, copying to the PC, opening a file (downloaded to the
-//! cache first, like any remote file). Nothing on the phone is changed ([`RemoteError::ReadOnly`]),
-//! so a mistake here can't cost anyone their photos.
+//! Browsing, copying to the PC and opening a file (downloaded to the cache first, like any remote
+//! file); copying to the phone: new folders, files written whole (one that fails or is cancelled
+//! is taken back, so no half file is left); renaming and moving on the phone; deleting (the
+//! "Replace" of a copy, a move off the phone, Delete after the confirmation remote places ask
+//! for: there is no recycle bin on a phone). The phone's storages themselves stay as they are
+//! ([`RemoteError::ReadOnly`]); an iPhone takes no changes over the cable at all
+//! ([`RemoteError::IphoneReadOnly`]).
 //!
 //! MTP does one thing at a time and is slow; a phone with its screen locked refuses access
 //! ([`RemoteError::Locked`]), and an Android phone shares its files only in "File transfer" mode.
@@ -85,6 +89,34 @@ pub trait Portable: Send + Sync {
         max: u64,
         sink: &dyn TransferSink,
     ) -> RemoteResult<u64>;
+    /// Creates the folder at `path`.
+    fn mkdir(&self, device: &str, path: &str) -> RemoteResult<()> {
+        let _ = (device, path);
+        Err(RemoteError::ReadOnly)
+    }
+    /// Writes the `len` bytes `reader` gives as the new file at `path`, reporting to `sink`. A
+    /// file that fails or is cancelled is taken back: none is left half written.
+    fn write(
+        &self,
+        device: &str,
+        path: &str,
+        reader: &mut dyn std::io::Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        let _ = (device, path, reader, len, sink);
+        Err(RemoteError::ReadOnly)
+    }
+    /// Deletes the file or folder at `path`, a folder with everything in it.
+    fn delete(&self, device: &str, path: &str) -> RemoteResult<()> {
+        let _ = (device, path);
+        Err(RemoteError::ReadOnly)
+    }
+    /// Renames or moves the item at `from` to `to` on the same device; never over an item.
+    fn rename(&self, device: &str, from: &str, to: &str) -> RemoteResult<()> {
+        let _ = (device, from, to);
+        Err(RemoteError::ReadOnly)
+    }
 }
 
 /// No devices (other platforms; tests that don't need any).

@@ -360,7 +360,7 @@ impl Remotes {
     /// Creates a folder.
     pub fn mkdir(&self, url: &RemoteUrl) -> RemoteResult<()> {
         if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            return self.portable.mkdir(&url.host, &url.path);
         }
         if url.scheme.is_dav() {
             return self.dav(url).mkdir(&url.path);
@@ -374,9 +374,6 @@ impl Remotes {
 
     /// Creates an empty file; fails if the name is taken.
     pub fn create_empty(&self, url: &RemoteUrl) -> RemoteResult<()> {
-        if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
-        }
         if self.stat(url).is_ok() {
             return Err(RemoteError::Exists);
         }
@@ -386,7 +383,11 @@ impl Remotes {
     /// Renames or moves on the same server; never replaces an existing item.
     pub fn rename(&self, from: &RemoteUrl, to: &RemoteUrl) -> RemoteResult<()> {
         if from.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            // One phone to another is a copy, not a rename.
+            if to.host != from.host || !to.scheme.is_mtp() {
+                return Err(RemoteError::ReadOnly);
+            }
+            return self.portable.rename(&from.host, &from.path, &to.path);
         }
         if from.scheme.is_dav() {
             let is_dir = self.stat(from)?.is_dir_like();
@@ -403,7 +404,7 @@ impl Remotes {
     /// server: the caller must have confirmed.
     pub fn delete(&self, url: &RemoteUrl, sink: &dyn TransferSink) -> RemoteResult<()> {
         if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            return self.portable.delete(&url.host, &url.path);
         }
         let entry = self.stat(url)?;
         if url.scheme.is_dav() {
@@ -537,7 +538,7 @@ impl Remotes {
     ) -> RemoteResult<()> {
         let _ = source;
         if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            return self.portable.write(&url.host, &url.path, reader, len, sink);
         }
         if url.scheme.is_dav() {
             let mut last = 0u64;
