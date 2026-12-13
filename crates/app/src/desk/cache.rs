@@ -17,8 +17,9 @@ use arke_core::thumbs::Thumbnail;
 use crate::platform::desk::{DeskItem, DeskLayout, ItemKind};
 
 const MAGIC: &[u8; 8] = b"ARKEDESK";
-/// 2: pictures, videos and PDFs show their content (a cache of 1 holds their icons).
-const VERSION: u32 = 2;
+/// 2: pictures, videos and PDFs show their content (a cache of 1 holds their icons). 3: PDF
+/// pages drawn lighter (0.1.10): the pictures kept of them are made again.
+const VERSION: u32 = 3;
 
 /// The most a cached icon may hold, so a damaged file can't ask for a huge buffer.
 const MAX_ICON_BYTES: u32 = 1024 * 1024;

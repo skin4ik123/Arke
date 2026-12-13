@@ -519,10 +519,19 @@ impl MediaKey {
             path: self.path.clone(),
             modified: self.modified,
             size: self.size,
-            px: self.px,
+            // PDF pages are drawn lighter since 0.1.10: their key changed with it, so the ones
+            // kept on disk from before are made again (a size no thumbnail has).
+            px: if self.kind == MediaKind::Pdf {
+                self.px | PDF_PAGES_V2
+            } else {
+                self.px
+            },
         }
     }
 }
+
+/// Marks the keys of PDF pages drawn the 0.1.10 way ([`MediaKey::thumb_key`]).
+const PDF_PAGES_V2: u32 = 1 << 30;
 
 enum MediaEvent {
     Loaded(MediaKey, Option<Thumbnail>),
