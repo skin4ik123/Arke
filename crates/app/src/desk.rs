@@ -525,6 +525,17 @@ fn prostor_target(parsing: &str, kind: shell_desk::ItemKind) -> Option<Target> {
     }
 }
 
+/// Asks the resident Prostor to show the picture at `path` in its viewer, stepping through
+/// `pictures`; whether it took it (else Windows opens it).
+fn open_photo_in_prostor(path: &Path, pictures: &[PathBuf]) -> bool {
+    use crate::instance::{CLIENT_TIMEOUT, Request, SendOutcome, send};
+    let request = Request::Photo {
+        path: path.to_path_buf(),
+        order: pictures.to_vec(),
+    };
+    send(&request, CLIENT_TIMEOUT) == SendOutcome::Delivered
+}
+
 /// Asks the resident Prostor to show `target`; whether it took it.
 fn open_in_prostor(target: Target) -> bool {
     use crate::instance::{CLIENT_TIMEOUT, OpenRequest, Page, Request, SendOutcome, send};
@@ -1798,11 +1809,21 @@ impl Desk {
         if chosen.is_empty() {
             return;
         }
+        // The desktop's pictures in its order, for the photo viewer to step through.
+        let pictures: Vec<PathBuf> = order
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| crate::photos::opens(p) && !p.starts_with("::"))
+            .collect();
         // The window that opens comes forward: this process had the click.
         shell_desk::let_others_forward();
         cx.background_executor()
             .spawn(async move {
                 for (parsing, kind) in chosen {
+                    let path = PathBuf::from(&parsing);
+                    if crate::photos::opens(&path) && open_photo_in_prostor(&path, &pictures) {
+                        continue;
+                    }
                     let shown = prostor_target(&parsing, kind).is_some_and(open_in_prostor);
                     if !shown && !shell_desk::open(&parsing) {
                         log::warn!("desktop: couldn't open an item");

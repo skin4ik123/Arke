@@ -85,6 +85,12 @@ pub(crate) enum Request {
     Launcher,
     /// The taskbar's menu: Prostor's settings, in the window used last or a new one.
     Settings,
+    /// A picture opened on Prostor's desktop: the photo viewer, stepping through `order` (the
+    /// desktop's pictures, `path` among them).
+    Photo {
+        path: PathBuf,
+        order: Vec<PathBuf>,
+    },
 }
 
 /// The status byte that answers [`Request::Quit`] when file operations are running: Arke quits
@@ -132,6 +138,19 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
         Request::Api(json) => {
             push_field(&mut w, &utf16("api"));
             push_field(&mut w, &utf16(json));
+        }
+        Request::Photo { path, order } => {
+            push_field(&mut w, &utf16("photo"));
+            push_field(
+                &mut w,
+                &crate::platform::sys::os_str_to_wide(path.as_os_str()),
+            );
+            for item in order {
+                push_field(
+                    &mut w,
+                    &crate::platform::sys::os_str_to_wide(item.as_os_str()),
+                );
+            }
         }
         Request::Select { folder, items } => {
             push_field(&mut w, &utf16("select"));
@@ -221,6 +240,11 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
                 page,
                 new_window,
             }))
+        }
+        "photo" => {
+            let path = as_path(fields.next()?)?;
+            let order: Vec<PathBuf> = fields.filter_map(as_path).collect();
+            Some(Request::Photo { path, order })
         }
         "select" => {
             let folder = as_path(fields.next()?)?;
@@ -381,6 +405,19 @@ mod tests {
             items: Vec::new(),
         };
         assert_eq!(decode(&encode(&none)), Some(none));
+    }
+
+    /// A picture from Prostor's desktop and the desktop's pictures around it reach the viewer.
+    #[test]
+    fn photo_requests_round_trip() {
+        let req = Request::Photo {
+            path: PathBuf::from(r"C:\Users\me\Desktop\b c.jpg"),
+            order: vec![
+                PathBuf::from(r"C:\Users\me\Desktop\a.png"),
+                PathBuf::from(r"C:\Users\me\Desktop\b c.jpg"),
+            ],
+        };
+        assert_eq!(decode(&encode(&req)), Some(req));
     }
 
     #[test]
