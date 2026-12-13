@@ -1222,6 +1222,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "the launcher's window, to close it when Start is pressed again; never drawn",
     ),
     (
+        "op_window.rs State",
+        "the progress window's handle and the jobs it was closed on; never drawn",
+    ),
+    (
         "launcher.rs LeftOnClick",
         "when the launcher last went on a click elsewhere, so Start's own click closes it; \
          never drawn",

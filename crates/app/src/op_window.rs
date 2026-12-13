@@ -305,11 +305,11 @@ impl OpWindow {
                         .into_div()
                         .flex_none()
                         .when(!stopping, |d| {
-                            d.on_click(move |_, _, cx| {
+                            d.on_click(move |_, _, _| {
                                 progress.cancel.store(true, Ordering::Relaxed);
-                                // A queued job leaves the line right away.
+                                // A queued job leaves the line right away; the window shows
+                                // the job stopping at its next look.
                                 crate::op_queue::wake();
-                                cx.refresh_windows();
                             })
                         }),
                     ),
