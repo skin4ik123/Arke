@@ -10,6 +10,7 @@
 //! gives them, so everything Windows has stays reachable.
 
 mod groups;
+mod overview;
 mod state;
 
 use std::cell::RefCell;
@@ -31,8 +32,8 @@ use crate::assets::Icon;
 use crate::components::menu_row::MenuRow;
 use crate::instance::Request;
 use crate::platform::desk::{
-    self as shell_desk, ClockFace, DeskChange, Edge, Half, Medium, Panel, Reach, Screen, Status,
-    Strip, TrayClick, TrayIconId,
+    self as shell_desk, ClockFace, DeskChange, Edge, Half, Medium, Panel, Reach, Screen, StartKey,
+    Status, Strip, TrayClick, TrayIconId,
 };
 use crate::platform::types::WindowRef;
 use crate::settings::TaskbarEdge;
@@ -115,6 +116,8 @@ pub(super) struct Taskbars {
     bars: Vec<(isize, WindowHandle<Bar>)>,
     /// Windows' taskbar is hidden (its state written down first).
     native_hidden: bool,
+    /// The overview of the windows (Win+Tab), while it is open or closing.
+    overview: Option<overview::Open>,
 }
 
 /// The taskbars, shared with what follows the desktop's changes.
@@ -127,6 +130,7 @@ pub(super) fn start(cx: &mut App) -> Shared {
         tasks,
         bars: Vec::new(),
         native_hidden: false,
+        overview: None,
     }));
     // Where the desktop's icons are before Windows' taskbar gives its strip up and Prostor's
     // takes one: the change of the work area between can move icons, all of them on some PCs, and
@@ -154,11 +158,20 @@ pub(super) fn start(cx: &mut App) -> Shared {
     let icons = shell_desk::host_tray();
     let tasks = shared.borrow().tasks.clone();
     tasks.update(cx, |tasks, cx| tasks.follow_tray(icons, cx));
-    // The Windows key alone opens the launcher, as Start's button does.
+    // The Windows key alone opens the launcher, as Start's button does; Win+Tab the overview of
+    // the windows, instead of Windows' Task View.
     let presses = shell_desk::watch_start_key();
+    let for_keys = Rc::downgrade(&shared);
     cx.spawn(async move |cx| {
-        while presses.recv_async().await.is_ok() {
-            cx.update(|cx| ask_for_launcher(cx));
+        while let Ok(key) = presses.recv_async().await {
+            cx.update(|cx| match key {
+                StartKey::Launcher => ask_for_launcher(cx),
+                StartKey::Overview => {
+                    if let Some(shared) = for_keys.upgrade() {
+                        overview::toggle(&shared, cx);
+                    }
+                }
+            });
         }
     })
     .detach();

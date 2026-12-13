@@ -1468,6 +1468,23 @@ pub fn video_ink() -> Rgba {
 pub fn video_ink_muted() -> Rgba {
     alpha(VIDEO_WHITE, 0.7)
 }
+/// The overview of the windows (Win+Tab) lies over the wallpaper, dimmed by this, as macOS's
+/// Mission Control: in either theme, the windows' pictures are what stands out.
+pub fn overview_dim() -> Rgba {
+    alpha(VIDEO_BLACK, 0.4)
+}
+/// The plate under a window's title in the overview.
+pub fn overview_plate() -> Rgba {
+    alpha(VIDEO_BLACK, 0.55)
+}
+/// A window's title in the overview.
+pub fn overview_ink() -> Rgba {
+    alpha(VIDEO_WHITE, 0.95)
+}
+/// The ring around the window under the pointer (or chosen with the keys) in the overview.
+pub fn overview_ring() -> Rgba {
+    signal()
+}
 /// The seek and volume tracks.
 pub fn video_track() -> Rgba {
     alpha(VIDEO_WHITE, 0.3)

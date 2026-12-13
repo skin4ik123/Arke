@@ -29,12 +29,15 @@ pub(crate) use arke_platform::windows::desk::screens::{
     Half, Screen, keep_bar_on_top, place_bar, pointer_on_taskbar, screen_at_pointer,
     screen_of_window, screens, snap,
 };
-pub(crate) use arke_platform::windows::desk::start_key::{take_start_key, watch_start_key};
+pub(crate) use arke_platform::windows::desk::start_key::{
+    StartKey, take_start_key, watch_start_key,
+};
 pub(crate) use arke_platform::windows::desk::status::{Battery, Medium, Reach, Status, status};
 pub(crate) use arke_platform::windows::desk::tasks::{
-    AppId, Panel, TaskEvent, TaskWindow, app_icon, bring_forward, close, covers_its_screen,
-    describe, foreground, is_minimized, is_model_id, let_others_forward, listed, minimize,
-    open_panel, process_of_window, root_owner, set_buttons, take_foreground, title, watch_windows,
+    AppId, Panel, TaskEvent, TaskWindow, WindowPlace, app_icon, bring_forward, close,
+    covers_its_screen, describe, foreground, is_minimized, is_model_id, let_others_forward, listed,
+    minimize, open_panel, process_of_window, root_owner, set_buttons, take_foreground, title,
+    watch_windows, window_place,
 };
 pub(crate) use arke_platform::windows::desk::tray::{
     TrayClick, TrayIcon, TrayIconId, announce as announce_tray, click as tray_click, host_tray,

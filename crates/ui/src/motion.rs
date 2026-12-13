@@ -74,7 +74,10 @@ pub(crate) const BASE: Duration = Duration::from_millis(240);
 /// A dismissed surface leaving.
 pub const EXIT: Duration = Duration::from_millis(120);
 /// Start's launcher rising from the taskbar.
-pub(crate) const RISE: Duration = Duration::from_millis(260);
+pub(crate) const RISE: Duration = Duration::from_millis(320);
+/// How far Start's launcher rises from (out of the taskbar's side, as Windows 11's Start slides
+/// up from behind the taskbar): far enough to be seen as a rise, not a flicker.
+pub const START_RISE: f32 = 56.;
 /// A one-off highlight fading out.
 pub const FLASH: Duration = Duration::from_millis(1600);
 /// A list row's or tile's hover highlight fading out after the pointer left it (lighting is

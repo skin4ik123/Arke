@@ -244,6 +244,21 @@ fn place(window: &Window, cx: &mut App) {
     shell_desk::place_bar(me, (x, y, x + width, y + height));
 }
 
+/// Where the launcher rises from: out of the taskbar's side.
+fn rise_from(cx: &mut App) -> (f32, f32) {
+    let distance = crate::motion::START_RISE;
+    match crate::settings::SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .taskbar_edge
+    {
+        crate::settings::TaskbarEdge::Bottom => (0., distance),
+        crate::settings::TaskbarEdge::Top => (0., -distance),
+        crate::settings::TaskbarEdge::Left => (-distance, 0.),
+        crate::settings::TaskbarEdge::Right => (distance, 0.),
+    }
+}
+
 /// What the launcher shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
@@ -1763,6 +1778,7 @@ impl Launcher {
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let first = !self.shown;
+        let rise = rise_from(cx);
         if first {
             self.shown = true;
             window.request_animation_frame();
@@ -1854,11 +1870,11 @@ impl Render for Launcher {
             )
             .child(Self::footer(cx))
             .when(first && crate::motion::enabled(), |d| d.opacity(0.))
-            // As Start: it rises a little from the taskbar, fading in.
+            // As Start: it rises out of the taskbar's side, fading in, and lands softly.
             .with_animation(
                 if first { "launcher-first" } else { "launcher-enter" },
                 crate::motion::rise(),
-                |el, t| crate::motion::slide_in(el, t, 0., crate::motion::SLIDE),
+                move |el, t| crate::motion::slide_in(el, t, rise.0, rise.1),
             )
     }
 }

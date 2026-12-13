@@ -337,6 +337,93 @@ fn button_of(window: isize) -> Option<RECT> {
         .map(|(_, rect)| *rect)
 }
 
+/// A rectangle of the screen in physical pixels: left, top, right, bottom.
+pub type Place = (i32, i32, i32, i32);
+
+/// Where a window is on the screen, for the overview of the windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPlace {
+    /// Its whole rectangle, the invisible resize border with it: what a DWM picture of it fills.
+    /// Minimized, where it comes back to.
+    pub whole: Place,
+    /// The part of it that shows (the whole, minimized).
+    pub visible: Place,
+    /// Minimized: its button on Arke's taskbar, `None` when it has none.
+    pub minimized: Option<Option<Place>>,
+}
+
+/// Where `window` is on the screen; `None` when that can't be read (a window gone).
+pub fn window_place(window: WindowRef) -> Option<WindowPlace> {
+    use windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+    };
+    let hwnd = to_hwnd(window);
+    let place = |r: RECT| (r.left, r.top, r.right, r.bottom);
+    // SAFETY: plain Win32 call; a window gone since fails it.
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        let mut placement = WINDOWPLACEMENT {
+            length: u32::try_from(size_of::<WINDOWPLACEMENT>()).unwrap_or(0),
+            ..Default::default()
+        };
+        // SAFETY: `placement` outlives the call, its length set.
+        unsafe { GetWindowPlacement(hwnd, &raw mut placement) }.ok()?;
+        // In workspace coordinates: from the main screen's work area, not the screen's corner.
+        let screens = super::screens::screens();
+        let main = screens.iter().find(|s| s.primary);
+        let (dx, dy) = main.map_or((0, 0), |s| (s.work.0 - s.whole.0, s.work.1 - s.whole.1));
+        let normal = placement.rcNormalPosition;
+        let mut whole = (
+            normal.left + dx,
+            normal.top + dy,
+            normal.right + dx,
+            normal.bottom + dy,
+        );
+        // Maximized before it was minimized: it comes back filling its screen's work area.
+        if placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0 {
+            let (cx, cy) = (
+                i32::midpoint(whole.0, whole.2),
+                i32::midpoint(whole.1, whole.3),
+            );
+            if let Some(screen) = screens.iter().find(|s| {
+                (s.whole.0..s.whole.2).contains(&cx) && (s.whole.1..s.whole.3).contains(&cy)
+            }) {
+                whole = screen.work;
+            }
+        }
+        if whole.2 <= whole.0 || whole.3 <= whole.1 {
+            return None;
+        }
+        let button = button_of(window.raw()).map(place);
+        return Some(WindowPlace {
+            whole,
+            visible: whole,
+            minimized: Some(button),
+        });
+    }
+    let mut rect = RECT::default();
+    // SAFETY: `rect` outlives the call.
+    unsafe { GetWindowRect(hwnd, &raw mut rect) }.ok()?;
+    let whole = place(rect);
+    let mut frame = RECT::default();
+    // SAFETY: `frame` outlives the call and its size is passed.
+    let framed = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut frame).cast(),
+            u32::try_from(size_of::<RECT>()).unwrap_or(0),
+        )
+    }
+    .is_ok();
+    let visible = if framed { place(frame) } else { whole };
+    (whole.2 > whole.0 && whole.3 > whole.1).then_some(WindowPlace {
+        whole,
+        visible,
+        minimized: None,
+    })
+}
+
 /// `SHELLHOOKINFO` (winuser.h): the window and the place, for `HSHELL_GETMINRECT`.
 #[repr(C)]
 struct ShellHookInfo {

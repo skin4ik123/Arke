@@ -779,6 +779,17 @@ impl Marquee {
     }
 }
 
+/// The wallpaper as the desktop draws it, for the overview of the windows
+/// (`taskbar/overview.rs`), which lays it under the windows' pictures.
+#[derive(Clone, Default)]
+pub(super) struct DeskPicture {
+    pub(super) wallpaper: Wallpaper,
+    pub(super) natural: Vec<Option<(u32, u32)>>,
+    pub(super) scaled: Vec<Option<Arc<RenderImage>>>,
+}
+
+impl gpui::Global for DeskPicture {}
+
 /// The desktop's window: wallpaper and items.
 struct Desk {
     /// Windows' menus, file operations and Properties, as Arke uses them.
@@ -1072,6 +1083,15 @@ impl Desk {
         }));
     }
 
+    /// The wallpaper as drawn now, for the overview of the windows.
+    fn share_picture(&self, cx: &mut App) {
+        cx.set_global(DeskPicture {
+            wallpaper: self.wallpaper.clone(),
+            natural: self.picture_sizes.clone(),
+            scaled: self.pictures.clone(),
+        });
+    }
+
     /// Makes the wallpaper's pictures only as big as they are drawn, off the UI thread (a newer
     /// wallpaper replaces the one being made).
     fn make_pictures(&mut self, cx: &mut Context<Self>) {
@@ -1084,6 +1104,7 @@ impl Desk {
             let _ = this.update(cx, |this, cx| {
                 this.pictures = pictures;
                 this.making_pictures = None;
+                this.share_picture(cx);
                 cx.notify();
             });
         }));
@@ -1113,6 +1134,7 @@ impl Desk {
             let sizes = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.picture_sizes = sizes;
+                this.share_picture(cx);
                 cx.notify();
             });
         })

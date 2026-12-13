@@ -9,7 +9,8 @@ carefully, for 60, 75, 120 and 144 Hz screens. This is how Prostor moves, and wh
 |---|---|---|---|---|
 | Context menu, submenu, dropdown, tooltip (`menu_enter` + `fade_in`) | 160 ms | `spring_soft` | settles 5 px from above | full by half way |
 | Flyout, dialog, toast, card, panel (`enter` + `slide_in`) | 240 ms | `spring_soft` | 6 / 12 / 16 px (`NUDGE`, `SLIDE`, `SLIDE_LG`) | full by 70 % |
-| Start's launcher (`rise`) | 260 ms | `spring_soft` | rises from the taskbar | as above |
+| Start's launcher (`rise`) | 320 ms | `spring_soft` | 56 px out of the taskbar's side (`START_RISE`), clipped by its window as Windows 11's Start | as above |
+| Overview of the windows (Win+Tab, `taskbar/overview.rs`) | 440 ms out, 340 ms back | `spring_soft` | each window's live picture (DWM) from its place, or its taskbar button, to a grid cell | wallpaper and dim full by half way; titles from 60 % |
 | A folder's contents after navigating (`Cue::arrive`) | 240 ms | `spring_soft` | 28 px: from the right going in or forward, the left going back or up, below elsewhere | from 25 %, full by 40 % |
 | Taskbar: program starting from its button | 560 ms a hop, until a window shows (6 s at most) | parabola | 7 px up | — |
 | Taskbar: the window in front's line | 240 ms | `spring_soft` | grows 6 → 16 px | — |
@@ -39,5 +40,6 @@ That is the macOS feel without bounce: things arrive fast and land softly.
 ## Still to do
 
 - Tabs switching, the Home page and settings pages arriving as folders do.
-- Windows' own window animations (opening, minimizing, switching) are Windows'; replacing them is
-  a separate project, on Artur's word.
+- Windows' own window animations: minimizing goes into Prostor's taskbar button (0.1.30, DWM's
+  own animation pointed at the button); the overview of the windows replaces Task View (0.1.31).
+  Alt+Tab is still Windows'.

@@ -2741,6 +2741,17 @@ taskbar.tip_battery_plugged:
   ru: "Батарея: %{percent}%, подключено к сети"
   fr: "Batterie : %{percent} %, branchée"
   ko: "배터리: %{percent}%, 전원 연결됨"
+taskbar.overview_empty:
+  en: "No open windows"
+  zh-TW: "沒有開啟的視窗"
+  zh-CN: "没有打开的窗口"
+  de: "Keine geöffneten Fenster"
+  es: "No hay ventanas abiertas"
+  pt-BR: "Nenhuma janela aberta"
+  ja: "開いているウィンドウはありません"
+  ru: "Открытых окон нет"
+  fr: "Aucune fenêtre ouverte"
+  ko: "열린 창이 없습니다"
 photos.back:
   en: "Previous"
   zh-TW: "上一張"

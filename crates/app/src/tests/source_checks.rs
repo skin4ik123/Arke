@@ -1230,6 +1230,11 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "desk.rs DeskPicture",
+        "the wallpaper, copied by the overview of the windows when it opens (it lasts seconds); \
+         the desktop draws from its own fields",
+    ),
+    (
         "launcher.rs Open",
         "the launcher's window, to close it when Start is pressed again; never drawn",
     ),

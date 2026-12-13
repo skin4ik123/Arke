@@ -33,6 +33,11 @@ impl Preview {
     /// Shows the picture in `(left, top, right, bottom)` of the destination's client area, in
     /// its pixels; `None` hides it.
     pub fn show(&self, place: Option<(i32, i32, i32, i32)>) {
+        self.show_faded(place, u8::MAX);
+    }
+
+    /// As [`Self::show`], drawn at `opacity` (0 to 255).
+    pub fn show_faded(&self, place: Option<(i32, i32, i32, i32)>, opacity: u8) {
         let (left, top, right, bottom) = place.unwrap_or_default();
         let properties = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
@@ -42,7 +47,7 @@ impl Preview {
                 right,
                 bottom,
             },
-            opacity: u8::MAX,
+            opacity,
             fVisible: place.is_some().into(),
             ..Default::default()
         };

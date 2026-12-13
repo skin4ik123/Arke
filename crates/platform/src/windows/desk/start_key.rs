@@ -48,6 +48,7 @@ use windows::core::{PCWSTR, w};
 
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
+const VK_TAB: u32 = 0x09;
 const VK_ESCAPE: u16 = 0x1B;
 
 /// Marks the keys Arke sends (their `dwExtraInfo`): the hook lets them go straight on, and
@@ -82,6 +83,10 @@ const VK_MASK: u16 = 0xE8;
 /// The message the hook posts its thread to send the keys, once it has returned.
 const WM_MASK: u32 = WM_APP + 7;
 
+/// The message the hook posts its thread to send the mask key alone (Win+Tab: the Windows key's
+/// up then belongs to a shortcut and doesn't open Start).
+const WM_MASK_ONLY: u32 = WM_APP + 8;
+
 /// How often the hook is installed again: Windows takes a hook away without a word when it once
 /// answered too slowly (a busy computer), and the Windows key would open Windows' own Start
 /// until then.
@@ -94,6 +99,8 @@ struct Keys {
     alone: bool,
     /// When the Windows key last went down (or repeated), in the events' milliseconds.
     last: u32,
+    /// Tab went down with a Windows key (the overview) and its up is held back too.
+    tab: bool,
 }
 
 /// A Windows key going down this long after its last down is a new press, not a repeat: its
@@ -108,16 +115,40 @@ enum Verdict {
     /// The Windows key came up alone: hold its key-up back (sent again after the mask key) and
     /// open the launcher.
     Launch(u32),
+    /// Win+Tab: hold the Tab back, send the mask key (so the Windows key's up is a shortcut's,
+    /// not Start's) and open Arke's overview of the windows instead of Windows' Task View.
+    Overview,
+    /// Hold it back (Tab's repeats and its up after Win+Tab).
+    Swallow,
 }
 
 /// The hook's decision for key `vk` going down or up at `time` (the event's milliseconds), given
 /// what it knew; the new state.
 fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
+    if vk == VK_TAB {
+        if down && keys.win.is_some() {
+            let verdict = if keys.tab {
+                Verdict::Swallow
+            } else {
+                Verdict::Overview
+            };
+            let keys = Keys {
+                alone: false,
+                tab: true,
+                ..keys
+            };
+            return (keys, verdict);
+        }
+        if !down && keys.tab {
+            return (Keys { tab: false, ..keys }, Verdict::Swallow);
+        }
+    }
     let is_win = vk == VK_LWIN || vk == VK_RWIN;
     let fresh = Keys {
         win: Some(vk),
         alone: true,
         last: time,
+        tab: keys.tab,
     };
     match (is_win, down, keys.win) {
         // A Windows key goes down.
@@ -150,9 +181,19 @@ fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
             } else {
                 Verdict::Pass
             };
-            (Keys::default(), verdict)
+            let rest = Keys {
+                tab: keys.tab,
+                ..Keys::default()
+            };
+            (rest, verdict)
         }
-        (true, false, _) => (Keys::default(), Verdict::Pass),
+        (true, false, _) => (
+            Keys {
+                tab: keys.tab,
+                ..Keys::default()
+            },
+            Verdict::Pass,
+        ),
         (false, _, _) => (keys, Verdict::Pass),
     }
 }
@@ -163,16 +204,27 @@ thread_local! {
             win: None,
             alone: false,
             last: 0,
+            tab: false,
         })
     };
     static THREAD: Cell<u32> = const { Cell::new(0) };
     /// The timer that looks whether Start came with Windows' search (0: none set).
     static START_CHECK: Cell<usize> = const { Cell::new(0) };
-    static SINK: Cell<Option<flume::Sender<()>>> = const { Cell::new(None) };
+    static SINK: Cell<Option<flume::Sender<StartKey>>> = const { Cell::new(None) };
 }
 
-/// Starts following the Windows key; a press of it alone arrives on the returned channel.
-pub fn watch_start_key() -> flume::Receiver<()> {
+/// What the Windows key asks Arke for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartKey {
+    /// The key alone: the launcher.
+    Launcher,
+    /// Win+Tab: the overview of the windows.
+    Overview,
+}
+
+/// Starts following the Windows key; a press of it alone, and Win+Tab, arrive on the returned
+/// channel.
+pub fn watch_start_key() -> flume::Receiver<StartKey> {
     let (tx, rx) = flume::unbounded();
     crate::spawn_thread("start-key", move || {
         if let Err(err) = run(tx) {
@@ -189,7 +241,7 @@ fn install() -> windows::core::Result<HHOOK> {
     unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module.map(Into::into), 0) }
 }
 
-fn run(launches: flume::Sender<()>) -> windows::core::Result<()> {
+fn run(launches: flume::Sender<StartKey>) -> windows::core::Result<()> {
     // SAFETY: plain Win32 call: a handle to this thread.
     let me = unsafe { GetCurrentThread() };
     // SAFETY: this thread's own priority; it sleeps between keys.
@@ -221,6 +273,7 @@ fn run(launches: flume::Sender<()>) -> windows::core::Result<()> {
                 let vk = u16::try_from(msg.wParam.0).unwrap_or(0);
                 send_mask_and_release(vk);
             }
+            WM_MASK_ONLY => send_keys(&[(VK_MASK, false), (VK_MASK, true)]),
             WM_TIMER if msg.wParam.0 != 0 && msg.wParam.0 == START_CHECK.with(Cell::get) => {
                 START_CHECK.with(|c| c.set(0));
                 // SAFETY: the thread timer set by `on_foreground`, killed once.
@@ -252,11 +305,11 @@ fn run(launches: flume::Sender<()>) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// The launcher is asked for.
-fn launch() {
+/// The launcher (or the overview) is asked for.
+fn launch(what: StartKey) {
     let sink = SINK.with(Cell::take);
     if let Some(tx) = &sink {
-        let _ = tx.send(());
+        let _ = tx.send(what);
     }
     SINK.with(|s| s.set(sink));
 }
@@ -296,10 +349,22 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                 let posted =
                     unsafe { PostThreadMessageW(thread, WM_MASK, WPARAM(vk as usize), LPARAM(0)) };
                 if posted.is_ok() {
-                    launch();
+                    launch(StartKey::Launcher);
                     // Held back: sent again after the mask key.
                     return LRESULT(1);
                 }
+            }
+            match verdict {
+                Verdict::Overview => {
+                    let thread = THREAD.with(Cell::get);
+                    // SAFETY: posts to this hook's own thread; nothing is waited for.
+                    let _ =
+                        unsafe { PostThreadMessageW(thread, WM_MASK_ONLY, WPARAM(0), LPARAM(0)) };
+                    launch(StartKey::Overview);
+                    return LRESULT(1);
+                }
+                Verdict::Swallow => return LRESULT(1),
+                Verdict::Pass | Verdict::Launch(_) => {}
             }
         }
     }
@@ -364,7 +429,7 @@ fn replace_windows_start() {
     REPLACED_AT.store(now, Ordering::Relaxed);
     log::info!("taskbar: Windows' Start opened; the launcher instead");
     send_keys(&[(VK_ESCAPE, false), (VK_ESCAPE, true)]);
-    launch();
+    launch(StartKey::Launcher);
 }
 
 /// The parts of Windows' shell that Start shows as.
@@ -528,5 +593,60 @@ mod tests {
         assert!(verdicts.iter().all(|v| *v == Verdict::Pass));
         // A key up seen without its down (the hook installed meanwhile).
         assert_eq!(run_keys(&[(VK_RWIN, false)]), [Verdict::Pass]);
+    }
+
+    #[test]
+    fn win_tab_opens_the_overview_once_and_takes_its_tab() {
+        // Win, Tab (with a repeat), Tab up, Win up.
+        let verdicts = run_keys(&[
+            (VK_LWIN, true),
+            (VK_TAB, true),
+            (VK_TAB, true),
+            (VK_TAB, false),
+            (VK_LWIN, false),
+        ]);
+        assert_eq!(
+            verdicts,
+            [
+                Verdict::Pass,
+                Verdict::Overview,
+                Verdict::Swallow,
+                Verdict::Swallow,
+                // A shortcut's up (the mask key went between): not Start, not the launcher.
+                Verdict::Pass,
+            ]
+        );
+        // The Windows key up first, then Tab's: that one is held back too.
+        let verdicts = run_keys(&[
+            (VK_RWIN, true),
+            (VK_TAB, true),
+            (VK_RWIN, false),
+            (VK_TAB, false),
+        ]);
+        assert_eq!(
+            verdicts,
+            [
+                Verdict::Pass,
+                Verdict::Overview,
+                Verdict::Pass,
+                Verdict::Swallow
+            ]
+        );
+    }
+
+    #[test]
+    fn tab_alone_is_left_alone() {
+        let verdicts = run_keys(&[(VK_TAB, true), (VK_TAB, false)]);
+        assert!(verdicts.iter().all(|v| *v == Verdict::Pass));
+        // After Win+Tab is over, a Tab is typed again.
+        let verdicts = run_keys(&[
+            (VK_LWIN, true),
+            (VK_TAB, true),
+            (VK_TAB, false),
+            (VK_LWIN, false),
+            (VK_TAB, true),
+            (VK_TAB, false),
+        ]);
+        assert_eq!(&verdicts[4..], [Verdict::Pass, Verdict::Pass]);
     }
 }

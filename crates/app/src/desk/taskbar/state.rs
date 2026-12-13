@@ -461,12 +461,15 @@ impl Tasks {
         })
     }
 
-    /// Checks the window in front for covering its screen, every [`COVER_CHECK`].
+    /// Checks the window in front for covering its screen, every [`COVER_CHECK`]. The taskbar
+    /// process's own (the overview of the windows) never does.
     fn follow_cover(cx: &mut Context<Self>) -> Task<()> {
+        let own = std::process::id();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(COVER_CHECK).await;
                 let covered: HashSet<isize> = shell_desk::foreground()
+                    .filter(|&w| shell_desk::process_of_window(w) != own)
                     .filter(|&w| shell_desk::covers_its_screen(w))
                     .and_then(shell_desk::screen_of_window)
                     .map(|screen| screen.id)
