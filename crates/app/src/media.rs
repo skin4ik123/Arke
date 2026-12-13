@@ -144,6 +144,9 @@ pub(crate) struct MediaKey {
 #[derive(Default)]
 struct PerFileIcons {
     known: HashMap<String, bool>,
+    /// Per extension: its icon is one of Windows' own (not a program's), as far as the probe has
+    /// found out; drawn in Prostor's look where `own_for_windows_types` says so.
+    windows_own: HashMap<String, bool>,
     asked: HashSet<String>,
 }
 
@@ -267,6 +270,17 @@ const DEVICE_PX: u32 = 384;
 /// Largest side a folder's custom icon is asked at: an `.ico`'s largest frame.
 const FOLDER_ICON_MAX: u32 = 256;
 
+/// Whether the type `ext`'s icon is Windows' own (a text file's, an archive's, the blank
+/// document); `false` until the probe has answered, which redraws.
+fn icon_is_windows_own(ext: &str) -> bool {
+    if let Some(&known) = PER_FILE_ICONS.lock().windows_own.get(ext) {
+        return known;
+    }
+    // Asks the probe, which answers both.
+    let _ = icon_is_per_file(ext);
+    false
+}
+
 fn icon_is_per_file(ext: &str) -> bool {
     let mut state = PER_FILE_ICONS.lock();
     if let Some(&known) = state.known.get(ext) {
@@ -296,9 +310,15 @@ pub(crate) fn start_icon_probe(
         .name("icon-probe".into())
         .spawn(move || {
             while let Ok(ext) = rx.recv() {
-                let per_file = source(&ext)
-                    .is_some_and(|icon| arke_core::filetype::default_icon_is_the_file(&icon));
-                PER_FILE_ICONS.lock().known.insert(ext, per_file);
+                let icon = source(&ext);
+                let per_file = icon
+                    .as_deref()
+                    .is_some_and(arke_core::filetype::default_icon_is_the_file);
+                let own = arke_core::filetype::icon_is_windows_own(icon.as_deref());
+                let mut state = PER_FILE_ICONS.lock();
+                state.windows_own.insert(ext.clone(), own);
+                state.known.insert(ext, per_file);
+                drop(state);
                 changed();
             }
         });
@@ -513,8 +533,13 @@ impl MediaKey {
     /// extension, shared by every file of that type. Reads no file, so also for folders where
     /// thumbnails and file icons aren't loaded (network shares).
     pub(crate) fn type_icon(entry: &Entry) -> Option<Self> {
+        // A type whose icon is Windows' own is drawn in Prostor's (Windows 11's) look where that
+        // is asked for (Windows 10): the theme's drawing, below.
         (shows_type_icon(entry)
-            && (entry.is_cloud_placeholder() || !icon_is_per_file(entry.extension())))
+            && (entry.is_cloud_placeholder() || !icon_is_per_file(entry.extension()))
+            && !(arke_core::filetype::own_for_windows_types()
+                && arke_core::filetype::draws_windows_type(entry.extension())
+                && icon_is_windows_own(entry.extension())))
         .then(|| Self {
             path: PathBuf::from(format!("{TYPE_ICON_PREFIX}{}", entry.extension())),
             modified: None,

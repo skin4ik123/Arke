@@ -162,6 +162,58 @@ pub fn shows_type_icon(entry: &Entry) -> bool {
             && !wants_system_icon(entry))
 }
 
+/// Prostor draws the types whose icon is Windows' own ([`icon_is_windows_own`]) itself, in
+/// Windows 11's look: set on Windows 10, whose own icons are of the older look.
+static OWN_FOR_WINDOWS_TYPES: AtomicBool = AtomicBool::new(false);
+
+/// Turns on drawing Windows' own type icons in Prostor's (Windows 11's) look.
+pub fn set_own_for_windows_types(on: bool) {
+    OWN_FOR_WINDOWS_TYPES.store(on, Ordering::Relaxed);
+}
+
+/// Whether Prostor draws the types whose icon is Windows' own.
+pub fn own_for_windows_types() -> bool {
+    OWN_FOR_WINDOWS_TYPES.load(Ordering::Relaxed)
+}
+
+/// Whether the type `ext`, whose icon is Windows' own, has a drawing of Prostor's that says as
+/// much: a kind the theme draws (text, archive, music, video...), not a program's own kind of
+/// file (`.bat`, `.ini`, `.msi`, `.dll`) whose Windows icon says what it is.
+pub fn draws_windows_type(ext: &str) -> bool {
+    !matches!(
+        kind_for_extension(ext),
+        FileKind::Other | FileKind::Executable | FileKind::Folder
+    )
+}
+
+/// Whether a type's icon, as its registered `DefaultIcon` (`None`: none is registered) says, is
+/// one of Windows' own (a text file's, an archive's, the blank document) rather than a program's
+/// (Word's, a PDF reader's) or the file's own (`%1`): Windows 10 and 11 draw their own differently,
+/// programs the same.
+pub fn icon_is_windows_own(default_icon: Option<&str>) -> bool {
+    // Windows' own icon files, and anything in its system folders; not `%SystemRoot%\Installer`,
+    // where Office keeps its icons.
+    const WINDOWS_OWN: [&str; 6] = [
+        "imageres.dll",
+        "shell32.dll",
+        "zipfldr.dll",
+        "url.dll",
+        r"\system32\",
+        r"\syswow64\",
+    ];
+    let Some(icon) = default_icon else {
+        return true;
+    };
+    let icon = icon.trim().trim_matches('"').to_ascii_lowercase();
+    if icon.is_empty() {
+        return true;
+    }
+    if default_icon_is_the_file(&icon) {
+        return false;
+    }
+    WINDOWS_OWN.iter().any(|own| icon.contains(own))
+}
+
 /// Whether a type's registered `DefaultIcon` is the file itself (`%1`, possibly quoted): every
 /// file has its own icon, so the one Windows gives for the extension alone is the blank document
 /// and the icon has to be asked for per file, as for `.ico`.
@@ -827,6 +879,33 @@ mod tests {
     }
 
     /// Images and PDFs over Arke's own size limits go to Windows instead, up to a ceiling.
+    /// Windows' own type icons (a text file's, an archive's, none registered) are told from a
+    /// program's and from the file's own.
+    #[test]
+    fn windows_own_type_icons_are_told_apart() {
+        assert!(icon_is_windows_own(None));
+        assert!(icon_is_windows_own(Some(
+            r"%SystemRoot%\system32\imageres.dll,-102"
+        )));
+        assert!(icon_is_windows_own(Some(
+            r"C:\Windows\System32\zipfldr.dll"
+        )));
+        assert!(icon_is_windows_own(Some(
+            "\"C:\\WINDOWS\\system32\\shell32.dll\",1"
+        )));
+        assert!(!icon_is_windows_own(Some(
+            r"C:\Program Files\Microsoft Office\root\vfs\Windows\Installer\xlicons.exe,1"
+        )));
+        assert!(!icon_is_windows_own(Some(
+            r"C:\Program Files\7-Zip\7z.dll,0"
+        )));
+        assert!(!icon_is_windows_own(Some(
+            r"%SystemRoot%\Installer\{90160000-000F-0000-1000-0000000FF1CE}\xlicons.exe,1"
+        )));
+        assert!(!icon_is_windows_own(Some("%1")));
+        assert!(!icon_is_windows_own(Some("\"%1\"")));
+    }
+
     /// HEIC, HEIF and AVIF are pictures Arke can't decode: Windows is asked for them, never for
     /// the formats Arke draws itself, nor for online-only or empty files.
     #[test]

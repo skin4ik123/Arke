@@ -258,6 +258,53 @@ fn content_thumbnail(
 /// [`put_items_back`] looks.
 const ITEMS_SETTLE: Duration = Duration::from_millis(800);
 
+/// On Windows 10, the extensions of `layout`'s files whose icon is one of Windows' own (of the
+/// older look) and that Prostor draws a kind of: drawn in Prostor's (Windows 11's) look. Reads the
+/// registry: a background thread's work.
+fn own_types(layout: &DeskLayout) -> HashSet<String> {
+    use arke_core::filetype::{draws_windows_type, icon_is_windows_own};
+    if !shell_desk::windows_10() {
+        return HashSet::new();
+    }
+    let mut seen = HashSet::new();
+    layout
+        .items
+        .iter()
+        .filter(|item| item.kind == shell_desk::ItemKind::Other)
+        .filter_map(|item| {
+            let ext = Path::new(&item.parsing)
+                .extension()?
+                .to_str()?
+                .to_ascii_lowercase();
+            seen.insert(ext.clone()).then_some(ext)
+        })
+        .filter(|ext| {
+            draws_windows_type(ext)
+                && icon_is_windows_own(
+                    crate::platform::sys::registered_default_icon(ext).as_deref(),
+                )
+        })
+        .collect()
+}
+
+/// The kind Prostor draws `item` as instead of Windows' icon ([`own_types`]); not a picture, a
+/// video or a PDF, which show their own picture.
+fn own_kind(
+    item: &shell_desk::DeskItem,
+    own: &HashSet<String>,
+) -> Option<arke_core::filetype::FileKind> {
+    use arke_core::filetype::{FileKind, kind_for_extension};
+    let ext = Path::new(&item.parsing)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    if !own.contains(&ext) {
+        return None;
+    }
+    let kind = kind_for_extension(&ext);
+    (!matches!(kind, FileKind::Image | FileKind::Video | FileKind::Pdf)).then_some(kind)
+}
+
 /// Where the shell's desktop items are now (parsing name, top left corner in the view's
 /// physical pixels): taken right before the taskbars swap, for [`put_items_back`]. `None` when
 /// the shell's desktop can't be read.
@@ -812,6 +859,9 @@ struct Desk {
     keeper: Option<shell_desk::KeyboardKeeper>,
     /// Keys that reached the desktop, for the diagnostics.
     keys_seen: u32,
+    /// Extensions of the desktop's files whose icon is Windows' own, drawn in Prostor's (Windows
+    /// 11's) look on Windows 10 ([`own_types`]); read with the layout.
+    own_types: HashSet<String>,
 }
 
 impl Desk {
@@ -885,6 +935,7 @@ impl Desk {
             handed_out: false,
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
             keys_seen: 0,
+            own_types: HashSet::new(),
         };
         this.reload(cx);
         Self::follow_taskbar_edge(cx);
@@ -1144,11 +1195,12 @@ impl Desk {
             let layout = shell_desk::layout()?;
             let view = shell_desk::view_state();
             let stamps = cache::stamps(&shell_desk::desktop_folders());
-            Some((layout, view, stamps))
+            let own = own_types(&layout);
+            Some((layout, view, stamps, own))
         });
         // A newer read replaces one still under way (a copy of many files is one read).
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let Some((layout, view, stamps)) = read.await else {
+            let Some((layout, view, stamps, own)) = read.await else {
                 // The shell not ready yet (a slow logon): read again in a moment, for a while,
                 // rather than waiting for a change that may not come.
                 let again = this
@@ -1165,6 +1217,7 @@ impl Desk {
             };
             let _ = this.update(cx, |this, cx| {
                 this.failed_reads = 0;
+                this.own_types = own;
                 this.take_layout(layout, view, stamps, cx);
             });
         }));
@@ -1665,6 +1718,7 @@ impl Desk {
                     whole_name: selected && on_cursor && focused,
                     fading: self.hover_fade(&item.parsing),
                     bin_full: self.shown.bin_full,
+                    own_kind: own_kind(item, &self.own_types),
                     rename: self.rename_box(&item.parsing).map(|input| {
                         let typed = input.read(cx).text().to_owned();
                         let width = rename::text_width(window, &typed);

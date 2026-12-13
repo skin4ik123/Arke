@@ -408,6 +408,10 @@ pub(crate) fn follow_windows_icons(store: &gpui::Entity<settings::SettingsStore>
     })
     .detach();
     arke_core::filetype::set_windows_type_icons(store.read(cx).settings.windows_icons);
+    // Windows 10's own type icons are of the older look: Prostor draws those types itself, in
+    // Windows 11's; programs' icons stay theirs.
+    #[cfg(windows)]
+    arke_core::filetype::set_own_for_windows_types(crate::platform::desk::windows_10());
 }
 
 /// Starts looking up Windows' names for file types (all of them, when Arke speaks Windows' language); windows

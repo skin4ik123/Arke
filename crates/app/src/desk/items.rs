@@ -148,6 +148,8 @@ pub(super) struct Look {
     pub(super) fading: Option<u64>,
     /// The Recycle Bin holds something (its full icon).
     pub(super) bin_full: bool,
+    /// Drawn as this kind in Prostor's (Windows 11's) look instead of Windows' own icon.
+    pub(super) own_kind: Option<arke_core::filetype::FileKind>,
 }
 
 /// This PC and the Recycle Bin as Prostor draws them on Windows 10, in Windows 11's look (vectors,
@@ -288,6 +290,8 @@ impl Desk {
                     .map(|d| {
                         if let Some(picture) = own_picture(item, look.bin_full) {
                             d.child(img(picture).size(geometry.icon).flex_none())
+                        } else if let Some(kind) = look.own_kind {
+                            d.child(crate::explorer::kind_icon(kind, geometry.icon))
                         } else if own_folder(item) {
                             d.child(crate::explorer::kind_icon(
                                 arke_core::filetype::FileKind::Folder,
