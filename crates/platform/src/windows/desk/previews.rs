@@ -4,8 +4,8 @@
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_VISIBLE,
-    DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
+    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE,
+    DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
     DwmUpdateThumbnailProperties,
 };
 
@@ -38,14 +38,37 @@ impl Preview {
 
     /// As [`Self::show`], drawn at `opacity` (0 to 255).
     pub fn show_faded(&self, place: Option<(i32, i32, i32, i32)>, opacity: u8) {
+        self.show_part(place, None, opacity);
+    }
+
+    /// As [`Self::show_faded`], drawing only `part` of the source window (`left, top, right,
+    /// bottom` from its corner, in its pixels): the part that shows, without the invisible
+    /// resize border. `None`: all of it.
+    pub fn show_part(
+        &self,
+        place: Option<(i32, i32, i32, i32)>,
+        part: Option<(i32, i32, i32, i32)>,
+        opacity: u8,
+    ) {
         let (left, top, right, bottom) = place.unwrap_or_default();
+        let (sl, st, sr, sb) = part.unwrap_or_default();
+        let mut flags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY;
+        if part.is_some() {
+            flags |= DWM_TNP_RECTSOURCE;
+        }
         let properties = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
+            dwFlags: flags,
             rcDestination: RECT {
                 left,
                 top,
                 right,
                 bottom,
+            },
+            rcSource: RECT {
+                left: sl,
+                top: st,
+                right: sr,
+                bottom: sb,
             },
             opacity,
             fVisible: place.is_some().into(),

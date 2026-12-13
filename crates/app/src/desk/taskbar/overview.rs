@@ -158,6 +158,11 @@ pub(super) fn toggle(shared: &Shared, cx: &mut App) {
     if session.borrow().views.is_empty() {
         return;
     }
+    log::info!(
+        "overview: {} windows on {} screens",
+        placed.len(),
+        session.borrow().views.len()
+    );
     // The taskbars stay above it, as Windows' Task View leaves them: a minimized window's picture
     // comes out from under its button.
     for bar in bars {
@@ -248,6 +253,14 @@ fn close(open: &Open, chosen: Option<WindowRef>, cx: &mut App) {
             return;
         }
         session.closing = Some((Instant::now(), chosen));
+        log::info!(
+            "overview: closed{}",
+            if chosen.is_some() {
+                ", a window chosen"
+            } else {
+                ""
+            }
+        );
         (session.views.clone(), session.before)
     };
     // Now, while the overview still covers it: a minimized window's own coming back is under it.
@@ -297,7 +310,7 @@ pub(super) struct Overview {
     origin: (i32, i32),
     tiles: Vec<Tile>,
     /// The tiles' pictures, back to front (as registered, the last above the others).
-    previews: Vec<(usize, Preview)>,
+    previews: Vec<(usize, Preview, Option<Rect>)>,
     picture: Option<DeskPicture>,
     opened: Instant,
     /// Where each picture was when the flight back started (it may not have landed yet).
@@ -321,70 +334,18 @@ impl Overview {
         cx: &mut Context<Self>,
     ) -> Self {
         let origin = (screen.whole.0, screen.whole.1);
-        let local = |r: Rect| {
-            (
-                r.0 - origin.0,
-                r.1 - origin.1,
-                r.2 - origin.0,
-                r.3 - origin.1,
-            )
-        };
-        let scale = screen.scale;
-        let at = |v: f32| (v * scale).round() as i32;
-        let (wl, wt, wr, wb) = local(screen.work);
-        let area = (
-            wl + at(MARGIN),
-            wt + at(MARGIN),
-            wr - at(MARGIN),
-            wb - at(MARGIN) + at(LABEL),
-        );
-        let items: Vec<Item> = windows
-            .iter()
-            .map(|(.., place)| {
-                let (l, t, r, b) = place.whole;
-                let (vl, vt, vr, vb) = place.visible;
-                (
-                    (r - l, b - t),
-                    (i32::midpoint(vl, vr), i32::midpoint(vt, vb)),
-                )
-            })
-            .collect();
-        let spots = grid(&items, area, at(GAP), at(LABEL));
-        let tiles: Vec<Tile> = windows
-            .iter()
-            .zip(spots)
-            .map(|((window, title, icon, place), spot)| {
-                let place = WindowPlace {
-                    whole: local(place.whole),
-                    visible: local(place.visible),
-                    minimized: place.minimized.map(|b| b.map(local)),
-                };
-                let size = (place.whole.2 - place.whole.0, place.whole.3 - place.whole.1);
-                let home = match place.minimized {
-                    None => place.whole,
-                    Some(Some(button)) => shell_desk::fit_preview(size, button),
-                    // No button of Prostor's: from the bottom of the screen, small.
-                    Some(None) => {
-                        let (x, y) = (i32::midpoint(wl, wr), wb);
-                        shell_desk::fit_preview(size, (x - at(24.), y - at(32.), x + at(24.), y))
-                    }
-                };
-                Tile {
-                    window: *window,
-                    title: title.clone(),
-                    icon: icon.clone(),
-                    place,
-                    home,
-                    spot,
-                    minimized: place.minimized.is_some(),
-                }
-            })
-            .collect();
+        let tiles = lay_out(screen, windows);
         let previews = match me {
             Some(me) => tiles
                 .iter()
                 .enumerate()
-                .filter_map(|(ix, tile)| Some((ix, Preview::new(me, tile.window)?)))
+                .filter_map(|(ix, tile)| {
+                    let preview = Preview::new(me, tile.window)?;
+                    let part = (!tile.minimized)
+                        .then(|| shown_part(&tile.place, preview.source_size()))
+                        .flatten();
+                    Some((ix, preview, part))
+                })
                 .collect(),
             None => Vec::new(),
         };
@@ -478,7 +439,11 @@ impl Overview {
                     .unwrap_or(tile.spot);
                 let chosen = chosen == Some(tile.window);
                 // The chosen window comes back where it will be, minimized or not.
-                let to = if chosen { tile.place.whole } else { tile.home };
+                let to = if chosen && tile.minimized {
+                    tile.place.whole
+                } else {
+                    tile.home
+                };
                 let opacity = if tile.minimized && !chosen {
                     1. - (t - 0.55) / 0.45
                 } else {
@@ -495,13 +460,13 @@ impl Overview {
 
     /// Moves the pictures to where they are at `phase`.
     fn show_pictures(&self, phase: Phase) {
-        for (ix, preview) in &self.previews {
+        for (ix, preview, part) in &self.previews {
             if phase == Phase::Closed {
                 preview.show(None);
                 continue;
             }
             let (place, opacity) = self.frame(*ix, phase);
-            preview.show_faded(Some(place), opacity);
+            preview.show_part(Some(place), *part, opacity);
         }
     }
 
@@ -566,21 +531,17 @@ impl Overview {
     fn ring(&self, settled: bool, scale: f32) -> Option<gpui::Div> {
         let at = |v: i32| px(v as f32 / scale);
         let ring = theme::scaled_px(RING);
-        self.lit.filter(|_| settled).and_then(|ix| {
-            let tile = self.tiles.get(ix)?;
-            // Around the part of the window that shows, not its invisible border.
-            let (l, t, r, b) = within(tile.place.visible, tile.place.whole, tile.spot);
-            Some(
-                div()
-                    .absolute()
-                    .left(at(l) - ring)
-                    .top(at(t) - ring)
-                    .w(at(r - l) + ring * 2.)
-                    .h(at(b - t) + ring * 2.)
-                    .rounded(theme::r_8())
-                    .bg(theme::overview_ring()),
-            )
-        })
+        let (l, t, r, b) = self.tiles.get(self.lit.filter(|_| settled)?)?.spot;
+        Some(
+            div()
+                .absolute()
+                .left(at(l) - ring)
+                .top(at(t) - ring)
+                .w(at(r - l) + ring * 2.)
+                .h(at(b - t) + ring * 2.)
+                .rounded(theme::r_8())
+                .bg(theme::overview_ring()),
+        )
     }
 
     /// Each tile's title under its picture, and what takes the pointer there.
@@ -782,16 +743,90 @@ impl Render for Overview {
     }
 }
 
-/// `part` of `whole`, where `whole` is drawn into `into`.
-fn within(part: Rect, whole: Rect, into: Rect) -> Rect {
-    let (ww, wh) = (
-        (whole.2 - whole.0).max(1) as f32,
-        (whole.3 - whole.1).max(1) as f32,
+/// The tiles of `windows` on `screen`: where each is, in the overview's pixels, and its place
+/// in the grid.
+fn lay_out(screen: &Screen, windows: &[Found]) -> Vec<Tile> {
+    let origin = (screen.whole.0, screen.whole.1);
+    let local = |r: Rect| {
+        (
+            r.0 - origin.0,
+            r.1 - origin.1,
+            r.2 - origin.0,
+            r.3 - origin.1,
+        )
+    };
+    let scale = screen.scale;
+    let at = |v: f32| (v * scale).round() as i32;
+    let (wl, wt, wr, wb) = local(screen.work);
+    let area = (
+        wl + at(MARGIN),
+        wt + at(MARGIN),
+        wr - at(MARGIN),
+        wb - at(MARGIN) + at(LABEL),
     );
-    let (iw, ih) = ((into.2 - into.0) as f32, (into.3 - into.1) as f32);
-    let x = |v: i32| into.0 + ((v - whole.0) as f32 * iw / ww).round() as i32;
-    let y = |v: i32| into.1 + ((v - whole.1) as f32 * ih / wh).round() as i32;
-    (x(part.0), y(part.1), x(part.2), y(part.3))
+    let items: Vec<Item> = windows
+        .iter()
+        .map(|(.., place)| {
+            // A window's picture is the part of it that shows; a minimized one's all of it.
+            let (l, t, r, b) = if place.minimized.is_some() {
+                place.whole
+            } else {
+                place.visible
+            };
+            let (vl, vt, vr, vb) = place.visible;
+            (
+                (r - l, b - t),
+                (i32::midpoint(vl, vr), i32::midpoint(vt, vb)),
+            )
+        })
+        .collect();
+    let spots = grid(&items, area, at(GAP), at(LABEL));
+    let tiles: Vec<Tile> = windows
+        .iter()
+        .zip(spots)
+        .map(|((window, title, icon, place), spot)| {
+            let place = WindowPlace {
+                whole: local(place.whole),
+                visible: local(place.visible),
+                minimized: place.minimized.map(|b| b.map(local)),
+            };
+            let size = (place.whole.2 - place.whole.0, place.whole.3 - place.whole.1);
+            let home = match place.minimized {
+                None => place.visible,
+                Some(Some(button)) => shell_desk::fit_preview(size, button),
+                // No button of Prostor's: from the bottom of the screen, small.
+                Some(None) => {
+                    let (x, y) = (i32::midpoint(wl, wr), wb);
+                    shell_desk::fit_preview(size, (x - at(24.), y - at(32.), x + at(24.), y))
+                }
+            };
+            Tile {
+                window: *window,
+                title: title.clone(),
+                icon: icon.clone(),
+                place,
+                home,
+                spot,
+                minimized: place.minimized.is_some(),
+            }
+        })
+        .collect();
+    tiles
+}
+
+/// The part of a window that shows (without its invisible resize border), from its corner, in
+/// the units DWM gives its size in (`source`): the window's own pixels, which differ from the
+/// screen's for a program Windows scales.
+fn shown_part(place: &WindowPlace, source: Option<(i32, i32)>) -> Option<Rect> {
+    let (wl, wt, wr, wb) = place.whole;
+    let (vl, vt, vr, vb) = place.visible;
+    if place.visible == place.whole || wr <= wl || wb <= wt {
+        return None;
+    }
+    let (sw, sh) = source.unwrap_or((wr - wl, wb - wt));
+    let x = |v: i32| ((v - wl) as f32 * sw as f32 / (wr - wl) as f32).round() as i32;
+    let y = |v: i32| ((v - wt) as f32 * sh as f32 / (wb - wt) as f32).round() as i32;
+    Some((x(vl), y(vt), x(vr), y(vb)))
 }
 
 /// The way from `a` to `b` at `p` (it may pass 1 a little: a spring).
@@ -958,9 +993,20 @@ mod tests {
     }
 
     #[test]
-    fn a_part_is_found_in_the_picture() {
-        // The visible frame inside the whole window with its 8 px borders, drawn at half size.
-        let part = within((8, 0, 808, 592), (0, 0, 816, 600), (100, 100, 508, 400));
-        assert_eq!(part, (104, 100, 504, 396));
+    fn the_part_that_shows_is_cut_from_the_picture() {
+        // Windows 10: 7 px of invisible border left, right and below.
+        let place = WindowPlace {
+            whole: (100, 100, 914, 707),
+            visible: (107, 100, 907, 700),
+            minimized: None,
+        };
+        assert_eq!(shown_part(&place, None), Some((7, 0, 807, 600)));
+        // A program Windows scales (150 %): DWM gives its size in its own pixels.
+        assert_eq!(shown_part(&place, Some((543, 405))), Some((5, 0, 538, 400)));
+        let plain = WindowPlace {
+            visible: place.whole,
+            ..place
+        };
+        assert_eq!(shown_part(&plain, None), None);
     }
 }
