@@ -42,8 +42,8 @@ use arke_core::Entry;
 use arke_core::filetype::{
     FileKind, can_audio_thumbnail, can_design_thumbnail, can_device_thumbnail,
     can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail, can_pdf_thumbnail,
-    can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file, maybe_transport_stream,
-    shows_type_icon, sniffed_kind, wants_system_icon,
+    can_raw_thumbnail, can_shell_image_thumbnail, can_thumbnail, can_video_thumbnail, design_file,
+    maybe_transport_stream, shows_type_icon, sniffed_kind, wants_system_icon,
 };
 use arke_core::loader::Loader;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
@@ -221,6 +221,22 @@ fn has_no_preview(path: &Path, entry: &Entry) -> bool {
         .contains(&(path.to_path_buf(), entry.modified, entry.size))
 }
 
+/// Logs, once per type, that Windows made no thumbnail of a file of it: a HEIC photo without the
+/// HEIF extension installed shows its icon, and the log says why.
+fn log_no_windows_thumbnail(path: &Path) {
+    static LOGGED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if LOGGED.lock().insert(ext.clone()) {
+        log::info!(
+            "thumbnail: Windows made none of {} (first .{ext}; is a provider for the type installed?)",
+            path.display()
+        );
+    }
+}
+
 fn remember_no_preview(key: &MediaKey) {
     remember(&mut NO_PREVIEW.lock(), key);
 }
@@ -363,7 +379,8 @@ impl MediaKey {
                 || can_video_thumbnail(entry)
                 || can_audio_thumbnail(entry)
                 || can_office_thumbnail(entry)
-                || can_oversized_thumbnail(entry))
+                || can_oversized_thumbnail(entry)
+                || can_shell_image_thumbnail(entry))
             && !has_no_preview(&path, entry);
         if !own_picture
             && shows_type_icon(entry)
@@ -390,6 +407,7 @@ impl MediaKey {
             || maybe_transport_stream(entry)
             || can_office_thumbnail(entry)
             || can_oversized_thumbnail(entry)
+            || can_shell_image_thumbnail(entry)
             || ((can_thumbnail(entry) || can_pdf_thumbnail(entry)) && asks_windows(&path, entry))
         {
             // Made by Windows in the thumbnail host. A `.ts` file is a video only if its first
@@ -1092,6 +1110,7 @@ impl MediaStore {
                         // A type with a registered provider that made none for this file goes
                         // back to its type icon.
                         remember_no_preview(key);
+                        log_no_windows_thumbnail(&key.path);
                     }
                     made
                 };

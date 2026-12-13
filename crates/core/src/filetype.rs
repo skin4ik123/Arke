@@ -412,6 +412,17 @@ pub fn can_pdf_thumbnail(entry: &Entry) -> bool {
         && entry.extension() == "pdf"
 }
 
+/// HEIC, HEIF and AVIF are pictures Arke can't decode: their thumbnail is the one Windows'
+/// provider makes (HEIF/AV1 extensions), in the thumbnail host, as File Explorer shows it.
+/// Never the formats Arke draws itself, nor online-only files, which reading would download.
+pub fn can_shell_image_thumbnail(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File
+        && !entry.is_cloud_placeholder()
+        && entry.size > 0
+        && entry.size <= MAX_OVERSIZED_SOURCE
+        && matches!(entry.extension(), "heic" | "heif" | "hif" | "avif")
+}
+
 /// Largest image or PDF Windows is asked to make a thumbnail of when it is over
 /// [`MAX_THUMBNAIL_SOURCE`] (#824) or [`MAX_PDF_THUMBNAIL_SOURCE`] (#751); beyond this the file
 /// keeps its icon.
@@ -816,6 +827,20 @@ mod tests {
     }
 
     /// Images and PDFs over Arke's own size limits go to Windows instead, up to a ceiling.
+    /// HEIC, HEIF and AVIF are pictures Arke can't decode: Windows is asked for them, never for
+    /// the formats Arke draws itself, nor for online-only or empty files.
+    #[test]
+    fn undecodable_pictures_ask_windows() {
+        for name in ["a.heic", "B.HEIF", "c.avif"] {
+            assert!(can_shell_image_thumbnail(&file(name, 1000)), "{name}");
+            assert!(!can_thumbnail(&file(name, 1000)), "{name}");
+        }
+        assert!(!can_shell_image_thumbnail(&file("a.jpg", 1000)));
+        assert!(!can_shell_image_thumbnail(&file("a.heic", 0)));
+        let online_only = Entry::new("a.heic", EntryKind::File, 1000, None, 0x40_0000);
+        assert!(!can_shell_image_thumbnail(&online_only));
+    }
+
     #[test]
     fn oversized_images_and_pdfs_ask_windows() {
         let asks = |name: &str, size: u64| can_oversized_thumbnail(&file(name, size));

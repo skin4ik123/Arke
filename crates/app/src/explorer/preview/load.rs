@@ -465,6 +465,7 @@ fn photo_data(photo: arke_core::thumbs::Photo) -> PreviewData {
 pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
     !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && entry.extension() != "svg"
+        && !arke_core::filetype::can_shell_image_thumbnail(entry)
         && arke_core::filetype::design_file(entry.extension()).is_none()
 }
 
@@ -581,6 +582,14 @@ pub(super) fn load(
     }
     match kind {
         FileKind::Image if entry.extension() == "svg" => load_svg(fs, svg, path, size),
+        // A picture Arke has no decoder for (HEIC): the picture Windows' provider for it makes, at
+        // the preview's size, in the thumbnail host. It has no pixel size of its own to show
+        // ([`shows_pixel_size`]); with no provider there is none and the preview is empty.
+        FileKind::Image if arke_core::filetype::can_shell_image_thumbnail(entry) => shell
+            .video_thumbnail(path, IMAGE_SIDE)
+            .ok()
+            .flatten()
+            .map_or(PreviewData::Nothing, picture_data),
         FileKind::Image if size <= arke_core::filetype::MAX_THUMBNAIL_SOURCE => {
             let Ok(bytes) = fs.read(path, arke_core::filetype::MAX_THUMBNAIL_SOURCE) else {
                 return PreviewData::Nothing;
