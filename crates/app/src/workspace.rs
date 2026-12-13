@@ -423,6 +423,10 @@ pub(crate) struct Workspace {
     startup: Startup,
     /// Where the title row above the panes was laid out (the active pane draws it).
     title_layout: crate::explorer::TitleLayout,
+    /// The page the window shows (the panes, Settings, the Recycle Bin, Home...), and its
+    /// arrival when it changes, as a folder's contents arrive.
+    shown_page: std::cell::Cell<u8>,
+    page_arrival: std::cell::Cell<crate::motion::Cue>,
     /// Mouse buttons pressed in this window, to end presses whose release went elsewhere.
     held_buttons: crate::press_guard::HeldButtons,
     /// A finger pressed and held on a touch screen, working as the mouse (#378).
@@ -658,6 +662,8 @@ impl Workspace {
             },
             dividers: Dividers::default(),
             title_layout: crate::explorer::TitleLayout::default(),
+            shown_page: std::cell::Cell::new(0),
+            page_arrival: std::cell::Cell::new(crate::motion::Cue::default()),
             held_buttons: crate::press_guard::HeldButtons::default(),
             touch_hold: crate::touch_hold::TouchHold::default(),
             tab_ghost: None,

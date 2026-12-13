@@ -373,25 +373,43 @@ impl Workspace {
             .flex_col()
             .child(self.sidebar.clone());
         // Settings and Recycle Bin pages replace the panes; the sidebar stays.
-        let content = match self.render_settings_page(window, cx) {
-            Some(page) => page,
+        let (shown, content) = match self.render_settings_page(window, cx) {
+            Some(page) => (1, page),
             None => match self.render_recycle_page(window, cx) {
-                Some(page) => page,
+                Some(page) => (2, page),
                 None => match self.render_home_page(window, cx) {
-                    Some(page) => page,
+                    Some(page) => (3, page),
                     None => {
                         if let Some(page) = self.render_whats_new_page(window, cx) {
-                            page
+                            (4, page)
                         } else if let Some(page) = self.render_welcome_page(window, cx) {
-                            page
+                            (5, page)
                         } else {
                             self.hand_start_clock(start_clock, cx);
-                            self.render_panes(window, cx)
+                            (0, self.render_panes(window, cx))
                         }
                     }
                 },
             },
         };
+        // Another page than before: it arrives from below, as a folder's contents arrive.
+        if shown != self.shown_page.get() {
+            self.shown_page.set(shown);
+            let mut arrival = self.page_arrival.get();
+            arrival.fire();
+            self.page_arrival.set(arrival);
+        }
+        let content = self
+            .page_arrival
+            .get()
+            .arrive(
+                div().flex().flex_1().min_w_0().h_full(),
+                window,
+                0.,
+                crate::motion::ARRIVE * 0.5,
+            )
+            .child(content)
+            .into_any_element();
         // Tabs in the title bar: the window's title row (tabs, window buttons) is over whatever
         // the tab shows, which then has no title row of its own (`title_bar.rs`).
         let content = if Self::tabs_in_title(cx) {
