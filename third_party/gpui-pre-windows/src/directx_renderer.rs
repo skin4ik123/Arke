@@ -2658,6 +2658,7 @@ mod dxgi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::prelude::v1::test;
     use windows::Win32::Foundation::HMODULE;
 
     /// A software device, so the tests don't depend on this machine's GPU.
