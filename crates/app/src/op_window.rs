@@ -27,10 +27,9 @@ const SHOW_AFTER: Duration = Duration::from_millis(1000);
 /// How often the jobs are looked at, and the window drawn again while it is open.
 const TICK: Duration = Duration::from_millis(250);
 
-/// The window's width, and the height of the frame around the jobs and of one job.
+/// The window's width and the height of one job (its client area: Windows adds the title bar).
 const WIDTH: f32 = 460.;
-const FRAME_H: f32 = 32.;
-const JOB_H: f32 = 104.;
+const JOB_H: f32 = 92.;
 
 /// The most jobs the window grows to show; more scroll.
 const MOST_SHOWN: usize = 4;
@@ -115,7 +114,7 @@ fn look(cx: &mut App) {
 
 /// The window's height for `count` jobs.
 fn height(count: usize) -> f32 {
-    FRAME_H + JOB_H * count as f32
+    JOB_H * count as f32
 }
 
 fn open(count: usize, cx: &mut App) {

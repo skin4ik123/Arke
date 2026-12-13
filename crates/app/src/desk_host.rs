@@ -110,6 +110,12 @@ fn give_taskbar_back_then(icons_aside: bool) {
         let _ = std::fs::remove_file(&file);
         Some(text)
     });
+    let state = native_taskbar_state().filter(|file| file.exists());
+    // Nothing to give back (Prostor quit well last time): the icons aren't read either, which
+    // takes a moment the start would wait for.
+    if strips.is_none() && state.is_none() {
+        return;
+    }
     // Where the desktop's icons are before the work area changes, to put back any it moves. A
     // taskbar that didn't give its strip back (ended by Task Manager, a crash) left a desktop the
     // shell laid out again: where Prostor's desktop last saw them, then.
@@ -122,7 +128,7 @@ fn give_taskbar_back_then(icons_aside: bool) {
         let windows: Vec<isize> = text.lines().filter_map(|l| l.trim().parse().ok()).collect();
         remove_strips(&windows);
     }
-    let restored = native_taskbar_state().is_some_and(|state| restore_native(&state));
+    let restored = state.is_some_and(|state| restore_native(&state));
     if (strips.is_some() || restored)
         && let Some(before) = before
     {
