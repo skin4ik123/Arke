@@ -1,0 +1,52 @@
+# Archives in Prostor's explorer
+
+Goal: archives work as Windows 11 builds them into File Explorer, but complete: an archive opens
+as a folder, every common format is read, zip, 7z and the tar family are also written and
+changed in place, with every compression method and level the format has, and password-protected
+archives are read and written.
+
+## What Arke had
+
+- `arke-core::archive`: extract zip, 7z, tar (.gz, .xz, .bz2, .zst) and RAR (RAR and the
+  xz/bzip2/zstd tars through the libarchive Windows 11 ships), split sets; passwords for zip
+  (ZipCrypto, AES) and 7z; compress to zip only, no settings; list the first entries for the
+  preview pane.
+- No RAR decoder may be linked (the UnRAR license is not AGPL-compatible).
+
+## How an archive becomes a folder
+
+An archive is a remote location of its own scheme, as SFTP servers and phones are
+(`crates/remote`, `remote_shell.rs`): `RemoteUrl { scheme: Archive, host: <the archive's path>,
+path: "/inner/path" }`. That brings, without new UI code, everything the explorer does on a
+server:
+
+| Explorer | Remote layer | Archive backend |
+|---|---|---|
+| list a folder, sort, views, search in the folder | `Remotes::list`, `stat` | the archive's index (read once, kept while the file's size and time stay) |
+| preview pane, text previews | `read`, `read_head`, `fetch` | one entry extracted to memory or the cache |
+| open a file | `fetch` to the cache, open the copy | as above; pictures open in Prostor's viewer |
+| copy or drag out, paste elsewhere | `download_file`, `download_to` | selected entries extracted |
+| paste or drop in | `upload_file`, `mkdir` | entries added (the archive rewritten) |
+| rename, move inside, new folder, delete | `rename`, `mkdir`, `create_empty`, `delete` | the archive rewritten |
+| a password | `NeedsLogin` / `LoginFailed`, `sign_in` (session only) | Prostor's password dialog; never saved |
+
+The path the user sees stays Windows': `C:\Users\me\photos.zip\2024\a.jpg`. A path is an archive
+path when one of its folders (never the last name alone) ends in an archive extension **and is a
+file** (a folder named `x.zip` stays a folder); that is looked at once and remembered.
+
+Writes never leave a broken archive: the new archive is written next to it (`.partial`) and
+replaces it only when complete. RAR stays read-only (no RAR writer exists outside WinRAR).
+
+## Creating
+
+"Compress to" → ZIP, 7z, and "More options…": format (zip, 7z, tar, tar.gz, tar.xz, tar.bz2,
+tar.zst), level (store … ultra), method for zip (Deflate, BZip2, Zstandard, LZMA, XZ), password
+(zip AES-256, 7z AES-256 with the names hidden), split into volumes.
+
+## Phases
+
+1. Browse, open, copy and drag out, extract all / selected, passwords for reading.
+2. Create with options.
+3. Change in place: add, delete, rename, new folder.
+4. Encrypted RAR (and RAR on Windows 10) through an installed 7-Zip, NanaZip or WinRAR, when
+   there is one; else a clear message naming what is needed.

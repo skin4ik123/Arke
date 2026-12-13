@@ -41,6 +41,9 @@ const ZOOM_STEP: f32 = 1.15;
 /// The furthest the picture zooms in, in screen pixels per picture pixel.
 const ZOOM_MAX: f32 = 16.;
 
+/// The biggest picture fetched out of an archive or off a server to be shown.
+pub(crate) const FETCH_MAX: u64 = 1 << 30;
+
 /// Extensions of the pictures the viewer opens.
 pub(crate) fn opens(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {

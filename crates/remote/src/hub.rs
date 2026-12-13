@@ -73,6 +73,8 @@ pub struct Remotes {
     cache_dir: PathBuf,
     /// Passwords typed this session, by origin.
     session: Mutex<HashMap<String, String>>,
+    /// Archives opened as folders.
+    archives: crate::archive::Archives,
     /// SFTP key files, by origin.
     key_files: Mutex<HashMap<String, PathBuf>>,
     /// Origins the user allowed to sign in over plain http (Basic auth, password unencrypted).
@@ -125,6 +127,7 @@ impl Remotes {
             portable: config.portable,
             cache_dir: config.cache_dir,
             session: Mutex::default(),
+            archives: crate::archive::Archives::default(),
             key_files: Mutex::default(),
             insecure: Mutex::default(),
             conns: Mutex::default(),
@@ -201,9 +204,20 @@ impl Remotes {
             }
         };
         self.disconnect(url);
-        let result = self.stat(url);
+        let result = match &secret {
+            // An archive's password is checked by decoding a little of a protected file: its
+            // table of contents may read without it.
+            Some(password) if url.scheme.is_archive() => self
+                .archives
+                .check(url, password)
+                .and_then(|()| self.stat(url)),
+            _ => self.stat(url),
+        };
         match (&result, &secret) {
-            (Ok(_), Some(secret)) if remember => self.secrets.save(url, secret),
+            // An archive's password is kept for the session only.
+            (Ok(_), Some(secret)) if remember && !url.scheme.is_archive() => {
+                self.secrets.save(url, secret);
+            }
             (Ok(_), _) => {}
             (Err(_), _) => {
                 let mut session = self.session.lock();
@@ -225,6 +239,9 @@ impl Remotes {
 
     /// Closes the SFTP connection to the server, if any.
     pub fn disconnect(&self, url: &RemoteUrl) {
+        if url.scheme.is_archive() {
+            self.archives.forget(url);
+        }
         self.conns.lock().remove(&url.origin());
     }
 
@@ -308,8 +325,39 @@ impl Remotes {
         Ok(entries)
     }
 
+    /// The password typed this session for an archive opened as a folder.
+    fn archive_password(&self, url: &RemoteUrl) -> Option<String> {
+        self.session.lock().get(&url.origin()).cloned()
+    }
+
+    /// Extracts items of one archive (opened as a folder) into the folder `dest`, each under its
+    /// own name, in one pass over the archive: a folder copied out of a solid archive isn't
+    /// decoded again for each of its files. Returns how many files were written.
+    pub fn extract_from_archive(
+        &self,
+        urls: &[RemoteUrl],
+        dest: &Path,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<u64> {
+        let Some(first) = urls.first() else {
+            return Ok(0);
+        };
+        let password = self.archive_password(first);
+        self.archives.extract(urls, password.as_deref(), dest, sink)
+    }
+
+    /// The size of the files at and under an archive's item, for a progress bar.
+    pub fn archive_size_under(&self, url: &RemoteUrl) -> RemoteResult<u64> {
+        let password = self.archive_password(url);
+        self.archives.size_under(url, password.as_deref())
+    }
+
     /// The folder's items as the server or device gives them.
     fn list_as_given(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
+        if url.scheme.is_archive() {
+            let password = self.archive_password(url);
+            return self.archives.list(url, password.as_deref());
+        }
         if url.scheme.is_mtp() {
             let objects = self.portable.list(&url.host, &url.path)?;
             return Ok(objects.iter().map(crate::mtp::Object::entry).collect());
@@ -326,6 +374,10 @@ impl Remotes {
 
     /// One item.
     pub fn stat(&self, url: &RemoteUrl) -> RemoteResult<Entry> {
+        if url.scheme.is_archive() {
+            let password = self.archive_password(url);
+            return self.archives.stat(url, password.as_deref());
+        }
         if url.scheme.is_mtp() {
             return Ok(self.portable.stat(&url.host, &url.path)?.entry());
         }
@@ -341,6 +393,22 @@ impl Remotes {
 
     /// Up to `len` bytes from the start of a file (text previews).
     pub fn read_head(&self, url: &RemoteUrl, len: u64) -> RemoteResult<Vec<u8>> {
+        if url.scheme.is_archive() {
+            let mut out = Head {
+                bytes: Vec::new(),
+                left: usize::try_from(len).unwrap_or(usize::MAX),
+            };
+            let password = self.archive_password(url);
+            return match self
+                .archives
+                .download_to(url, password.as_deref(), &mut out, &NoProgress)
+            {
+                Ok(()) => Ok(out.bytes),
+                // Enough read: the stream was stopped on purpose.
+                Err(_) if out.left == 0 => Ok(out.bytes),
+                Err(e) => Err(e),
+            };
+        }
         if url.scheme.is_mtp() {
             let mut out = Vec::new();
             self.portable
@@ -359,6 +427,9 @@ impl Remotes {
 
     /// Creates a folder.
     pub fn mkdir(&self, url: &RemoteUrl) -> RemoteResult<()> {
+        if url.scheme.is_archive() {
+            return Err(RemoteError::ArchiveReadOnly);
+        }
         if url.scheme.is_mtp() {
             return self.portable.mkdir(&url.host, &url.path);
         }
@@ -382,6 +453,9 @@ impl Remotes {
 
     /// Renames or moves on the same server; never replaces an existing item.
     pub fn rename(&self, from: &RemoteUrl, to: &RemoteUrl) -> RemoteResult<()> {
+        if from.scheme.is_archive() || to.scheme.is_archive() {
+            return Err(RemoteError::ArchiveReadOnly);
+        }
         if from.scheme.is_mtp() {
             // One phone to another is a copy, not a rename.
             if to.host != from.host || !to.scheme.is_mtp() {
@@ -403,6 +477,9 @@ impl Remotes {
     /// Deletes permanently (folders with everything in them). There is no recycle bin on a
     /// server: the caller must have confirmed.
     pub fn delete(&self, url: &RemoteUrl, sink: &dyn TransferSink) -> RemoteResult<()> {
+        if url.scheme.is_archive() {
+            return Err(RemoteError::ArchiveReadOnly);
+        }
         if url.scheme.is_mtp() {
             return self.portable.delete(&url.host, &url.path);
         }
@@ -493,6 +570,12 @@ impl Remotes {
         out: &mut dyn std::io::Write,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
+        if url.scheme.is_archive() {
+            let password = self.archive_password(url);
+            return self
+                .archives
+                .download_to(url, password.as_deref(), out, sink);
+        }
         if url.scheme.is_mtp() {
             return self
                 .portable
@@ -537,6 +620,9 @@ impl Remotes {
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
         let _ = source;
+        if url.scheme.is_archive() {
+            return Err(RemoteError::ArchiveReadOnly);
+        }
         if url.scheme.is_mtp() {
             return self.portable.write(&url.host, &url.path, reader, len, sink);
         }
@@ -630,6 +716,28 @@ impl Remotes {
     /// Whether this server speaks WebDAV.
     pub const fn is_dav(url: &RemoteUrl) -> bool {
         matches!(url.scheme, Scheme::Dav | Scheme::Davs)
+    }
+}
+
+/// The start of a file, read out of an archive: stops the stream once it has `left` bytes.
+struct Head {
+    bytes: Vec<u8>,
+    left: usize,
+}
+
+impl std::io::Write for Head {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            return Err(std::io::Error::other("enough"));
+        }
+        let take = buf.len().min(self.left);
+        self.bytes.extend_from_slice(&buf[..take]);
+        self.left -= take;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

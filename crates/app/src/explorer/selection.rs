@@ -700,6 +700,31 @@ impl Explorer {
     pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
+        // An archive opens as a folder, as Windows 11 opens zips (`docs/fork/ARCHIVES.md`).
+        if let Some(folder) = arke_core::archive::browse::folder_of(&path) {
+            let _ = self.events_tx.send(AppEvent::OpenFolder(folder));
+            return;
+        }
+        // A picture in an archive (or on a server, a phone): a copy in the cache opens in the
+        // viewer.
+        if crate::photos::opens(&path)
+            && let Some(url) = arke_core::remote::RemoteUrl::from_path(&path)
+        {
+            let remotes = Arc::clone(&self.services.remotes);
+            let tx = self.events_tx.clone();
+            spawn_thread("open-remote-picture", move || {
+                match remotes.fetch(&url, crate::photos::FETCH_MAX) {
+                    Ok(local) => {
+                        let _ = tx.send(AppEvent::OpenPicture(local));
+                    }
+                    Err(e) => {
+                        let error = crate::shell::ShellError::Remote(e);
+                        let _ = tx.send(AppEvent::OpenFailed { path, error });
+                    }
+                }
+            });
+            return;
+        }
         // A picture opens in Prostor's viewer, which steps through the folder's pictures in
         // this view's order.
         if crate::photos::opens(&path) {

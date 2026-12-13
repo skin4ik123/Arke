@@ -440,6 +440,7 @@ impl Explorer {
             let wrong = matches!(e, archive::ArchiveError::WrongPassword);
             cx.emit(ExplorerEvent::ArchivePassword(
                 crate::archive_password::PasswordAsk {
+                    open: None,
                     archive,
                     here,
                     wrong,

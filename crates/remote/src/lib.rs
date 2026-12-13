@@ -18,6 +18,7 @@
 
 rust_i18n::i18n!("locales", fallback = "en");
 
+mod archive;
 pub mod creds;
 pub mod dav;
 pub mod error;

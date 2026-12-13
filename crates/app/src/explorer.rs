@@ -410,6 +410,9 @@ pub(crate) enum AppEvent {
     Notice(Result<String, String>),
     /// Open this folder in Arke (e.g. a shortcut to a folder).
     OpenFolder(PathBuf),
+    /// Open this picture in Prostor's viewer: the cached copy of one in an archive or on a
+    /// server.
+    OpenPicture(PathBuf),
     /// Where the folder shortcut just opened leads; `token` is the pane's `retry_token` when it was
     /// looked up.
     ShortcutTarget {

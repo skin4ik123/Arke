@@ -25,7 +25,14 @@ pub enum Scheme {
     Davs,
     /// A phone or other portable device on this PC, over Windows Portable Devices (`mtp://`).
     Mtp,
+    /// An archive opened as a folder (`docs/fork/ARCHIVES.md`): the host is the archive's own
+    /// path, written `C:\x\a.zip::\inside` ([`ARCHIVE_MARK`]).
+    Archive,
 }
+
+/// Where an archive's own path ends and the path inside it begins: `C:\x\a.zip::\inside`. The
+/// archive's top is `C:\x\a.zip::`, never the archive's path alone, which stays the file.
+pub const ARCHIVE_MARK: &str = "::";
 
 impl Scheme {
     /// Port used when the URL names none.
@@ -34,8 +41,8 @@ impl Scheme {
             Self::Sftp => 22,
             Self::Dav => 80,
             Self::Davs => 443,
-            // No port: a device on this PC.
-            Self::Mtp => 0,
+            // No port: a device or a file on this PC.
+            Self::Mtp | Self::Archive => 0,
         }
     }
 
@@ -46,6 +53,7 @@ impl Scheme {
             Self::Dav => "http",
             Self::Davs => "https",
             Self::Mtp => "mtp",
+            Self::Archive => "archive",
         }
     }
 
@@ -57,6 +65,11 @@ impl Scheme {
     /// A portable device on this PC (a phone), not a server.
     pub const fn is_mtp(self) -> bool {
         matches!(self, Self::Mtp)
+    }
+
+    /// An archive opened as a folder.
+    pub const fn is_archive(self) -> bool {
+        matches!(self, Self::Archive)
     }
 
     fn parse(name: &str) -> Option<Self> {
@@ -87,7 +100,8 @@ pub struct RemoteUrl {
 
 /// Whether the path is a remote location (cheap prefix check, no full parse).
 pub fn is_remote(path: &Path) -> bool {
-    path.to_str().is_some_and(|s| split_scheme(s).is_some())
+    path.to_str()
+        .is_some_and(|s| split_scheme(s).is_some() || RemoteUrl::archive(s).is_some())
 }
 
 /// `scheme://rest` -> (scheme, rest). Also accepts `scheme:\\rest`, which is what a URL becomes
@@ -146,7 +160,29 @@ impl RemoteUrl {
         Self::parse(text.trim().trim_matches('"').trim(), true)
     }
 
+    /// An archive opened as a folder: `C:\x\a.zip::` and below (`::` after a name with an
+    /// archive's extension, then the end or a separator). Shell paths (`::{GUID}`) aren't.
+    fn archive(s: &str) -> Option<Self> {
+        let at = s.find(ARCHIVE_MARK)?;
+        let (host, rest) = (&s[..at], &s[at + ARCHIVE_MARK.len()..]);
+        if !rest.is_empty() && !rest.starts_with(['\\', '/']) {
+            return None;
+        }
+        let name = host.rsplit(['\\', '/']).next()?;
+        crate::archive::archive_kind(name)?;
+        Some(Self {
+            scheme: Scheme::Archive,
+            user: None,
+            host: host.to_owned(),
+            port: 0,
+            path: normalize_path(rest),
+        })
+    }
+
     fn parse(s: &str, decode: bool) -> Option<Self> {
+        if let Some(archive) = Self::archive(s) {
+            return Some(archive);
+        }
         let (scheme, rest) = split_scheme(s)?;
         let end = rest.find(['/', '\\']).unwrap_or(rest.len());
         let (authority, raw_path) = rest.split_at(end);
@@ -199,8 +235,12 @@ impl RemoteUrl {
         PathBuf::from(self.to_string())
     }
 
-    /// `scheme://user@host:port`: identifies the server connection (no path).
+    /// `scheme://user@host:port`: identifies the server connection (no path). An archive's:
+    /// its path and [`ARCHIVE_MARK`].
     pub fn origin(&self) -> String {
+        if self.scheme.is_archive() {
+            return format!("{}{ARCHIVE_MARK}", self.host);
+        }
         let mut s = format!("{}://", self.scheme.as_str());
         if let Some(user) = &self.user {
             s.push_str(user);
@@ -210,8 +250,16 @@ impl RemoteUrl {
         s
     }
 
-    /// `host`, `host:port` for a non-default port, IPv6 in brackets.
+    /// `host`, `host:port` for a non-default port, IPv6 in brackets; an archive's file name.
     pub fn host_port(&self) -> String {
+        if self.scheme.is_archive() {
+            return self
+                .host
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or(&self.host)
+                .to_owned();
+        }
         let host = if self.host.contains(':') {
             format!("[{}]", self.host)
         } else {
@@ -277,9 +325,16 @@ impl RemoteUrl {
             && self.port == other.port
     }
 
-    /// Path bar segments: the server first, then each folder.
+    /// Path bar segments: the server first, then each folder. An archive's: the folders it is
+    /// in, the archive, then the folders in it.
     pub fn breadcrumbs(&self) -> Vec<(String, PathBuf)> {
-        let mut out = vec![(self.host_port(), self.with_path("/").to_path())];
+        let mut out = Vec::new();
+        if self.scheme.is_archive()
+            && let Some(folder) = Path::new(&self.host).parent()
+        {
+            out = crate::path::breadcrumbs(folder);
+        }
+        out.push((self.host_port(), self.with_path("/").to_path()));
         let mut acc = self.with_path("/");
         for part in self.path.split('/').filter(|p| !p.is_empty()) {
             acc = acc.join(part);
@@ -295,6 +350,8 @@ impl fmt::Display for RemoteUrl {
         // exactly this form.
         if self.is_root() {
             write!(f, "{}", self.origin())
+        } else if self.scheme.is_archive() {
+            write!(f, "{}{}", self.origin(), self.path.replace('/', "\\"))
         } else {
             write!(f, "{}{}", self.origin(), self.path)
         }
@@ -315,6 +372,47 @@ mod tests {
 
     fn url(s: &str) -> RemoteUrl {
         RemoteUrl::from_path(Path::new(s)).unwrap()
+    }
+
+    #[test]
+    fn archives_open_as_folders_under_their_mark() {
+        let root = url(r"C:\Users\me\Photos.zip::");
+        assert_eq!(root.scheme, Scheme::Archive);
+        assert_eq!(root.host, r"C:\Users\me\Photos.zip");
+        assert!(root.is_root());
+        assert_eq!(root.to_path(), Path::new(r"C:\Users\me\Photos.zip::"));
+        let inside = url(r"C:\Users\me\Photos.zip::\2024\a.jpg");
+        assert_eq!(inside.path, "/2024/a.jpg");
+        assert_eq!(inside.name(), Some("a.jpg"));
+        assert_eq!(
+            inside.to_path(),
+            Path::new(r"C:\Users\me\Photos.zip::\2024\a.jpg")
+        );
+        // Path::parent walks back up to the archive's top, never to the file itself.
+        #[cfg(windows)]
+        {
+            let up = inside
+                .to_path()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf();
+            assert_eq!(RemoteUrl::from_path(&up), Some(root.clone()));
+        }
+        assert!(inside.same_origin(&root));
+        assert_eq!(root.host_port(), "Photos.zip");
+        let crumbs: Vec<String> = inside.breadcrumbs().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(crumbs.last().map(String::as_str), Some("a.jpg"));
+        assert!(crumbs.contains(&"Photos.zip".to_owned()));
+        // The archive file itself, other names with the mark and shell paths are not.
+        assert!(!is_remote(Path::new(r"C:\Users\me\Photos.zip")));
+        assert!(!is_remote(Path::new(r"C:\notes::\x")));
+        assert!(!is_remote(Path::new(
+            "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+        )));
+        assert!(!is_remote(Path::new(r"C:\a.zip::x")));
+        assert!(is_remote(Path::new(r"D:\backup.tar.gz::\etc")));
     }
 
     #[test]

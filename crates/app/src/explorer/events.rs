@@ -76,6 +76,9 @@ impl Explorer {
                 cx.notify();
             }
             AppEvent::OpenFolder(path) => self.navigate(path, NavKind::New, cx),
+            AppEvent::OpenPicture(path) => {
+                crate::photos::open(path.clone(), vec![path], self.services.clone(), cx);
+            }
             AppEvent::ShortcutTarget { target, token } => {
                 // Not when another folder was opened while a slow server answered.
                 if self.retry_token == token {
@@ -491,6 +494,13 @@ impl Explorer {
             FailKind::NeedsLogin => Some(ErrorAction::Login(path.clone())),
             FailKind::Other => None,
         };
+        // An archive's password is asked for at once, as Windows asks for one: the banner and
+        // its button stay for after a cancel.
+        if kind == FailKind::NeedsLogin
+            && arke_core::remote::RemoteUrl::from_path(&path).is_some_and(|u| u.scheme.is_archive())
+        {
+            cx.emit(ExplorerEvent::NetLogin(path.clone()));
+        }
         let offline = kind == FailKind::Offline;
         if offline && let Some(failed) = self.failed.as_mut() {
             failed.reason.push_str(&t!("error.auto_retry"));

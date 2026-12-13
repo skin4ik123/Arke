@@ -167,6 +167,39 @@ fn download_tree(
     Ok(whole)
 }
 
+/// An item of an archive opened as a folder, copied out to `target`: in one pass over the archive
+/// into a folder of its own beside `target`, then moved there, so a folder out of a solid 7z or
+/// a tar.gz isn't decoded again for each of its files. A file there already is replaced once the
+/// new one is whole, as [`download_tree`] replaces one; a folder going into one that is there
+/// already goes item by item, as [`download_tree`] merges.
+fn out_of_archive(
+    remotes: &Remotes,
+    url: &RemoteUrl,
+    entry: &Entry,
+    target: &Path,
+    sink: &Sink<'_>,
+) -> Result<bool, RemoteError> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let folder = target
+        .parent()
+        .filter(|_| !(entry.is_dir_like() && target.exists()));
+    let Some(folder) = folder else {
+        return download_tree(remotes, url, entry, target, sink);
+    };
+    if entry.is_dir_like() {
+        sink.add_total(remotes.archive_size_under(url)?);
+    }
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stage = folder.join(format!(".prostor-extract-{}-{n}", std::process::id()));
+    let result = remotes
+        .extract_from_archive(std::slice::from_ref(url), &stage, sink)
+        .and_then(|_| Ok(std::fs::rename(stage.join(&*entry.name), target)?));
+    let _ = std::fs::remove_dir_all(&stage);
+    result?;
+    sink.item_done();
+    Ok(true)
+}
+
 /// Where the server's `entry` goes in the local folder `dir`: under a Windows name that isn't in
 /// `taken` (lowercase names), which it is added to, and that nothing there has (Windows may hold
 /// two names for one that differ in lowercase).
@@ -1094,7 +1127,11 @@ impl RemoteShell {
                 }
                 (Some(from), None, Some(entry)) => {
                     // A file here is replaced once the new one is complete (`download_file`).
-                    let whole = download_tree(remotes, &from, &entry, &target, &sink)?;
+                    let whole = if from.scheme.is_archive() {
+                        out_of_archive(remotes, &from, &entry, &target, &sink)?
+                    } else {
+                        download_tree(remotes, &from, &entry, &target, &sink)?
+                    };
                     if is_move && whole {
                         remotes.delete(&from, &sink)?;
                     } else if is_move {

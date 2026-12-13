@@ -36,6 +36,9 @@ pub(crate) struct PasswordAsk {
     pub(crate) here: bool,
     /// The last password didn't open it.
     pub(crate) wrong: bool,
+    /// Opened as a folder, not extracted: the path in it to show once the password opens it
+    /// (`docs/fork/ARCHIVES.md`).
+    pub(crate) open: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

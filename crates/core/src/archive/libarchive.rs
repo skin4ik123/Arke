@@ -431,6 +431,33 @@ pub(super) fn extract(
     dest: &Path,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
+    extract_some(api, kind, archive, dest, opts, None)
+}
+
+/// Where an item goes under the destination when only some are taken out; `None`: not taken.
+type Pick<'a> = &'a dyn Fn(&Path) -> Option<PathBuf>;
+
+/// As [`extract`], only the items `pick` maps to a place under `dest` (an archive opened as a
+/// folder, part of it copied out: `browse.rs`).
+pub(super) fn extract_picked(
+    api: &'static Api,
+    kind: ArchiveKind,
+    archive: &Path,
+    dest: &Path,
+    opts: &ExtractOptions<'_>,
+    pick: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Result<ExtractSummary, ArchiveError> {
+    extract_some(api, kind, archive, dest, opts, Some(pick))
+}
+
+fn extract_some(
+    api: &'static Api,
+    kind: ArchiveKind,
+    archive: &Path,
+    dest: &Path,
+    opts: &ExtractOptions<'_>,
+    pick: Option<Pick<'_>>,
+) -> Result<ExtractSummary, ArchiveError> {
     let volumes = volumes_for(kind, archive);
     let total = volumes
         .iter()
@@ -452,7 +479,19 @@ pub(super) fn extract(
             summary.cancelled = true;
             return Ok(summary);
         }
-        let Some(rel) = places.relative(&header.name, opts.decode_legacy) else {
+        let rel = match pick {
+            None => places.relative(&header.name, opts.decode_legacy),
+            Some(pick) => {
+                let Some(rel) = super::safe_relative_path(&header.name, opts.decode_legacy)
+                    .and_then(|rel| pick(&rel))
+                else {
+                    // Not one of the items wanted (or a name that isn't safe): passed over.
+                    continue;
+                };
+                places.clear(&rel).then_some(rel)
+            }
+        };
+        let Some(rel) = rel else {
             summary.skipped_unsafe += 1;
             continue;
         };

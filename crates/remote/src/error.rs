@@ -81,6 +81,18 @@ pub enum RemoteError {
     /// The device was disconnected.
     #[error("{}", t!("remote.device_gone"))]
     DeviceGone,
+    /// An archive opened as a folder needs its password (`archive.rs`).
+    #[error("{}", t!("remote.archive_password"))]
+    ArchivePassword,
+    /// The password given doesn't open the archive.
+    #[error("{}", t!("remote.archive_wrong_password"))]
+    ArchiveWrongPassword,
+    /// An archive opened as a folder can't be changed in place yet.
+    #[error("{}", t!("remote.archive_read_only"))]
+    ArchiveReadOnly,
+    /// An archive couldn't be read: its own message.
+    #[error("{0}")]
+    Archive(String),
     /// The server answered with an error of its own.
     #[error("{}", t!("remote.server", reason = .0))]
     Server(String),
@@ -105,7 +117,9 @@ impl RemoteError {
             | Self::HostKeyChanged(_)
             // The sign-in dialog is where the user can allow plain http for the location.
             | Self::Insecure
-            | Self::BadKey(_) => FailKind::NeedsLogin,
+            | Self::BadKey(_)
+            | Self::ArchivePassword
+            | Self::ArchiveWrongPassword => FailKind::NeedsLogin,
             _ => FailKind::Other,
         }
     }
@@ -120,10 +134,15 @@ impl RemoteError {
     pub fn into_io(self) -> io::Error {
         let kind = match &self {
             Self::NotFound | Self::DeviceGone => io::ErrorKind::NotFound,
-            Self::Denied | Self::NeedsLogin | Self::LoginFailed | Self::Locked => {
-                io::ErrorKind::PermissionDenied
+            Self::Denied
+            | Self::NeedsLogin
+            | Self::LoginFailed
+            | Self::Locked
+            | Self::ArchivePassword
+            | Self::ArchiveWrongPassword => io::ErrorKind::PermissionDenied,
+            Self::ReadOnly | Self::IphoneReadOnly | Self::ArchiveReadOnly => {
+                io::ErrorKind::ReadOnlyFilesystem
             }
-            Self::ReadOnly | Self::IphoneReadOnly => io::ErrorKind::ReadOnlyFilesystem,
             Self::Exists => io::ErrorKind::AlreadyExists,
             Self::Timeout => io::ErrorKind::TimedOut,
             Self::Cancelled => io::ErrorKind::Interrupted,

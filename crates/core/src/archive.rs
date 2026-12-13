@@ -25,6 +25,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod browse;
 #[cfg(windows)]
 mod bsdtar;
 #[cfg(windows)]
@@ -1732,6 +1733,7 @@ mod tests {
     use parking_lot::Mutex;
     use zip::write::SimpleFileOptions;
 
+    mod browse;
     mod flatten;
     mod formats;
     mod parallel;

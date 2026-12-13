@@ -215,6 +215,18 @@ impl Workspace {
                 self.activate_pane(tab_ix, pane_ix, window, cx);
             }
             ExplorerEvent::ConflictAsked => {}
+            ExplorerEvent::NetLogin(path)
+                if let Some(url) = arke_core::remote::RemoteUrl::from_path(path)
+                    && url.scheme.is_archive() =>
+            {
+                let ask = crate::archive_password::PasswordAsk {
+                    archive: std::path::PathBuf::from(&url.host),
+                    here: false,
+                    wrong: false,
+                    open: Some(path.clone()),
+                };
+                self.ask_password(source, &ask, window, cx);
+            }
             ExplorerEvent::NetLogin(path) if arke_core::remote::is_remote(path) => {
                 self.remote_login(path, source, window, cx);
             }

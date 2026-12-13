@@ -13,6 +13,18 @@
 use super::{ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractSummary};
 use std::path::Path;
 
+/// Whether Windows' libarchive can be loaded in-process (Windows 11 23H2 and later).
+pub(super) fn in_process() -> bool {
+    #[cfg(windows)]
+    {
+        super::libarchive::api().is_some()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Lists an archive with Windows' libarchive.
 pub(super) fn list(
     kind: ArchiveKind,
@@ -54,6 +66,28 @@ pub(super) fn extract(
     }
     #[cfg(not(windows))]
     let _ = (archive, dest, opts);
+    Err(ArchiveError::SystemReaderMissing {
+        format: kind.label(),
+    })
+}
+
+/// Extracts the items `pick` maps to a place under `dest` (the others are passed over), with
+/// Windows' libarchive. Windows 10 without it: not available ([`ArchiveError::SystemReaderMissing`]).
+pub(super) fn extract_picked(
+    kind: ArchiveKind,
+    archive: &Path,
+    dest: &Path,
+    opts: &ExtractOptions<'_>,
+    pick: &dyn Fn(&Path) -> Option<std::path::PathBuf>,
+) -> Result<ExtractSummary, ArchiveError> {
+    #[cfg(windows)]
+    {
+        if let Some(api) = super::libarchive::api() {
+            return super::libarchive::extract_picked(api, kind, archive, dest, opts, pick);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (archive, dest, opts, pick);
     Err(ArchiveError::SystemReaderMissing {
         format: kind.label(),
     })

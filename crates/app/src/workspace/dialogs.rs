@@ -61,6 +61,8 @@ struct ArchivePasswordSlot {
     view: Entity<Explorer>,
     archive: PathBuf,
     here: bool,
+    /// Opened as a folder: the path in it to show once the password opens it.
+    open: Option<PathBuf>,
     _events: Subscription,
 }
 
@@ -117,6 +119,7 @@ impl Workspace {
             view,
             archive: ask.archive,
             here: ask.here,
+            open: ask.open,
             _events: events,
         });
         cx.notify();
@@ -135,10 +138,14 @@ impl Workspace {
         self.focus_active(window, cx);
         match event {
             ArchivePasswordEvent::Submit(password) => {
-                let password = password.clone();
-                slot.view.update(cx, |v, cx| {
-                    v.extract_archive(slot.archive, slot.here, Some(password), cx);
-                });
+                if let Some(path) = slot.open {
+                    self.open_archive_with(slot.view, slot.archive, path, password, window, cx);
+                } else {
+                    let password = password.clone();
+                    slot.view.update(cx, |v, cx| {
+                        v.extract_archive(slot.archive, slot.here, Some(password), cx);
+                    });
+                }
             }
             ArchivePasswordEvent::Closed => {
                 Leaving::start(
@@ -156,6 +163,50 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The password typed for an archive opened as a folder: checked (kept for the session
+    /// only, never saved), then `path` in it opens in `view`; asked again when it is wrong.
+    fn open_archive_with(
+        &mut self,
+        view: Entity<Explorer>,
+        archive: PathBuf,
+        path: PathBuf,
+        password: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let remotes = Arc::clone(&self.services.remotes);
+        let Some(url) = arke_core::remote::RemoteUrl::from_path(&path) else {
+            return;
+        };
+        let secret = password.to_owned();
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("archive-password", move || {
+            let _ = tx.send(remotes.sign_in(&url.with_path("/"), Some(secret), false));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.recv_async().await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if matches!(
+                    result,
+                    Err(arke_remote::error::RemoteError::ArchiveWrongPassword)
+                ) {
+                    let ask = PasswordAsk {
+                        archive,
+                        here: false,
+                        wrong: true,
+                        open: Some(path),
+                    };
+                    this.ask_password(&view, &ask, window, cx);
+                    return;
+                }
+                view.update(cx, |v, cx| v.navigate(path, arke_core::NavKind::New, cx));
+            });
+        })
+        .detach();
+    }
+
     /// Asks for the password of `archive` as the active pane's extraction would.
     #[cfg(test)]
     pub(crate) fn ask_password_for_test(
@@ -169,6 +220,7 @@ impl Workspace {
             archive,
             here: false,
             wrong: false,
+            open: None,
         };
         self.ask_password(&view, &ask, window, cx);
     }
