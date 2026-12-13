@@ -100,6 +100,7 @@ mod net_dialog;
 mod onboarding;
 mod op_center;
 mod op_queue;
+mod op_window;
 mod open_request;
 mod page_filter;
 mod palette;
@@ -570,6 +571,10 @@ fn app_main(mut args: Args) {
             if store.read(cx).loaded {
                 store.update(cx, |_, cx| cx.notify());
             }
+        }
+        // The file operations' window, as Windows' copy dialog.
+        if bench.is_none() {
+            op_window::follow(cx);
         }
         // The key that brings Arke forward from any program (#293); none is set by default.
         if bench.is_none() {

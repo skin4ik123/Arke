@@ -123,6 +123,27 @@ pub(crate) struct Job {
     samples: VecDeque<(Instant, u64, u64)>,
 }
 
+/// A running copy for tests, started at `started` (now when `None`).
+#[cfg(test)]
+pub(crate) fn test_job(id: u64, started: Option<Instant>) -> Job {
+    Job {
+        id,
+        verb: "op.copy",
+        subject: None,
+        progress: Arc::new(OpProgress::default()),
+        started: started.unwrap_or_else(Instant::now),
+        state: JobState::Running,
+        undo: None,
+        redo: None,
+        retry: None,
+        admin: None,
+        failures: None,
+        answers: Vec::new(),
+        was_queued: false,
+        samples: VecDeque::new(),
+    }
+}
+
 /// Where an operation that needs administrator permission stands (#586).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdminPhase {
