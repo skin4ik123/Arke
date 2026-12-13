@@ -473,7 +473,8 @@ fn opening_files_and_loading_places_run_off_ui_thread(cx: &mut TestAppContext) {
 #[gpui::test]
 fn opened_files_carry_the_view_sort(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\home", vec![file("a.png", 1), file("b.png", 2)]);
+    // Not pictures: Prostor's photo viewer opens those itself.
+    fs.insert_dir(r"C:\home", vec![file("a.txt", 1), file("b.txt", 2)]);
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\home");
     wait_until(cx, &view, "load", loaded(r"C:\home"));
@@ -487,7 +488,7 @@ fn opened_files_carry_the_view_sort(cx: &mut TestAppContext) {
     wait_shell("file opened", || !shell.opened.lock().is_empty());
     assert_eq!(
         shell.opened.lock().as_slice(),
-        [PathBuf::from(r"C:\home\b.png")]
+        [PathBuf::from(r"C:\home\b.txt")]
     );
     assert_eq!(shell.opened_sorts.lock().as_slice(), [Some(spec)]);
 }
