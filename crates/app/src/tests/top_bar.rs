@@ -1088,7 +1088,8 @@ fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
 /// #538: while the window narrows a frame at a time (as a resize does, or the preview pane sliding
 /// in), the path bar's levels fold into "…" and the drive stays whole in every frame. The levels
 /// are decided from the bar's width on the frame before, so they come out a little over; the
-/// middle levels and the current folder take that, never the drive's short name.
+/// middle levels and the current folder take that, never the drive's short name. (Where only two
+/// levels fit, the drive folds into "…" and the parent stays: Prostor's way.)
 #[gpui::test]
 fn the_drive_stays_whole_while_the_path_folds(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 1600.);
@@ -1104,8 +1105,14 @@ fn the_drive_stays_whole_while_the_path_folds(cx: &mut TestAppContext) {
         let crumb = cx
             .debug_bounds("crumb-0")
             .unwrap_or_else(|| panic!("{width} px: the drive is drawn"));
+        // Where only two levels fit, the folder above the current one stays and the drive folds
+        // into the "…" that then comes first ("… › parent › current folder"): that piece never
+        // shrinks. Shown, the drive is whole.
+        let drive_folded = cx.debug_bounds("crumb-more").is_some_and(|more| {
+            more.origin.x >= crumb.origin.x && more.origin.x < crumb.origin.x + crumb.size.width
+        });
         assert!(
-            near(crumb.size.width, drive, 0.5),
+            drive_folded || near(crumb.size.width, drive, 0.5),
             "{width} px: the drive is {crumb:?}, whole {drive:?}"
         );
         folded |= cx.debug_bounds("crumb-more").is_some();
