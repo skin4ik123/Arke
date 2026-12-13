@@ -685,33 +685,58 @@ fn took_icon(data: &[u8]) -> bool {
     })
 }
 
-/// The answer to "where is my icon" (`Shell_NotifyIconGetRect`, asked for the top-left corner,
-/// then the bottom-right one), from where Arke's taskbar drew it.
+/// The answer to "where is my icon" (`Shell_NotifyIconGetRect`), from where Arke's taskbar drew
+/// it: asked twice, for the top-left corner (`1`) and for the size (`2`), each packed as two
+/// 16-bit numbers.
 fn icon_place(data: &[u8]) -> Option<LRESULT> {
+    let (which, id) = place_question(data)?;
+    let (left, top, right, bottom) = ICON_PLACES.lock().as_ref().and_then(|places| {
+        id.guid
+            .filter(|&g| g != 0)
+            .and_then(|g| places.get(&TrayIconId::Guid(g)))
+            .or_else(|| places.get(&TrayIconId::Window(sign_extend(id.window), id.uid)))
+            .copied()
+    })?;
+    Some(LRESULT(place_answer(which, (left, top, right, bottom))))
+}
+
+/// Which icon a "where is my icon" question names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlaceAsked {
+    window: u32,
+    uid: u32,
+    guid: Option<u128>,
+}
+
+/// The part asked for (1: the top-left corner, 2: the size) and the icon, from the question's
+/// bytes: the signature, the part, then the program's `NOTIFYICONIDENTIFIER` as its process
+/// laid it out. A 64-bit program's is 32 bytes (4 of padding before its 32-bit window), a 32-bit
+/// program's 28.
+fn place_question(data: &[u8]) -> Option<(u32, PlaceAsked)> {
     if u32_at(data, 0)? != TRAY_SIGNATURE {
         return None;
     }
-    let corner = u32_at(data, 4)?;
-    let window = u32_at(data, 12)?;
-    let uid = u32_at(data, 16)?;
-    let guid = data.get(20..36).map(|bytes| {
+    let which = u32_at(data, 4)?;
+    let at = if u32_at(data, 8)? >= 32 { 16 } else { 12 };
+    let window = u32_at(data, at)?;
+    let uid = u32_at(data, at + 4)?;
+    let guid = data.get(at + 8..at + 24).map(|bytes| {
         let mut raw = [0u8; 16];
         raw.copy_from_slice(bytes);
         u128::from_le_bytes(raw)
     });
-    let (left, top, right, bottom) = ICON_PLACES.lock().as_ref().and_then(|places| {
-        guid.filter(|&g| g != 0)
-            .and_then(|g| places.get(&TrayIconId::Guid(g)))
-            .or_else(|| places.get(&TrayIconId::Window(sign_extend(window), uid)))
-            .copied()
-    })?;
+    Some((which, PlaceAsked { window, uid, guid }))
+}
+
+/// The answer to part `which` of the question for an icon drawn at `place`.
+fn place_answer(which: u32, (left, top, right, bottom): ScreenRect) -> isize {
     let pack = |x: i32, y: i32| ((x as u32) & 0xFFFF) | (((y as u32) & 0xFFFF) << 16);
-    let packed = if corner == 1 {
-        pack(left, top)
+    let packed = if which == 2 {
+        pack(right - left, bottom - top)
     } else {
-        pack(right, bottom)
+        pack(left, top)
     };
-    Some(LRESULT(isize::try_from(packed).unwrap_or(0)))
+    isize::try_from(packed).unwrap_or(0)
 }
 
 /// Every half second: the tray window first again (Explorer may have put its own above it), and
@@ -748,6 +773,46 @@ fn keep(hwnd: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Where is my icon" from a 64-bit program, as Windows 10 sent it (window 0x1001B8, icon
+    /// 1, no GUID): the size asked first, then the corner.
+    #[test]
+    fn a_64_bit_programs_place_question_is_read_past_its_padding() {
+        let mut data = vec![0u8; 40];
+        data[0..4].copy_from_slice(&TRAY_SIGNATURE.to_le_bytes());
+        data[4..8].copy_from_slice(&2u32.to_le_bytes());
+        data[8..12].copy_from_slice(&32u32.to_le_bytes());
+        data[16..20].copy_from_slice(&0x0010_01B8u32.to_le_bytes());
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        let asked = PlaceAsked {
+            window: 0x0010_01B8,
+            uid: 1,
+            guid: Some(0),
+        };
+        assert_eq!(place_question(&data), Some((2, asked)));
+    }
+
+    #[test]
+    fn a_32_bit_programs_place_question_has_no_padding() {
+        let mut data = vec![0u8; 36];
+        data[0..4].copy_from_slice(&TRAY_SIGNATURE.to_le_bytes());
+        data[4..8].copy_from_slice(&1u32.to_le_bytes());
+        data[8..12].copy_from_slice(&28u32.to_le_bytes());
+        data[12..16].copy_from_slice(&0x0012_3456u32.to_le_bytes());
+        data[16..20].copy_from_slice(&9u32.to_le_bytes());
+        data[20..24].copy_from_slice(&0xAABB_CCDDu32.to_le_bytes());
+        let (which, asked) = place_question(&data).unwrap();
+        assert_eq!((which, asked.window, asked.uid), (1, 0x0012_3456, 9));
+        assert_eq!(asked.guid, Some(0xAABB_CCDD));
+    }
+
+    /// Windows adds the second answer to the first: it is the size, not the far corner.
+    #[test]
+    fn the_place_answers_are_the_corner_then_the_size() {
+        let place = (768, 731, 798, 765);
+        assert_eq!(place_answer(1, place), 0x02DB_0300); // 731, 768
+        assert_eq!(place_answer(2, place), 0x0022_001E); // 34, 30
+    }
 
     /// A `SHELLTRAYDATA` as `Shell_NotifyIcon` sends it.
     fn notice_bytes(message: u32, flags: u32, tip: &str) -> Vec<u8> {

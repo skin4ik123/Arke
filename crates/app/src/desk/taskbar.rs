@@ -514,9 +514,10 @@ pub(super) struct Bar {
     list: Option<List>,
     /// Where each button was drawn, in this window, for its list to open over it.
     drawn: Drawn,
-    /// Where the notification area's icons were drawn, and what programs were last told of it.
+    /// Where the notification area's icons were drawn.
     tray_places: TrayPlaces,
-    told_places: Vec<(TrayIconId, (i32, i32, i32, i32))>,
+    /// The places the programs were last told of (see `tray`).
+    told_places: TrayPlaces,
     /// Has the keyboard while a sticky list is open.
     focus: FocusHandle,
     /// The width the buttons had on the last frame (logical pixels; 0 before the first): those
@@ -555,7 +556,7 @@ impl Bar {
             drawn: Rc::default(),
             tray_places: Rc::default(),
             tiles_room: Rc::default(),
-            told_places: Vec::new(),
+            told_places: Rc::default(),
             focus: cx.focus_handle(),
             _observe: [observe, follow_settings],
         }
@@ -2282,6 +2283,23 @@ impl Bar {
                 }))
                 .into_any_element()
         });
+        // Painted after the icons, which noted their places as they were laid out: the programs
+        // are told at once where their icons are (`Shell_NotifyIconGetRect`), not only at the
+        // bar's next redraw, which may not come before a program asks.
+        let places = Rc::clone(&self.tray_places);
+        let told = Rc::clone(&self.told_places);
+        let primary = self.screen.primary;
+        let tell = gpui::canvas(
+            |_, _, _| {},
+            move |_, (), _, _| {
+                let now = places.borrow().clone();
+                if primary && *told.borrow() != now {
+                    told.replace(now.clone());
+                    shell_desk::place_icons(now);
+                }
+            },
+        )
+        .size_0();
         div()
             .flex()
             .items_center()
@@ -2292,6 +2310,7 @@ impl Bar {
                     .enumerate()
                     .map(|(ix, look)| self.tray_icon(ix, look, cx)),
             )
+            .child(tell)
             .into_any_element()
     }
 
@@ -2416,15 +2435,6 @@ impl Bar {
             });
         });
         self.resting = Some((key, wait));
-    }
-
-    /// Tells the programs where their icons are, when that changed since the last frame.
-    fn tell_tray_places(&mut self) {
-        let places = self.tray_places.borrow().clone();
-        if self.screen.primary && places != self.told_places {
-            self.told_places.clone_from(&places);
-            shell_desk::place_icons(places);
-        }
     }
 
     /// The system drive short of room: its icon with a warning dot; a click lists how much is
@@ -2567,7 +2577,6 @@ impl Render for Bar {
                 tasks.low_disk.clone(),
             )
         };
-        self.tell_tray_places();
         div()
             .id("taskbar")
             .track_focus(&self.focus)
