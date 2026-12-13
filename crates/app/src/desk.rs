@@ -296,11 +296,11 @@ pub(crate) fn note_moved_by_hand() {
     MOVED_BY_HAND.store(true, Ordering::Relaxed);
 }
 
-/// Where the shell's desktop items are now, unless the shell laid them all out again since the
-/// desktop last saw them (its cache): then where it saw them. Windows lays every icon out again,
-/// in columns, when the work area changes, and Prostor ended without putting them back (ended by
-/// Task Manager, a crash) is followed by such a layout. Only for the start after a taskbar that
-/// didn't give its strip back: a layout made by hand while Prostor didn't run stays.
+/// Where the shell's desktop items are now, unless the shell laid most of them out again since
+/// the desktop last saw them (its cache): then where it saw them. On some PCs Windows lays every
+/// icon out again, in columns, when the work area changes: Prostor ended without putting them back
+/// (Task Manager, a crash) leaves such a layout, and so may Windows' taskbar given back at the
+/// start. For the start only: at the quit the icons are where they are.
 pub(crate) fn items_as_last_seen() -> Option<Vec<(String, (i32, i32))>> {
     let now = shell_desk::layout()?;
     let live: Vec<(String, (i32, i32))> = now

@@ -122,9 +122,11 @@ pub(super) fn start(cx: &mut App) -> Shared {
         native_hidden: false,
     }));
     // Where the desktop's icons are before Windows' taskbar gives its strip up and Prostor's
-    // takes one: the change of the work area between can move icons near the edge, and Windows
-    // doesn't move them back. They are put back once the bars have their strips.
-    let before = crate::desk::items_now();
+    // takes one: the change of the work area between can move icons, all of them on some PCs, and
+    // Windows doesn't move them back. They are put back once the bars have their strips. Where
+    // Windows laid them all out again already (Windows' taskbar given back a moment ago at the
+    // start), where Prostor's desktop last saw them.
+    let before = crate::desk::items_as_last_seen();
     arrange(&shared, false, cx);
     // Only where Prostor's bar takes the strip Windows' gave up (the bottom): at another edge the
     // places before are under the bar now, and Windows moves those icons out of its way.
