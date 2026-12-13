@@ -592,6 +592,8 @@ pub(super) struct Bar {
     /// Buttons whose program was just started from them, and when: they bounce until a window
     /// shows ([`LAUNCH_BOUNCE`]).
     launching: HashMap<GroupKey, Instant>,
+    /// The windows' button places last told to Windows, for minimizing into them.
+    told_buttons: Vec<(WindowRef, (i32, i32, i32, i32))>,
     /// The places the programs were last told of (see `tray`).
     told_places: TrayPlaces,
     /// Has the keyboard while a sticky list is open.
@@ -641,6 +643,7 @@ impl Bar {
             tray_places: Rc::default(),
             tip_off: None,
             launching: HashMap::new(),
+            told_buttons: Vec::new(),
             tiles_room: Rc::default(),
             counting_bin: false,
             told_places: Rc::default(),
@@ -835,6 +838,35 @@ impl Bar {
             })
             .detach();
         self.bounce(key, cx);
+    }
+
+    /// Tells Windows where each window's button is (the screen's physical pixels), as drawn on the
+    /// last frame: a window minimized from anywhere (its title bar, Win+Down) goes into its
+    /// button on this taskbar and comes back out of it, not to Windows' hidden taskbar.
+    fn tell_buttons(&mut self, window: &Window, cx: &App) {
+        let scale = window.scale_factor();
+        let origin = window.bounds().origin;
+        let at = |x: gpui::Pixels, base: gpui::Pixels| {
+            ((f32::from(base) + f32::from(x)) * scale).round() as i32
+        };
+        let tasks = self.tasks.read(cx);
+        let mut buttons = Vec::new();
+        for (key, bounds) in self.drawn.borrow().iter() {
+            let Some(group) = tasks.groups.iter().find(|g| &g.key == key) else {
+                continue;
+            };
+            let place = (
+                at(bounds.origin.x, origin.x),
+                at(bounds.origin.y, origin.y),
+                at(bounds.origin.x + bounds.size.width, origin.x),
+                at(bounds.origin.y + bounds.size.height, origin.y),
+            );
+            buttons.extend(tasks.windows_of(group).map(|w| (w.window, place)));
+        }
+        if buttons != self.told_buttons {
+            shell_desk::set_buttons(self.screen.id, buttons.clone());
+            self.told_buttons = buttons;
+        }
     }
 
     /// The button `key` bounces while its program starts; it stops once a window of it shows
@@ -3195,6 +3227,7 @@ impl Render for Bar {
                 },
             )
         };
+        self.tell_buttons(window, cx);
         // A program whose window showed stops bouncing.
         self.launching.retain(|key, at| {
             at.elapsed() < LAUNCH_BOUNCE && !looks.iter().any(|l| &l.key == key && l.running)

@@ -291,10 +291,74 @@ mod hook {
     pub(super) const CREATED: usize = 1;
     pub(super) const DESTROYED: usize = 2;
     pub(super) const ACTIVATED: usize = 4;
+    pub(super) const GETMINRECT: usize = 5;
     pub(super) const REDRAW: usize = 6;
     pub(super) const REPLACED: usize = 13;
     pub(super) const MONITOR: usize = 16;
     pub(super) const HIGH: usize = 0x8000;
+}
+
+/// Where each window's taskbar button is on the screen (physical pixels), by taskbar (its
+/// screen's id): Windows minimizes a window into it and restores it out of it, asking the taskbar
+/// (`HSHELL_GETMINRECT`), as its own taskbar's buttons are. Set by the taskbars as they draw.
+static BUTTONS: parking_lot::Mutex<Vec<(isize, Buttons)>> = parking_lot::Mutex::new(Vec::new());
+
+/// A taskbar's windows and their buttons' places.
+type Buttons = Vec<(isize, RECT)>;
+
+/// The taskbar on screen `bar` has its windows' buttons at these places (left, top, right,
+/// bottom, the screen's physical pixels).
+pub fn set_buttons(bar: isize, buttons: Vec<(WindowRef, (i32, i32, i32, i32))>) {
+    let rects = buttons
+        .into_iter()
+        .map(|(w, (left, top, right, bottom))| {
+            (
+                w.raw(),
+                RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+            )
+        })
+        .collect();
+    let mut all = BUTTONS.lock();
+    all.retain(|(b, _)| *b != bar);
+    all.push((bar, rects));
+}
+
+/// The button of `window` on any taskbar.
+fn button_of(window: isize) -> Option<RECT> {
+    let all = BUTTONS.lock();
+    all.iter()
+        .flat_map(|(_, rects)| rects.iter())
+        .find(|(w, _)| *w == window)
+        .map(|(_, rect)| *rect)
+}
+
+/// `SHELLHOOKINFO` (winuser.h): the window and the place, for `HSHELL_GETMINRECT`.
+#[repr(C)]
+struct ShellHookInfo {
+    hwnd: HWND,
+    rc: RECT,
+}
+
+/// `HSHELL_GETMINRECT`: Windows asks where a window being minimized or restored goes to or comes
+/// from; `info` names the window and takes the place. Whether it was answered.
+fn answer_min_rect(info: *mut ShellHookInfo) -> bool {
+    if info.is_null() {
+        return false;
+    }
+    // SAFETY: Windows hands the hook a valid `SHELLHOOKINFO` for this message, read and written
+    // while it waits for the answer.
+    let window = unsafe { (*info).hwnd }.0 as isize;
+    let Some(rect) = button_of(window) else {
+        return false;
+    };
+    // SAFETY: as above.
+    unsafe { (*info).rc = rect };
+    true
 }
 
 /// What a shell hook message (`code`, `window`) means for the taskbar.
@@ -398,9 +462,14 @@ unsafe extern "system" fn hook_proc(
     });
     if let Some((tx, message)) = sink
         && msg == message
-        && let Some(event) = event_of(wparam.0, lparam.0)
     {
-        let _ = tx.send(event);
+        // Where a window is minimized to: its button on Prostor's taskbar.
+        if wparam.0 == hook::GETMINRECT && answer_min_rect(lparam.0 as *mut ShellHookInfo) {
+            return LRESULT(1);
+        }
+        if let Some(event) = event_of(wparam.0, lparam.0) {
+            let _ = tx.send(event);
+        }
     }
     // SAFETY: default handling for every message of our own window.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
