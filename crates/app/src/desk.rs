@@ -1917,13 +1917,21 @@ fn grid_places(
             )
     };
     let at = |(col, row): (i32, i32)| (origin.0 + col * sx, origin.1 + row * sy);
-    // The cells wholly inside the area.
-    let first_col = (area.left - origin.0).div_euclid(sx)
-        + i32::from((area.left - origin.0).rem_euclid(sx) != 0);
-    let first_row =
-        (area.top - origin.1).div_euclid(sy) + i32::from((area.top - origin.1).rem_euclid(sy) != 0);
-    let last_col = (area.right - origin.0).div_euclid(sx).max(first_col);
-    let last_row = (area.bottom - origin.1).div_euclid(sy).max(first_row);
+    // The cells wholly inside the area. They start at its edges (an item stands in its cell as
+    // far in as the grid's items stand from the screen's edge), so an item's corner may come
+    // that much past `area.right` and `area.bottom`, which are for a cell's corner.
+    let margin = (
+        (origin.0 - area.left).rem_euclid(sx),
+        (origin.1 - area.top).rem_euclid(sy),
+    );
+    let first_col = (area.left + margin.0 - origin.0).div_euclid(sx);
+    let first_row = (area.top + margin.1 - origin.1).div_euclid(sy);
+    let last_col = (area.right + margin.0 - origin.0)
+        .div_euclid(sx)
+        .max(first_col);
+    let last_row = (area.bottom + margin.1 - origin.1)
+        .div_euclid(sy)
+        .max(first_row);
     let nearest = |v: i32, o: i32, s: i32| {
         let from = v - o;
         from.div_euclid(s) + i32::from(from.rem_euclid(s) * 2 >= s)
@@ -2007,10 +2015,11 @@ mod grid_tests {
     #[test]
     fn no_icon_stands_past_the_work_area() {
         let others = [(10, 2)];
-        // Past the right and bottom (under the taskbar): the last whole cells.
+        // Past the right and bottom (under the taskbar): the last whole cells, which end at the
+        // area's edges (1000 x 720).
         assert_eq!(
             grid_places(&[(2000, 2000)], &others, (100, 120), AREA),
-            [(810, 482)]
+            [(910, 602)]
         );
         // Past the left and top: the first cell is taken, so the one below it.
         assert_eq!(
