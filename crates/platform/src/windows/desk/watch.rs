@@ -1,8 +1,14 @@
 //! What changes the desktop: its items (the user's and the public desktop's, and the shell's own
 //! items), the wallpaper, the screens, and Explorer starting again (which makes a new desktop view
 //! for Arke's desktop to lay itself into). A hidden top-level window on a thread of its own hears
-//! them, as broadcasts reach only top-level windows, and passes them on; nothing is polled. The
-//! taskbar hears Windows' look and clock changing the same way.
+//! them, as broadcasts reach only top-level windows, and passes them on. The taskbar hears
+//! Windows' look and clock changing the same way.
+//!
+//! Explorer starting again is also looked for every few seconds ([`SHELL_CHECK_MS`]): the
+//! shell's desktop view or its taskbar is another window than before. Its "TaskbarCreated"
+//! broadcast doesn't always come (an Explorer started while Arke's notification area window,
+//! of the same class as its taskbar, is there), and Arke's desktop, a child of the old view,
+//! would stay gone.
 
 use std::cell::Cell;
 
@@ -18,9 +24,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
-    RegisterWindowMessageW, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, WM_APP, WM_DISPLAYCHANGE,
-    WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_TIMECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW,
-    WS_POPUP,
+    RegisterWindowMessageW, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, SetTimer, WM_APP,
+    WM_DISPLAYCHANGE, WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::w;
 
@@ -47,6 +53,8 @@ const WM_DESK_ITEMS: u32 = WM_APP + 41;
 thread_local! {
     /// Where the window's procedure passes changes on to, and `TaskbarCreated`'s number.
     static SINK: Cell<Option<(flume::Sender<DeskChange>, u32)>> = const { Cell::new(None) };
+    /// The shell's desktop view and taskbar windows at the last look (0: none).
+    static SHELL: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
 }
 
 /// Starts watching; changes arrive on the returned channel.
@@ -139,6 +147,9 @@ fn run(changes: flume::Sender<DeskChange>) -> windows::core::Result<()> {
     if id == 0 {
         log::info!("desktop: no shell change notices");
     }
+    SHELL.with(|s| s.set(shell_windows()));
+    // SAFETY: a timer of this thread's own window; WM_TIMER comes to `window_proc`.
+    unsafe { SetTimer(Some(hwnd), SHELL_TIMER, SHELL_CHECK_MS, None) };
     let mut msg = MSG::default();
     // SAFETY: standard message loop for this thread's window.
     while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.as_bool() {
@@ -147,6 +158,25 @@ fn run(changes: flume::Sender<DeskChange>) -> windows::core::Result<()> {
     }
     drop(folders);
     Ok(())
+}
+
+/// How often the shell's windows are looked at, for Explorer starting again.
+const SHELL_CHECK_MS: u32 = 3000;
+/// The timer that looks.
+const SHELL_TIMER: usize = 0x5E11;
+
+/// The shell's desktop view and its taskbar (not Arke's notification area), as numbers; 0 for
+/// one that isn't there.
+fn shell_windows() -> (isize, isize) {
+    let view = super::desk_view().map_or(0, crate::types::WindowRef::raw);
+    let taskbar = super::tray::windows_tray().map_or(0, |hwnd| hwnd.0 as isize);
+    (view, taskbar)
+}
+
+/// Whether the shell's windows went from `before` to `now` the way Explorer starting again makes
+/// them: another view or taskbar than before, there now.
+const fn shell_started_again(before: (isize, isize), now: (isize, isize)) -> bool {
+    (now.0 != 0 && now.0 != before.0) || (now.1 != 0 && before.1 != 0 && now.1 != before.1)
 }
 
 /// What a message to the window means for the desktop; `area` is the name a setting change
@@ -201,6 +231,21 @@ unsafe extern "system" fn window_proc(
     {
         let _ = tx.send(change);
     }
+    if msg == WM_TIMER && wparam.0 == SHELL_TIMER {
+        let now = shell_windows();
+        let before = SHELL.with(|s| s.replace(now));
+        if shell_started_again(before, now)
+            && let Some((tx, _)) = SINK.with(|s| {
+                let sink = s.take();
+                let copy = sink.as_ref().map(|(tx, r)| (tx.clone(), *r));
+                s.set(sink);
+                copy
+            })
+        {
+            log::info!("desktop: the shell's windows are new (Explorer started again)");
+            let _ = tx.send(DeskChange::ShellRestarted);
+        }
+    }
     // SAFETY: default handling for every message of our own window.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -218,6 +263,19 @@ impl Drop for KnownList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_shell_windows_are_explorer_starting_again() {
+        // Explorer gone: nothing yet; back with a new view: started again.
+        assert!(!shell_started_again((10, 20), (0, 0)));
+        assert!(shell_started_again((0, 0), (11, 21)));
+        // The view moved (from Progman to a WorkerW), or a new taskbar of Windows'.
+        assert!(shell_started_again((10, 20), (12, 20)));
+        assert!(shell_started_again((10, 20), (10, 22)));
+        // The same windows, or the taskbar found for the first time: nothing.
+        assert!(!shell_started_again((10, 20), (10, 20)));
+        assert!(!shell_started_again((10, 0), (10, 20)));
+    }
 
     #[test]
     fn messages_map_to_changes() {

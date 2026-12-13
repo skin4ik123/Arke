@@ -505,7 +505,7 @@ fn click_messages(icon: &TrayIcon, click: TrayClick, (x, y): (i32, i32)) -> Vec<
 }
 
 /// Windows' own `Shell_TrayWnd`: the first one that isn't the taskbar's.
-fn windows_tray() -> Option<HWND> {
+pub(super) fn windows_tray() -> Option<HWND> {
     let mut after: Option<HWND> = None;
     loop {
         // SAFETY: reads only the static class name; `after` came from this loop.
