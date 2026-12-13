@@ -707,6 +707,18 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "holds the desktop's cache writes while icons are put back; never drawn",
     ),
     (
+        "desk/items.rs THIS_PC",
+        "This PC's picture, decoded once; never changes",
+    ),
+    (
+        "desk/items.rs BIN_EMPTY",
+        "the empty Recycle Bin's picture, decoded once; never changes",
+    ),
+    (
+        "desk/items.rs BIN_FULL",
+        "the full Recycle Bin's picture, decoded once; never changes",
+    ),
+    (
         "desk/menu.rs SERIAL",
         "number counter telling the desktop's menus apart; never drawn",
     ),

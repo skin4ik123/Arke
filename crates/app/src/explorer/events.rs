@@ -60,6 +60,9 @@ impl Explorer {
                     cx.notify();
                 }
             }
+            AppEvent::JobNamed { job, verb, subject } => {
+                crate::op_center::OpCenter::name_job(cx, job, verb, subject);
+            }
             AppEvent::OpenFailed { path, error } => {
                 let name = path.file_name().unwrap_or(path.as_os_str());
                 self.error = Some(

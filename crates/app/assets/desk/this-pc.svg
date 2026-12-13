@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3f47"/>
+      <stop offset="1" stop-color="#1f2329"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5cc2ff"/>
+      <stop offset="0.55" stop-color="#2b86f0"/>
+      <stop offset="1" stop-color="#1450c4"/>
+    </linearGradient>
+    <linearGradient id="bloom" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="stand" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b9c0c8"/>
+      <stop offset="1" stop-color="#8e969f"/>
+    </linearGradient>
+  </defs>
+  <path d="M20 35h8l1.2 5.5h-10.4z" fill="url(#stand)"/>
+  <rect x="13" y="40" width="22" height="3.2" rx="1.6" fill="url(#stand)"/>
+  <rect x="3.5" y="7" width="41" height="29" rx="3.2" fill="url(#bezel)"/>
+  <rect x="5.6" y="9.1" width="36.8" height="24.8" rx="1.6" fill="url(#screen)"/>
+  <path d="M5.6 30.5c8-1.2 15.5-6.4 20.6-14.2 3.2-4.9 8.7-7.2 16.2-7.2v4.2c-6.2.4-10.6 2.6-13.6 6.9-5.3 7.6-12.8 12.7-23.2 13.9z" fill="url(#bloom)"/>
+  <rect x="3.5" y="7" width="41" height="29" rx="3.2" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+</svg>

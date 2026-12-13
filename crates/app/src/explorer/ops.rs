@@ -1461,6 +1461,7 @@ impl Explorer {
                         }
                     };
                     verb = op.verb();
+                    name_job(&tx, &follow, verb);
                     let (result, undo, handed_off, landed, lossy) = env.run(&op, &progress);
                     drop(late);
                     if let Some(names) = landed {
@@ -3310,6 +3311,14 @@ fn batch_names(stem: &str, exts: &[&str]) -> Vec<String> {
             format!("{stem} ({n}){ext}")
         })
         .collect()
+}
+
+/// A job named while it runs ("Copy 3,000 items"), not "Paste" until it is done: told as soon as
+/// what it does is known.
+fn name_job(tx: &flume::Sender<AppEvent>, follow: &OpFollowUp, verb: &'static str) {
+    if let (Some(job), Some(subject)) = (follow.job, follow.subject.clone()) {
+        let _ = tx.send(AppEvent::JobNamed { job, verb, subject });
+    }
 }
 
 #[cfg(test)]

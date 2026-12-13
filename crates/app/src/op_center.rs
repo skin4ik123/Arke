@@ -856,6 +856,19 @@ impl OpCenter {
         });
     }
 
+    /// A paste read the clipboard: what it does (copy or move) and to what, while it runs.
+    pub(crate) fn name_job(cx: &mut App, id: u64, verb: &'static str, subject: (String, usize)) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) {
+                job.verb = verb;
+                job.subject = Some(subject);
+            }
+        });
+    }
+
     /// Paste learns its target only after reading the clipboard.
     pub(crate) fn set_subject(cx: &mut App, id: u64, subject: (String, usize)) {
         if !cx.has_global::<Self>() {

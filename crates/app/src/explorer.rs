@@ -374,6 +374,13 @@ pub(crate) struct Services {
 
 pub(crate) enum AppEvent {
     Io(IoEvent),
+    /// A running job learned what it does (a paste, once the clipboard is read): its title shows
+    /// it while it runs, not only once it is done.
+    JobNamed {
+        job: u64,
+        verb: &'static str,
+        subject: (String, usize),
+    },
     Search(SearchResults),
     Places(Vec<Place>),
     /// Refreshed disk capacity: (root, (free, total)).

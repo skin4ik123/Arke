@@ -699,6 +699,8 @@ struct Shown {
     /// `ARKE_DESK_DEBUG`: what the shell reported, drawn in a corner (for the screenshots the
     /// fork's checks take on Windows).
     diagnostics: bool,
+    /// The Recycle Bin holds something, as Windows' own desktop shows it: read with the layout.
+    bin_full: bool,
 }
 
 /// A marquee being drawn from the desktop's empty space.
@@ -865,6 +867,7 @@ impl Desk {
             shown: Shown {
                 translucent_marquee: shell_desk::translucent_marquee(),
                 diagnostics: std::env::var_os("ARKE_DESK_DEBUG").is_some(),
+                bin_full: shell_desk::recycle_bin_looks_full(),
             },
             hover_trail: Vec::new(),
             hover_serial: 0,
@@ -1176,6 +1179,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.view_state = view;
+        self.shown.bin_full = shell_desk::recycle_bin_looks_full();
         // Icons of another size (View › Large icons...) are read again.
         let icon_px = icon_px_of(&layout, self.scale);
         if icon_px != self.icon_px {
@@ -1660,6 +1664,7 @@ impl Desk {
                     ring: on_cursor && focused && self.keys_used,
                     whole_name: selected && on_cursor && focused,
                     fading: self.hover_fade(&item.parsing),
+                    bin_full: self.shown.bin_full,
                     rename: self.rename_box(&item.parsing).map(|input| {
                         let typed = input.read(cx).text().to_owned();
                         let width = rename::text_width(window, &typed);

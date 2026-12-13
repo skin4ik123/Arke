@@ -287,6 +287,24 @@ pub fn empty_recycle_bin() -> bool {
     .is_ok()
 }
 
+/// Whether the Recycle Bin holds anything, as its icon on Windows' own desktop shows: Explorer
+/// sets the bin's current icon (`DefaultIcon`'s default) to its full or its empty one, so this
+/// reads the registry and counts nothing (counting reads every item: seconds on a big bin).
+pub fn recycle_bin_looks_full() -> bool {
+    const ICON: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon";
+    let read = |value: &str| {
+        crate::windows::read_reg_string(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            ICON,
+            value,
+        )
+    };
+    match (read(""), read("Full")) {
+        (Some(now), Some(full)) => now.eq_ignore_ascii_case(&full),
+        _ => false,
+    }
+}
+
 /// Bytes and items in every drive's Recycle Bin, as Windows counts them. Windows reads each item
 /// for it: seconds on a big bin. Background thread.
 pub fn recycle_bin_holds() -> Option<(u64, u64)> {

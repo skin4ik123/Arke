@@ -146,6 +146,42 @@ pub(super) struct Look {
     pub(super) whole_name: bool,
     /// Its hover highlight is fading out: the fade's serial.
     pub(super) fading: Option<u64>,
+    /// The Recycle Bin holds something (its full icon).
+    pub(super) bin_full: bool,
+}
+
+/// This PC and the Recycle Bin as Prostor draws them on Windows 10, in Windows 11's look (vectors,
+/// sharp at any size).
+static THIS_PC: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+    std::sync::LazyLock::new(|| svg_image(include_bytes!("../../assets/desk/this-pc.svg")));
+static BIN_EMPTY: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+    std::sync::LazyLock::new(|| svg_image(include_bytes!("../../assets/desk/bin-empty.svg")));
+static BIN_FULL: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+    std::sync::LazyLock::new(|| svg_image(include_bytes!("../../assets/desk/bin-full.svg")));
+
+fn svg_image(bytes: &'static [u8]) -> std::sync::Arc<gpui::Image> {
+    std::sync::Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Svg,
+        bytes.to_vec(),
+    ))
+}
+
+/// This PC's parsing name.
+const THIS_PC_ITEM: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+/// The picture Prostor draws for `item` on Windows 10 instead of Windows' icon of the older look:
+/// This PC and the Recycle Bin (full or empty). `None`: Windows' icon (or a folder, below).
+fn own_picture(item: &DeskItem, bin_full: bool) -> Option<std::sync::Arc<gpui::Image>> {
+    if !shell_desk::windows_10() {
+        return None;
+    }
+    if item.kind == ItemKind::RecycleBin {
+        let bin = if bin_full { &BIN_FULL } else { &BIN_EMPTY };
+        return Some(std::sync::Arc::clone(bin));
+    }
+    item.parsing
+        .eq_ignore_ascii_case(THIS_PC_ITEM)
+        .then(|| std::sync::Arc::clone(&THIS_PC))
 }
 
 /// Whether `item` is a plain folder drawn as Prostor draws folders, as Windows 11's, on Windows 10
@@ -250,7 +286,9 @@ impl Desk {
                     .items_end()
                     .justify_center()
                     .map(|d| {
-                        if own_folder(item) {
+                        if let Some(picture) = own_picture(item, look.bin_full) {
+                            d.child(img(picture).size(geometry.icon).flex_none())
+                        } else if own_folder(item) {
                             d.child(crate::explorer::kind_icon(
                                 arke_core::filetype::FileKind::Folder,
                                 geometry.icon,
