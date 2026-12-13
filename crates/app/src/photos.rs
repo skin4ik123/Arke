@@ -118,6 +118,13 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
         Ok(handle) => {
             let _ = handle.update(cx, |viewer, window, cx| {
                 window.focus(&viewer.focus, cx);
+                window.activate_window();
+                // Opened for Prostor's desktop, another process had the click: the viewer takes
+                // the foreground (and the keys) as Start's launcher does.
+                #[cfg(windows)]
+                if let Some(me) = crate::shell::window_ref(window) {
+                    crate::platform::desk::take_foreground(me);
+                }
             });
         }
         Err(err) => log::warn!("photos: the window didn't open: {err}"),
