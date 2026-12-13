@@ -314,6 +314,17 @@ error.shortcut_no_target:
   ru: "Этот ярлык не указывает на файл или папку"
   fr: "Ce raccourci ne pointe pas vers un fichier ou un dossier"
   ko: "이 바로 가기는 파일이나 폴더를 가리키지 않습니다"
+error.print_failed:
+  en: "Couldn't print %{name}: %{error}"
+  zh-TW: "無法列印 %{name}：%{error}"
+  zh-CN: "无法打印 %{name}：%{error}"
+  de: "%{name} konnte nicht gedruckt werden: %{error}"
+  es: "No se pudo imprimir %{name}: %{error}"
+  pt-BR: "Não foi possível imprimir %{name}: %{error}"
+  ja: "%{name} を印刷できませんでした: %{error}"
+  ru: "Не удалось напечатать %{name}: %{error}"
+  fr: "Impossible d’imprimer %{name} : %{error}"
+  ko: "%{name}을(를) 인쇄할 수 없습니다: %{error}"
 error.cloud_pin_failed:
   en: "Couldn't change how these files are kept: %{error}"
   zh-TW: 無法變更這些檔案的保留方式：%{error}

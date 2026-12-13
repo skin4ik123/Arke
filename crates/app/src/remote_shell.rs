@@ -1674,6 +1674,15 @@ impl Shell for RemoteShell {
     fn is_flash_drive(&self, root: &Path) -> bool {
         remote(root).is_none() && self.inner.is_flash_drive(root)
     }
+    fn can_print(&self, path: &Path) -> bool {
+        remote(path).is_none() && self.inner.can_print(path)
+    }
+    fn print(&self, path: &Path) -> Result<(), ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::Unsupported);
+        }
+        self.inner.print(path)
+    }
     fn is_optical(&self, root: &Path) -> bool {
         remote(root).is_none() && self.inner.is_optical(root)
     }

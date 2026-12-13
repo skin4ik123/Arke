@@ -195,6 +195,7 @@ icons![
     Update => "update",
     Feedback => "feedback",
     Tray => "tray",
+    Printer => "printer",
     TabNew => "tab-new",
     TabOpen => "tab-open",
     // Dual pane: synchronized browsing, folder compare; saved workspaces

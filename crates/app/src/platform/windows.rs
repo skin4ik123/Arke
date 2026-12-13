@@ -9,8 +9,9 @@ pub(crate) mod pipe;
 mod remote_clip;
 
 use rust_i18n::t;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use arke_core::wide;
@@ -1643,6 +1644,38 @@ impl Shell for WinShell {
         crate::platform::windows::eject::is_ejectable(root)
     }
 
+    fn can_print(&self, path: &Path) -> bool {
+        has_print_verb(path)
+    }
+
+    fn print(&self, path: &Path) -> Result<(), ShellError> {
+        use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        let verb = wide("print");
+        // Past `MAX_PATH`, by a form short enough (#645).
+        let file = wide(long_path::shell_form(path).as_os_str());
+        // SAFETY: initializes STA on this background thread; ShellExecuteEx needs COM (a picture's
+        // Print is a shell extension).
+        let com =
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            // NOASYNC: this thread ends after the call.
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        // SAFETY: the string pointers in info stay valid for the call.
+        let printed = unsafe { ShellExecuteExW(&raw mut info) };
+        if com.is_ok() {
+            // SAFETY: pairs with the successful CoInitializeEx above.
+            unsafe { CoUninitialize() };
+        }
+        Ok(printed?)
+    }
+
     fn is_flash_drive(&self, root: &Path) -> bool {
         let Some(letter) = root
             .to_str()
@@ -3207,6 +3240,43 @@ fn pinned_cloud_folders() -> Vec<crate::cloud_places::Pinned> {
         }
     }
     out
+}
+
+/// Whether Windows can print files of `path`'s type: a "print" command of the program that opens
+/// them (the user's choice first), of the extension, or of its kind of file (pictures print through
+/// Windows' own). Registry reads only, kept per extension.
+fn has_print_verb(path: &Path) -> bool {
+    static KNOWN: LazyLock<parking_lot::Mutex<HashMap<String, bool>>> =
+        LazyLock::new(Default::default);
+    let Some(ext) = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+    else {
+        return false;
+    };
+    if let Some(&known) = KNOWN.lock().get(&ext) {
+        return known;
+    }
+    let found = print_command_for(&ext);
+    KNOWN.lock().insert(ext, found);
+    found
+}
+
+fn print_command_for(ext: &str) -> bool {
+    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
+    let chosen = read_reg_string(
+        HKEY_CURRENT_USER,
+        &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"),
+        "ProgId",
+    );
+    let class = chosen.or_else(|| read_reg_string(HKEY_CLASSES_ROOT, ext, ""));
+    let perceived = read_reg_string(HKEY_CLASSES_ROOT, ext, "PerceivedType");
+    class
+        .map(|class| format!(r"{class}\shell\print"))
+        .into_iter()
+        .chain([format!(r"SystemFileAssociations\{ext}\shell\print")])
+        .chain(perceived.map(|kind| format!(r"SystemFileAssociations\{kind}\shell\print")))
+        .any(|key| reg_key_exists(HKEY_CLASSES_ROOT, &key))
 }
 
 /// Whether a registry key exists. Read only.

@@ -1387,6 +1387,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = root;
         false
     }
+    /// Whether Windows can print `path` (its type has a "print" command): the files menu shows
+    /// Print then. Registry reads only, fast enough to call while opening a menu.
+    fn can_print(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+    /// Prints `path` with its program's "print" command, as Windows' own Print does. Background
+    /// thread.
+    fn print(&self, path: &Path) -> Result<(), ShellError> {
+        let _ = path;
+        Err(ShellError::Unsupported)
+    }
     /// Whether the drive at `root` is a flash drive, a memory card or a USB disk (not a floppy, not
     /// a disc): the files menu offers to copy onto it. Fast enough to call while opening a menu.
     fn is_flash_drive(&self, root: &Path) -> bool {

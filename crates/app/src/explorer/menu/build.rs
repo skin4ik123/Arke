@@ -26,6 +26,8 @@ use crate::shell::PlaceKind;
 const EARLY_MENU_FOR: Duration = Duration::from_secs(3);
 /// Most flash drives offered in a files menu; more are rare and would crowd it.
 const MAX_FLASH_DRIVES: usize = 3;
+/// Most files printed from one menu, as Windows' own Print.
+const MAX_PRINTED: usize = 15;
 
 impl Explorer {
     /// Right-click on an item: if it isn't selected, select only it (like Explorer), then open the
@@ -749,9 +751,14 @@ impl Explorer {
         }
         // Flash drives and memory cards plugged in, in sight: taking files away on one is what
         // the ship PCs do most, and Windows has it only under "Send to".
+        let print = self.can_print(targets);
         let drives = self.flash_drives_for(targets);
-        if !drives.is_empty() && self.pane.peer.is_none() {
+        if (print || !drives.is_empty()) && self.pane.peer.is_none() {
             entries.push(MenuEntry::Separator);
+        }
+        // Printing in sight, as in Windows 10's menu (Windows 11 keeps it under more options).
+        if print {
+            entries.push(item(t!("menu.print"), None, C::Print));
         }
         for (letter, name) in drives {
             entries.push(item(
@@ -951,6 +958,16 @@ impl Explorer {
     }
 
     /// Whether the menu target `path` is a symlink or junction (from the listing, no I/O).
+    /// Whether every selected item is a local file Windows can print, and not too many of them:
+    /// Windows' own Print takes up to 15 at once.
+    fn can_print(&self, targets: &[(PathBuf, bool)]) -> bool {
+        let shell = &self.services.shell;
+        (1..=MAX_PRINTED).contains(&targets.len())
+            && targets.iter().all(|(path, is_dir)| {
+                !is_dir && !arke_core::remote::is_remote(path) && shell.can_print(path)
+            })
+    }
+
     /// The flash drives the selection can be copied onto (letter, name as the sidebar shows it):
     /// local items only, and not the drive they are on.
     fn flash_drives_for(&self, targets: &[(PathBuf, bool)]) -> Vec<(char, String)> {
@@ -1160,6 +1177,7 @@ const fn local_only(command: &MenuCommand) -> bool {
         C::OpenTerminal
             | C::Compress
             | C::CopyToDrive(_)
+            | C::Print
             | C::ExtractToFolder
             | C::ExtractHere
             | C::SetBackground

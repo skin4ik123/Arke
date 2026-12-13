@@ -180,6 +180,28 @@ impl Explorer {
             C::Compress => self.start_compress(&targets, cx),
             C::MoveToNewFolder => self.move_into_new_folder(cx),
             C::CopyToPeer | C::MoveToPeer => self.transfer_to_peer(command == C::MoveToPeer, cx),
+            C::Print => {
+                let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
+                let shell = Arc::clone(&self.services.shell);
+                let tx = self.events_tx.clone();
+                spawn_thread("print", move || {
+                    for path in paths {
+                        if let Err(e) = shell.print(&path) {
+                            log::warn!("print {}: {e}", path.display());
+                            let name = path.file_name().map_or_else(
+                                || path.display().to_string(),
+                                |n| n.to_string_lossy().into_owned(),
+                            );
+                            let _ = tx.send(AppEvent::Notice(Err(t!(
+                                "error.print_failed",
+                                name = name,
+                                error = e
+                            )
+                            .into_owned())));
+                        }
+                    }
+                });
+            }
             C::CopyToDrive(letter) => {
                 let sources = targets.iter().map(|(p, _)| p.clone()).collect();
                 self.transfer_paths(sources, PathBuf::from(format!("{letter}:\\")), false, cx);

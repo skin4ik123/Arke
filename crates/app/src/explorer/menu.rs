@@ -168,6 +168,8 @@ pub(crate) enum MenuCommand {
     CopyToPeer,
     /// Copy the selection onto the flash drive with this letter.
     CopyToDrive(char),
+    /// Print the selected files with their programs' "print" command.
+    Print,
     /// Split view: move the selection to the other pane's folder (Alt+M).
     MoveToPeer,
     /// Use this image as the Arke background.
@@ -310,6 +312,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ImportSettings => Icon::Settings,
         C::SetBackground => Icon::Image,
         C::KeepOnDevice | C::CopyToDrive(_) => Icon::Drive,
+        C::Print => Icon::Printer,
         C::OpenFileLocation | C::OpenHitLocation | C::GoToLinkTarget => Icon::Folder,
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,

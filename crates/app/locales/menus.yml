@@ -635,6 +635,17 @@ menu.copy_to_other_pane:
   ru: "Копировать в другую панель"
   fr: "Copier vers l'autre volet"
   ko: "다른 창으로 복사"
+menu.print:
+  en: "Print"
+  zh-TW: "列印"
+  zh-CN: "打印"
+  de: "Drucken"
+  es: "Imprimir"
+  pt-BR: "Imprimir"
+  ja: "印刷"
+  ru: "Печать"
+  fr: "Imprimer"
+  ko: "인쇄"
 menu.copy_to_drive:
   en: "Copy to %{drive}"
   zh-TW: "複製到 %{drive}"
