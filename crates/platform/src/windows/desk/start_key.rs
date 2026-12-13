@@ -10,28 +10,68 @@
 //! hook remembers only whether a Windows key is down and whether another key came since.
 //!
 //! Windows removes a low-level hook that answers late, so the hook does nothing slow, its thread
-//! runs at time-critical priority (it sleeps between keys), and it is installed again every few
-//! minutes.
+//! runs at time-critical priority (it sleeps between keys), and it is installed again every half
+//! minute.
+//!
+//! Keys another program sent (a keyboard layout switcher, a remote control) count as typed: a
+//! Windows key it passes on alone opens the launcher too. Arke's own sent keys carry
+//! [`ARKE_KEYS`] and go straight on.
+//!
+//! Whatever still opens Windows' Start (the hook taken away until it is put back, Ctrl+Esc, a
+//! program sending the key in a way the hook can't see) is closed as soon as it comes to the
+//! front, and the launcher opens instead, unless Arke itself opened Start (its launcher's
+//! "Windows' Start").
 
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
-    LLKHF_INJECTED, MSG, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx,
-    WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, HC_ACTION, HHOOK,
+    KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostThreadMessageW, SetTimer, SetWindowsHookExW,
+    UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
+const VK_ESCAPE: u16 = 0x1B;
+
+/// Marks the keys Arke sends (their `dwExtraInfo`): the hook lets them go straight on, and
+/// takes every other program's sent keys for typed ones.
+pub const ARKE_KEYS: usize = 0x4152_4B45;
+
+/// Whether the Windows key and Windows' Start are the launcher's: while Arke's taskbar is shown.
+static TAKEN: AtomicBool = AtomicBool::new(true);
+
+/// Until when (`GetTickCount64`) Windows' Start may stay open: Arke opened it itself.
+static START_LET_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// How long after Arke opened Windows' Start it is left open when it comes to the front.
+const START_LET_MS: u64 = 3000;
+
+/// The Windows key and Windows' Start are the launcher's (`true`, Arke's taskbar is shown) or
+/// Windows' again (`false`, Windows' taskbar is back).
+pub fn take_start_key(taken: bool) {
+    TAKEN.store(taken, Ordering::Relaxed);
+}
+
+/// Arke opens Windows' Start itself: it is left open.
+pub fn let_windows_start_open() {
+    // SAFETY: plain Win32 call.
+    let now = unsafe { GetTickCount64() };
+    START_LET_UNTIL.store(now + START_LET_MS, Ordering::Relaxed);
+}
 /// An unassigned key: sent with the Windows key down, Windows takes it for a shortcut that does
 /// nothing.
 const VK_MASK: u16 = 0xE8;
@@ -153,6 +193,19 @@ fn run(launches: flume::Sender<()>) -> windows::core::Result<()> {
     THREAD.with(|t| t.set(unsafe { GetCurrentThreadId() }));
     SINK.with(|s| s.set(Some(launches)));
     let mut hook = install()?;
+    // SAFETY: an out-of-context hook: Windows posts the events to this thread, which pumps
+    // messages, and calls `on_foreground` from it; nothing is loaded into other processes.
+    let foreground = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(on_foreground),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
     // SAFETY: a thread timer (no window); WM_TIMER arrives in this loop.
     let timer = unsafe { SetTimer(None, 0, REINSTALL_MS, None) };
     let mut msg = MSG::default();
@@ -179,7 +232,20 @@ fn run(launches: flume::Sender<()>) -> windows::core::Result<()> {
     }
     // SAFETY: the hook installed above, removed once.
     let _ = unsafe { UnhookWindowsHookEx(hook) };
+    if !foreground.is_invalid() {
+        // SAFETY: the event hook set above, removed once.
+        let _ = unsafe { UnhookWinEvent(foreground) };
+    }
     Ok(())
+}
+
+/// The launcher is asked for.
+fn launch() {
+    let sink = SINK.with(Cell::take);
+    if let Some(tx) = &sink {
+        let _ = tx.send(());
+    }
+    SINK.with(|s| s.set(sink));
 }
 
 /// The hook.
@@ -188,14 +254,15 @@ fn run(launches: flume::Sender<()>) -> windows::core::Result<()> {
 ///
 /// Called by Windows on the hook's thread with a `KBDLLHOOKSTRUCT` for `HC_ACTION`.
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION.cast_signed() {
+    if code == HC_ACTION.cast_signed() && TAKEN.load(Ordering::Relaxed) {
         // SAFETY: for WH_KEYBOARD_LL with HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let message = u32::try_from(wparam.0).unwrap_or(0);
         let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
-        // Sent keys (the hook's own, another program's) go straight on; one sent while a
-        // Windows key is held makes it a shortcut all the same.
-        if info.flags.0 & LLKHF_INJECTED.0 != 0 {
+        let up = matches!(message, WM_KEYUP | WM_SYSKEYUP);
+        // Arke's own sent keys go straight on; one sent while a Windows key is held makes it a
+        // shortcut all the same. Another program's count as typed.
+        if info.flags.0 & LLKHF_INJECTED.0 != 0 && info.dwExtraInfo == ARKE_KEYS {
             if down {
                 KEYS.with(|k| {
                     let keys = k.get();
@@ -207,26 +274,18 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                     }
                 });
             }
-        } else {
-            let up = matches!(message, WM_KEYUP | WM_SYSKEYUP);
-            if down || up {
-                let (keys, verdict) = decide(KEYS.with(Cell::get), info.vkCode, down, info.time);
-                KEYS.with(|k| k.set(keys));
-                if let Verdict::Launch(vk) = verdict {
-                    let thread = THREAD.with(Cell::get);
-                    // SAFETY: posts to this hook's own thread; nothing is waited for.
-                    let posted = unsafe {
-                        PostThreadMessageW(thread, WM_MASK, WPARAM(vk as usize), LPARAM(0))
-                    };
-                    if posted.is_ok() {
-                        let sink = SINK.with(Cell::take);
-                        if let Some(tx) = &sink {
-                            let _ = tx.send(());
-                        }
-                        SINK.with(|s| s.set(sink));
-                        // Held back: sent again after the mask key.
-                        return LRESULT(1);
-                    }
+        } else if down || up {
+            let (keys, verdict) = decide(KEYS.with(Cell::get), info.vkCode, down, info.time);
+            KEYS.with(|k| k.set(keys));
+            if let Verdict::Launch(vk) = verdict {
+                let thread = THREAD.with(Cell::get);
+                // SAFETY: posts to this hook's own thread; nothing is waited for.
+                let posted =
+                    unsafe { PostThreadMessageW(thread, WM_MASK, WPARAM(vk as usize), LPARAM(0)) };
+                if posted.is_ok() {
+                    launch();
+                    // Held back: sent again after the mask key.
+                    return LRESULT(1);
                 }
             }
         }
@@ -235,24 +294,71 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+/// A window came to the front: when it is Windows' Start and Arke didn't open it, it is closed
+/// and the launcher opens.
+///
+/// # Safety
+///
+/// Called by Windows for the event hook `run` set, on that thread.
+unsafe extern "system" fn on_foreground(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if !TAKEN.load(Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: plain Win32 call.
+    let now = unsafe { GetTickCount64() };
+    if now < START_LET_UNTIL.load(Ordering::Relaxed) || !is_windows_start(hwnd) {
+        return;
+    }
+    log::info!("taskbar: Windows' Start opened; the launcher instead");
+    send_keys(&[(VK_ESCAPE, false), (VK_ESCAPE, true)]);
+    launch();
+}
+
+/// Whether `hwnd` is Windows' Start (Windows 10 1903 and later, Windows 11).
+fn is_windows_start(hwnd: HWND) -> bool {
+    super::tasks::class_of(hwnd) == "Windows.UI.Core.CoreWindow"
+        && super::tasks::program_of(super::tasks::process_of(hwnd)).is_some_and(|program| {
+            program.file_name().is_some_and(|name| {
+                name.to_string_lossy()
+                    .eq_ignore_ascii_case("StartMenuExperienceHost.exe")
+            })
+        })
+}
+
 /// The mask key, then the Windows key `vk` released: Windows sees a shortcut it does nothing
 /// for, not the key alone.
 fn send_mask_and_release(vk: u16) {
-    let key = |vk: u16, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(vk),
-                dwFlags: if up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    KEYBD_EVENT_FLAGS::default()
+    send_keys(&[(VK_MASK, false), (VK_MASK, true), (vk, true)]);
+}
+
+/// Sends `keys` (each pressed or released), marked as Arke's.
+fn send_keys(keys: &[(u16, bool)]) {
+    let inputs: Vec<INPUT> = keys
+        .iter()
+        .map(|&(vk, up)| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        KEYBD_EVENT_FLAGS::default()
+                    },
+                    dwExtraInfo: ARKE_KEYS,
+                    ..Default::default()
                 },
-                ..Default::default()
             },
-        },
-    };
-    let inputs = [key(VK_MASK, false), key(VK_MASK, true), key(vk, true)];
+        })
+        .collect();
     // SAFETY: fully initialised keyboard inputs, their size passed.
     let _ = unsafe { SendInput(&inputs, i32::try_from(size_of::<INPUT>()).unwrap_or(0)) };
 }

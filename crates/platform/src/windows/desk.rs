@@ -12,6 +12,7 @@ pub mod apps;
 pub mod bar;
 pub mod clock;
 pub mod drop;
+pub mod laid;
 pub mod pins;
 pub mod previews;
 pub mod screens;
@@ -400,11 +401,115 @@ pub fn open_volume_flyout() -> bool {
     }
     let x = u32::try_from(at.x.max(0)).unwrap_or(0) & 0xFFFF;
     let y = u32::try_from(at.y.max(0)).unwrap_or(0) & 0xFFFF;
-    std::process::Command::new("SndVol.exe")
+    let Ok(child) = std::process::Command::new("SndVol.exe")
         .args(["-f", &((y << 16) | x).to_string()])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .is_ok()
+    else {
+        return false;
+    };
+    // SndVol places its slider by the taskbar it asks the notification area about, which is
+    // Prostor's: it came out at the screen's top left. It goes where Windows 10 puts it, above the
+    // taskbar by the sound icon, once its window is there.
+    let pid = child.id();
+    crate::spawn_thread("volume-flyout", move || {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            if let Some(flyout) = window_of_process(pid, "#32770") {
+                place_above_taskbar(flyout, at);
+                return;
+            }
+        }
+    });
+    true
+}
+
+/// A visible top-level window of process `pid` with the class `class`.
+fn window_of_process(pid: u32, class: &str) -> Option<HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    struct Search<'a> {
+        pid: u32,
+        class: &'a str,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `data` is the `Search` passed below, alive while EnumWindows runs.
+        let search = unsafe { &mut *(data.0 as *mut Search<'_>) };
+        let mut pid = 0u32;
+        // SAFETY: plain Win32 call on a window handle Windows handed over; `pid` outlives it.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+        // SAFETY: as above.
+        let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+        if pid != search.pid || !visible {
+            return true.into();
+        }
+        let mut name = [0u16; 64];
+        // SAFETY: `name` outlives the call; its length bounds what is written.
+        let len = unsafe { GetClassNameW(hwnd, &mut name) };
+        let name = String::from_utf16_lossy(&name[..usize::try_from(len).unwrap_or(0)]);
+        if name == search.class {
+            search.found = Some(hwnd);
+            return false.into();
+        }
+        true.into()
+    }
+    let mut search = Search {
+        pid,
+        class,
+        found: None,
+    };
+    // SAFETY: `visit` only reads `search` through the pointer for the call.
+    let _ = unsafe {
+        EnumWindows(
+            Some(visit),
+            LPARAM(std::ptr::from_mut(&mut search) as isize),
+        )
+    };
+    search.found
+}
+
+/// Puts `window` above the taskbar of the screen at `at`, its right edge by `at` (kept on the
+/// screen), as Windows 10 places its flyouts.
+fn place_above_taskbar(window: HWND, at: POINT) {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    let mut rect = RECT::default();
+    // SAFETY: `rect` outlives the call; a window that is gone fails it.
+    if unsafe { GetWindowRect(window, &raw mut rect) }.is_err() {
+        return;
+    }
+    // SAFETY: plain Win32 call on a point.
+    let monitor = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or(0),
+        ..MONITORINFO::default()
+    };
+    // SAFETY: `info` is sized and outlives the call.
+    if !unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
+        return;
+    }
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    let work = info.rcWork;
+    let x = (at.x - width / 2).clamp(work.left, (work.right - width).max(work.left));
+    let y = (work.bottom - height).max(work.top);
+    // SAFETY: moves the slider's window, as its own taskbar would place it.
+    let _ = unsafe {
+        SetWindowPos(
+            window,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+        )
+    };
 }
 
 /// Opens `uri` (`ms-settings:display`, a web address) with what handles it.

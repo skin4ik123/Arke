@@ -16,6 +16,7 @@ pub(crate) use arke_platform::windows::desk::clock::{
 pub(crate) use arke_platform::windows::desk::drop::{
     LANDING_WAIT, Landing, set_drop_spots, take_landing,
 };
+pub(crate) use arke_platform::windows::desk::laid::put_back_laid;
 pub(crate) use arke_platform::windows::desk::pins::{
     Pin, pin, pins, pins_stamp, shortcut_target, unpin,
 };
@@ -24,7 +25,7 @@ pub(crate) use arke_platform::windows::desk::screens::{
     Half, Screen, keep_bar_on_top, place_bar, pointer_on_taskbar, screen_at_pointer,
     screen_of_window, screens, snap,
 };
-pub(crate) use arke_platform::windows::desk::start_key::watch_start_key;
+pub(crate) use arke_platform::windows::desk::start_key::{take_start_key, watch_start_key};
 pub(crate) use arke_platform::windows::desk::status::{Medium, Reach, Status, status};
 pub(crate) use arke_platform::windows::desk::tasks::{
     AppId, Panel, TaskEvent, TaskWindow, app_icon, bring_forward, close, covers_its_screen,

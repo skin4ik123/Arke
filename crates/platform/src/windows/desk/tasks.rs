@@ -163,7 +163,7 @@ pub fn covers_its_screen(window: WindowRef) -> bool {
     })
 }
 
-fn class_of(hwnd: HWND) -> String {
+pub(super) fn class_of(hwnd: HWND) -> String {
     let mut buffer = [0u16; 64];
     // SAFETY: `buffer` outlives the call; its length bounds what is written.
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
@@ -226,7 +226,7 @@ fn title_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buffer[..usize::try_from(read).unwrap_or(0)])
 }
 
-fn process_of(hwnd: HWND) -> u32 {
+pub(super) fn process_of(hwnd: HWND) -> u32 {
     let mut process = 0u32;
     // SAFETY: `process` outlives the call.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut process)) };
@@ -234,7 +234,7 @@ fn process_of(hwnd: HWND) -> u32 {
 }
 
 /// The program file of process `pid`.
-fn program_of(pid: u32) -> Option<PathBuf> {
+pub(super) fn program_of(pid: u32) -> Option<PathBuf> {
     // SAFETY: plain Win32 call; the handle is closed below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut buffer = [0u16; 1024];
@@ -551,6 +551,9 @@ impl Panel {
 /// Opens (or, pressed again, closes) Windows' `panel`, as its keys would. Works while the taskbar's
 /// process has just been clicked, as Windows lets the foreground's process send keys.
 pub fn open_panel(panel: Panel) {
+    if panel == Panel::Start {
+        super::start_key::let_windows_start_open();
+    }
     let with = panel.keys();
     let mut keys = vec![key(VK_LWIN, false)];
     keys.extend(with.iter().map(|&k| key(k, false)));
@@ -577,6 +580,7 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
                 } else {
                     KEYBD_EVENT_FLAGS(0)
                 },
+                dwExtraInfo: super::start_key::ARKE_KEYS,
                 ..Default::default()
             },
         },

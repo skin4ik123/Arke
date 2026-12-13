@@ -174,11 +174,13 @@ pub enum Half {
 
 /// Lays `window` on `half` of its screen's work area, as Windows' snapping does: restored first
 /// when maximized; its visible frame, not its invisible resize border, meets the area's edges.
+/// Where it was is kept for the way back ([`super::laid`]).
 pub fn snap(window: WindowRef, half: Half) {
     let hwnd = to_hwnd(window);
     let Some(screen) = screen_of_window(window) else {
         return;
     };
+    let before = super::laid::placement_of(hwnd);
     // SAFETY: plain Win32 calls on another program's window; a window gone since fails them.
     if unsafe { IsZoomed(hwnd) }.as_bool() {
         // SAFETY: as above.
@@ -198,6 +200,9 @@ pub fn snap(window: WindowRef, half: Half) {
             SWP_NOZORDER | SWP_NOACTIVATE,
         )
     };
+    if let Some(before) = before {
+        super::laid::note(hwnd, before);
+    }
 }
 
 /// `half` of `area`; the right half takes the odd pixel.

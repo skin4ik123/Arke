@@ -236,6 +236,8 @@ fn arrange(shared: &Shared, again: bool, cx: &mut App) {
         shell_desk::restore_native(state);
         taskbars.native_hidden = false;
     }
+    // The Windows key opens the launcher while Arke's taskbar is shown, Windows' Start without.
+    shell_desk::take_start_key(!bars.is_empty());
     note_strips(&bars, cx);
     taskbars.bars = bars;
 }
@@ -1014,8 +1016,11 @@ impl Bar {
     }
 
     /// "Side by side": the window in front on the left half of its screen, the one before it on
-    /// the right half.
+    /// the right half. Pressed again while they are still there: both back as they were.
     fn side_by_side(&mut self, cx: &mut Context<Self>) {
+        if shell_desk::put_back_laid() {
+            return;
+        }
         // The two windows used last that are the taskbar's (a launcher or a tool window that was
         // in front is no window to lay out), then the others on the taskbar, not minimized.
         let picked: Vec<WindowRef> = {

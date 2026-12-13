@@ -625,6 +625,7 @@ fn mask_start_menu() {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(VK_MASK),
                 dwFlags: flags,
+                dwExtraInfo: crate::windows::desk::start_key::ARKE_KEYS,
                 ..Default::default()
             },
         },
