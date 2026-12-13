@@ -519,6 +519,27 @@ impl Tasks {
         }
     }
 
+    /// Pins the shortcuts and programs dropped on the bar (`paths`), and shows the pins as they are
+    /// then at once.
+    pub(super) fn pin_files(paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    for path in &paths {
+                        match shell_desk::pin_file(path) {
+                            Ok(pin) => log::info!("taskbar: pinned {}", pin.display()),
+                            Err(err) => log::warn!("taskbar: {} not pinned: {err}", path.display()),
+                        }
+                    }
+                    (shell_desk::pins_stamp(), shell_desk::pins())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.take_pins(read.0, read.1, cx));
+        })
+        .detach();
+    }
+
     /// Pins the button `key`'s app, or takes its pin away, and shows the pins as they are then at
     /// once (without waiting for the next look at their folder).
     pub(super) fn toggle_pin(&mut self, key: &GroupKey, cx: &mut Context<Self>) {

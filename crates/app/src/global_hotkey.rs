@@ -1,7 +1,8 @@
-//! The one key that works in every program (#293): Settings › Keyboard shortcuts › "Bring Arke
-//! forward and search this PC". No key is bound by default; once the user records one, it is
-//! registered with the system, and pressing it brings Arke forward with the cursor in "Search
-//! this PC" (or opens a window for it when Arke runs in the background with none).
+//! The keys that work in every program (#293): Settings › Keyboard shortcuts › "Bring Arke
+//! forward and search this PC", and Prostor's "Open the launcher" (Alt+Space, say). No key is
+//! bound by default; once the user records one, it is registered with the system, and pressing it
+//! brings Arke forward with the cursor in "Search this PC" (or opens a window for it when Arke runs
+//! in the background with none), or opens the launcher.
 //!
 //! The key is stored like every shortcut (`Settings::shortcuts`, command
 //! [`COMMAND_ID`]); `commands.rs` doesn't bind it in the key map, since it isn't for Arke's own
@@ -19,8 +20,12 @@ use gpui::{App, Entity, Global};
 use crate::platform::hotkey::{Chord, HotkeyError};
 use crate::settings::SettingsStore;
 
-/// The command whose key this is (`commands.rs`).
+/// The command that brings Arke forward to search this PC (`commands.rs`).
 pub(crate) const COMMAND_ID: &str = "global_search";
+/// The command that opens Prostor's launcher, as the Windows key does (`commands.rs`).
+pub(crate) const LAUNCHER_ID: &str = "open_launcher";
+
+gpui::actions!(global_hotkey, [OpenLauncher]);
 
 /// What registers a key with the system: [`SystemBackend`], or a fake in tests. The value it
 /// returns gives the key back when dropped.
@@ -51,10 +56,16 @@ impl Backend for SystemBackend {
     }
 }
 
-/// The key registered now (its stored spelling) and why a key that was asked for isn't. Changed
-/// through `cx.global_mut`, which tells the settings page that draws it.
+/// Each command's key registered now (its stored spelling) and why a key that was asked for isn't.
+/// Changed through `cx.global_mut`, which tells the settings page that draws it.
 #[derive(Default)]
 pub(crate) struct State {
+    keys: Vec<Key>,
+}
+
+/// One command's key.
+struct Key {
+    id: &'static str,
     chord: Option<String>,
     registration: Option<Box<dyn Any>>,
     failed: Option<(String, HotkeyError)>,
@@ -65,18 +76,20 @@ impl Global for State {}
 /// Why `chord` (a stored spelling) is not registered, when it was asked for and failed.
 pub(crate) fn failure(chord: &str, cx: &App) -> Option<HotkeyError> {
     let state = cx.try_global::<State>()?;
-    state
-        .failed
-        .as_ref()
-        .filter(|(failed, _)| failed == chord)
-        .map(|(_, err)| err.clone())
+    state.keys.iter().find_map(|key| {
+        key.failed
+            .as_ref()
+            .filter(|(failed, _)| failed == chord)
+            .map(|(_, err)| err.clone())
+    })
 }
 
-/// Keeps the registration in step with the shortcut setting. Each press runs `on_press`. Once
-/// per process, UI thread.
+/// Keeps the registration of command `id`'s key in step with the shortcut setting. Each press
+/// runs `on_press`. Once per command and process, UI thread.
 pub(crate) fn follow(
     store: &Entity<SettingsStore>,
     backend: Rc<dyn Backend>,
+    id: &'static str,
     on_press: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) {
@@ -87,17 +100,27 @@ pub(crate) fn follow(
         }
     })
     .detach();
-    cx.set_global(State::default());
-    // Gives the key back before Arke quits, rather than leaving it to the process's end.
-    cx.on_app_quit(|cx| {
-        if cx.has_global::<State>() {
-            cx.global_mut::<State>().registration = None;
-        }
-        async {}
-    })
-    .detach();
+    if !cx.has_global::<State>() {
+        cx.set_global(State::default());
+        // Gives the keys back before Arke quits, rather than leaving it to the process's end.
+        cx.on_app_quit(|cx| {
+            if cx.has_global::<State>() {
+                for key in &mut cx.global_mut::<State>().keys {
+                    key.registration = None;
+                }
+            }
+            async {}
+        })
+        .detach();
+    }
+    cx.global_mut::<State>().keys.push(Key {
+        id,
+        chord: None,
+        registration: None,
+        failed: None,
+    });
     let follow_setting = move |store: &Entity<SettingsStore>, cx: &mut App| {
-        sync(store, &*backend, &tx, cx);
+        sync(store, id, &*backend, &tx, cx);
     };
     follow_setting(store, cx);
     cx.observe(store, move |store, cx| follow_setting(&store, cx))
@@ -107,6 +130,7 @@ pub(crate) fn follow(
 /// Registers, replaces or gives back the key to match the setting.
 fn sync(
     store: &Entity<SettingsStore>,
+    id: &'static str,
     backend: &dyn Backend,
     presses: &flume::Sender<()>,
     cx: &mut App,
@@ -115,17 +139,24 @@ fn sync(
         .read(cx)
         .settings
         .shortcuts
-        .get(COMMAND_ID)
+        .get(id)
         .and_then(|keys| keys.first())
         .and_then(|key| crate::commands::canonical(key));
-    let state = cx.global_mut::<State>();
-    if state.chord == wanted {
+    let Some(key) = cx
+        .global_mut::<State>()
+        .keys
+        .iter_mut()
+        .find(|k| k.id == id)
+    else {
+        return;
+    };
+    if key.chord == wanted {
         return;
     }
     // The old key goes first: the new one may be a change of its modifiers only.
-    state.registration = None;
-    state.failed = None;
-    state.chord.clone_from(&wanted);
+    key.registration = None;
+    key.failed = None;
+    key.chord.clone_from(&wanted);
     let Some(wanted) = wanted else {
         return;
     };
@@ -133,15 +164,22 @@ fn sync(
         .filter(Chord::has_command_modifier)
         .ok_or(HotkeyError::Unsupported)
         .and_then(|chord| backend.register(&chord, presses.clone()));
-    let state = cx.global_mut::<State>();
+    let Some(key) = cx
+        .global_mut::<State>()
+        .keys
+        .iter_mut()
+        .find(|k| k.id == id)
+    else {
+        return;
+    };
     match result {
         Ok(registration) => {
-            log::info!("global hotkey: {wanted} registered");
-            state.registration = Some(registration);
+            log::info!("global hotkey: {wanted} registered for {id}");
+            key.registration = Some(registration);
         }
         Err(err) => {
-            log::warn!("global hotkey: {wanted} not registered: {err}");
-            state.failed = Some((wanted, err));
+            log::warn!("global hotkey: {wanted} not registered for {id}: {err}");
+            key.failed = Some((wanted, err));
         }
     }
     // `global_mut` tells the settings page, which says why when the key isn't registered
@@ -224,6 +262,7 @@ mod tests {
             follow(
                 &store,
                 Rc::new(Rc::clone(&fake)),
+                COMMAND_ID,
                 move |_| counted.set(counted.get() + 1),
                 cx,
             );

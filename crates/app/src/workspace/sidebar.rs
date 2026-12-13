@@ -1103,6 +1103,16 @@ pub(crate) fn reload_remote_everywhere(folder: &Path, cx: &mut App) {
     }
 }
 
+/// A drive or a phone gone (pulled out): the tabs showing it close in every window
+/// ([`Workspace::close_tabs_on`]).
+pub(crate) fn close_tabs_everywhere(root: &Path, cx: &mut App) {
+    for window in cx.windows() {
+        if let Some(workspace) = window.downcast::<Workspace>() {
+            let _ = workspace.update(cx, |ws, window, cx| ws.close_tabs_on(root, window, cx));
+        }
+    }
+}
+
 pub(crate) fn leave_drive_everywhere(drive: &Path, cx: &mut App) {
     for window in cx.windows() {
         if let Some(workspace) = window.downcast::<Workspace>() {

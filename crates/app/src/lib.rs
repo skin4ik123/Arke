@@ -577,9 +577,31 @@ fn app_main(mut args: Args) {
             global_hotkey::follow(
                 &store,
                 std::rc::Rc::new(global_hotkey::SystemBackend),
-                move |cx| bring_forward_to_search(cx, &services),
+                global_hotkey::COMMAND_ID,
+                {
+                    let services = services.clone();
+                    move |cx| bring_forward_to_search(cx, &services)
+                },
                 cx,
             );
+            // Prostor's launcher from any program, on the key the user gave it (none by default).
+            #[cfg(windows)]
+            {
+                global_hotkey::follow(
+                    &store,
+                    std::rc::Rc::new(global_hotkey::SystemBackend),
+                    global_hotkey::LAUNCHER_ID,
+                    {
+                        let services = services.clone();
+                        move |cx| crate::launcher::toggle(&services, cx)
+                    },
+                    cx,
+                );
+                // The same from the command palette.
+                cx.on_action(move |_: &global_hotkey::OpenLauncher, cx| {
+                    crate::launcher::toggle(&services, cx);
+                });
+            }
         }
         // The shell registration follows the setting in every process that is running, resident
         // or not; only the resident Arke decides whether the folder verbs call it.

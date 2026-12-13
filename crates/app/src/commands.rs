@@ -281,6 +281,18 @@ pub(crate) static COMMANDS: &[Command] = &[
         global: true,
         make: || Box::new(crate::explorer::FocusComputerSearch),
     },
+    // Prostor's launcher from any program, as the Windows key opens it (Alt+Space, say): no key by
+    // default either.
+    Command {
+        id: crate::global_hotkey::LAUNCHER_ID,
+        name: "cmd.open_launcher",
+        contexts: &[],
+        keys: &[],
+        also: &[],
+        changes_files: false,
+        global: true,
+        make: || Box::new(crate::global_hotkey::OpenLauncher),
+    },
     command!(
         "refresh",
         EXPLORER,
@@ -776,7 +788,10 @@ mod global_tests {
     fn the_global_command_has_no_key_and_needs_a_modifier() {
         let global = find("global_search").unwrap();
         assert!(global.global && global.keys.is_empty());
-        assert_eq!(COMMANDS.iter().filter(|c| c.global).count(), 1);
+        assert_eq!(COMMANDS.iter().filter(|c| c.global).count(), 2);
+        let launcher = find("open_launcher").unwrap();
+        assert!(launcher.global && launcher.keys.is_empty());
+        assert!(assignable_to(launcher, &key("alt-space")));
         // A function key is a fine shortcut in Arke, but not for every program.
         let refresh = find("refresh").unwrap();
         assert!(assignable_to(refresh, &key("f9")));

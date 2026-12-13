@@ -1904,17 +1904,23 @@ pub(crate) fn refresh_phones(remotes: Arc<Remotes>, cx: &mut gpui::App) {
                 return;
             }
         };
-        let changed = {
-            let mut phones = PHONES.lock();
-            let changed = *phones != devices;
-            if changed {
-                log::info!("portable devices: {}", devices.len());
-                *phones = devices;
-            }
-            changed
-        };
+        let before = std::mem::replace(&mut *PHONES.lock(), devices.clone());
+        let changed = before != devices;
+        let gone: Vec<String> = before
+            .iter()
+            .filter(|old| !devices.iter().any(|d| d.key == old.key))
+            .map(|old| old.key.clone())
+            .collect();
+        if changed {
+            log::info!("portable devices: {}", devices.len());
+        }
         if changed {
             cx.update(crate::workspace::reload_places_everywhere);
+        }
+        // A phone unplugged: its tabs close, as for a drive pulled out.
+        for key in gone {
+            let root = std::path::PathBuf::from(format!("mtp://{key}"));
+            cx.update(|cx| crate::workspace::close_tabs_everywhere(&root, cx));
         }
     })
     .detach();

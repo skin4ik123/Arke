@@ -76,7 +76,8 @@ pub(crate) use report_page::{ReportDraft, ReportNote};
 pub(crate) use settings_panel::SettingsPanel;
 pub(crate) use settings_panel::{OpenSettings, flyout_switch};
 pub(crate) use sidebar::{
-    DraggedPin, leave_drive_everywhere, reload_places_everywhere, reload_remote_everywhere,
+    DraggedPin, close_tabs_everywhere, leave_drive_everywhere, reload_places_everywhere,
+    reload_remote_everywhere,
 };
 pub(crate) use tabmove::MovedTab;
 // Tests check that tooltips stay hidden while a menu is open.

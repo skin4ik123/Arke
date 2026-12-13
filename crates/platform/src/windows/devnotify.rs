@@ -102,6 +102,8 @@ pub(crate) enum Step {
     Release,
     /// Move tabs on the volume to the home folder.
     LeaveTabs,
+    /// Close the tabs on the volume: it was pulled out.
+    CloseTabs,
     /// Reopen the notification handle and the watchers.
     Rearm,
     /// Unregister and forget the volume.
@@ -111,12 +113,13 @@ pub(crate) enum Step {
 /// The state machine behind the window procedure, kept pure so it can be tested.
 pub(crate) const fn next(state: VolState, event: DevEvent) -> (VolState, &'static [Step]) {
     use DevEvent as E;
-    use Step::{Forget, LeaveTabs, Rearm, Release};
+    use Step::{CloseTabs, Forget, LeaveTabs, Rearm, Release};
     use VolState as S;
     match (state, event) {
         (S::Gone, _) => (S::Gone, &[]),
-        // Pulled out without a safe removal: tabs on it have nothing left to show.
-        (S::Open | S::Locked, E::Removed) => (S::Gone, &[LeaveTabs, Forget]),
+        // Pulled out without a safe removal: tabs on it have nothing left to show, and close as
+        // File Explorer's windows on it do.
+        (S::Open | S::Locked, E::Removed) => (S::Gone, &[CloseTabs, Forget]),
         (_, E::Removed) => (S::Gone, &[Forget]),
         (S::Open, E::QueryRemove) => (S::Removing, &[Release, LeaveTabs]),
         (S::Locked | S::Dismounted, E::QueryRemove) => (S::Removing, &[LeaveTabs]),
@@ -260,6 +263,12 @@ impl Watcher {
 
     fn apply(&mut self, letter: char, event: DevEvent) {
         let Some(volume) = self.volumes.get_mut(&letter) else {
+            // A volume not watched (its handle couldn't be opened) went all the same: its tabs
+            // close too.
+            if event == DevEvent::Removed {
+                log::info!("{letter}: removed (not watched)");
+                let _ = self.events.send(DriveEvent::Gone(root(letter)));
+            }
             return;
         };
         let (state, steps) = next(volume.state, event);
@@ -275,6 +284,9 @@ impl Watcher {
                 }
                 Step::LeaveTabs => {
                     let _ = self.events.send(DriveEvent::Leaving(root(letter)));
+                }
+                Step::CloseTabs => {
+                    let _ = self.events.send(DriveEvent::Gone(root(letter)));
                 }
                 Step::Rearm => {
                     // Unregisters; `open` below registers the new handle.
@@ -333,10 +345,16 @@ fn on_device_change(wparam: WPARAM, lparam: LPARAM) {
         if header.dbch_devicetype == DBT_DEVTYP_VOLUME {
             // SAFETY: the header says this is a DEV_BROADCAST_VOLUME.
             let volume = unsafe { &*(lparam.0 as *const DEV_BROADCAST_VOLUME) };
+            // A network drive "removed" is a share out of reach for a while (a link down): its
+            // tabs stay, to come back with it.
+            let network =
+                volume.dbcv_flags.0 & windows::Win32::UI::WindowsAndMessaging::DBTF_NET.0 != 0;
             for letter in letters(volume.dbcv_unitmask) {
                 match kind {
                     DBT_DEVICEARRIVAL => watcher.watch(letter),
-                    DBT_DEVICEREMOVECOMPLETE => watcher.apply(letter, DevEvent::Removed),
+                    DBT_DEVICEREMOVECOMPLETE if !network => {
+                        watcher.apply(letter, DevEvent::Removed);
+                    }
                     _ => {}
                 }
             }
@@ -565,7 +583,7 @@ mod tests {
         // Nothing more after the device is gone.
         assert_eq!(
             run(&[E::Removed, E::Mount]),
-            (S::Gone, vec![Step::LeaveTabs, Step::Forget])
+            (S::Gone, vec![Step::CloseTabs, Step::Forget])
         );
     }
 

@@ -769,11 +769,20 @@ impl HomePage {
     /// Drives or network locations changed (plugged, connected): swap in the new list.
     /// The workspace passes them on every frame Home is shown: the places are shared, and the
     /// shares copied only when they changed.
-    pub(crate) fn set_locations(&mut self, places: Arc<[Place]>, shares: &[PathBuf]) {
-        self.places = places;
+    /// Whether they changed: Home is drawn again then, so a flash drive plugged in while it is
+    /// shown appears at once.
+    #[must_use]
+    pub(crate) fn set_locations(&mut self, places: Arc<[Place]>, shares: &[PathBuf]) -> bool {
+        let mut changed = false;
+        if !Arc::ptr_eq(&self.places, &places) {
+            self.places = places;
+            changed = true;
+        }
         if self.shares != shares {
             self.shares = shares.to_vec();
+            changed = true;
         }
+        changed
     }
 
     /// The sidebar's favorites changed (reordered, renamed, added, removed).

@@ -183,6 +183,37 @@ fn pin_in(
     Ok(to)
 }
 
+/// Whether `path` can be pinned by dropping it on the taskbar: a shortcut or a program.
+pub fn pinnable(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("exe"))
+}
+
+/// Pins a shortcut or a program dropped on the taskbar, as Windows' own taskbar does: a shortcut is
+/// copied into `User Pinned\TaskBar`, a program gets a shortcut of its own there. The new pin, or
+/// why there is none. Background thread.
+pub fn pin_file(path: &Path) -> Result<PathBuf, String> {
+    if !pinnable(path) {
+        return Err(format!(
+            "{} is neither a shortcut nor a program",
+            path.display()
+        ));
+    }
+    let folder = pins_folder().ok_or("APPDATA isn't set")?;
+    std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
+    let to = free_name(&folder, &name_of(path));
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+    {
+        std::fs::copy(path, &to).map_err(|err| err.to_string())?;
+    } else {
+        let _com = Com::init().map_err(|err| err.to_string())?;
+        write_link(&to, Some(path), None).map_err(|err| err.to_string())?;
+    }
+    Ok(to)
+}
+
 /// Takes the pin `link` away: deletes its shortcut, which must be one in `User Pinned\TaskBar`.
 pub fn unpin(link: &Path) -> Result<(), String> {
     unpin_in(&pins_folder().ok_or("APPDATA isn't set")?, link)

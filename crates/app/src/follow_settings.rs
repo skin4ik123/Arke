@@ -28,6 +28,9 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<arke_remote::Remo
                 platform::DriveEvent::Leaving(drive) => {
                     cx.update(|cx| workspace::leave_drive_everywhere(&drive, cx));
                 }
+                platform::DriveEvent::Gone(drive) => {
+                    cx.update(|cx| workspace::close_tabs_everywhere(&drive, cx));
+                }
                 platform::DriveEvent::Changed => {
                     // Unix: thumbnails go by mount point, read again.
                     #[cfg(not(windows))]

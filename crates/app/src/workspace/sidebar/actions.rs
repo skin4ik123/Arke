@@ -339,6 +339,51 @@ impl Workspace {
         }
     }
 
+    /// `root` (a drive, `E:\\`, or a phone, `mtp://<key>`) is gone: as File Explorer closes its
+    /// windows on a drive pulled out, the tabs showing it close (the last one as "When the last
+    /// tab is closed" says). A pinned tab stays, at the user folder; so does the other side of a
+    /// split tab, the side on the device leaving for it.
+    pub(crate) fn close_tabs_on(
+        &mut self,
+        root: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let gone = |p: &Path| on_device(p, root);
+        let home = super::super::home();
+        for ix in (0..self.tabs.len()).rev() {
+            let Some(tab) = self.tabs.get(ix) else {
+                continue;
+            };
+            let on: Vec<bool> = tab
+                .panes
+                .iter()
+                .map(|pane| pane.view.read(cx).display_path().is_some_and(gone))
+                .collect();
+            if !on.iter().any(|&o| o) {
+                continue;
+            }
+            if !tab.pinned && on.iter().all(|&o| o) {
+                log::info!("{} gone: its tab closes", root.display());
+                self.close_tab(ix, window, cx);
+                continue;
+            }
+            let views: Vec<_> = tab
+                .panes
+                .iter()
+                .zip(&on)
+                .filter(|(_, on)| **on)
+                .map(|(pane, _)| pane.view.clone())
+                .collect();
+            for view in views {
+                let home = home.clone();
+                view.update(cx, |v, cx| {
+                    v.navigate_unlocked(home, arke_core::NavKind::New, cx);
+                });
+            }
+        }
+    }
+
     /// Moves tabs on this drive to the user folder first (Arke's own watchers must not block the eject),
     /// then asks Windows to eject. Reports who holds the drive if it is in use.
     fn eject_drive(&mut self, drive: PathBuf, cx: &mut Context<Self>) {
@@ -507,6 +552,18 @@ impl Workspace {
 }
 
 /// Whether `path` is on the drive whose root is `drive` (letters in any case).
+/// Whether `path` is on the device `root`: a drive's volume, or a phone's `mtp://<key>` locations.
+fn on_device(path: &Path, root: &Path) -> bool {
+    let (path, root) = (path.to_string_lossy(), root.to_string_lossy());
+    if root.starts_with("mtp://") {
+        let root = root.trim_end_matches('/');
+        return path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    }
+    on_drive(Path::new(&*path), Path::new(&*root))
+}
+
 fn on_drive(path: &Path, drive: &Path) -> bool {
     arke_core::watches::volume_key(path)
         .is_some_and(|v| arke_core::watches::volume_key(drive) == Some(v))

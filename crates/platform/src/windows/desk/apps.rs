@@ -207,6 +207,9 @@ pub enum Power {
     Sleep,
     /// Lock it (back to the sign-in screen, everything kept running).
     Lock,
+    /// The sign-in screen to choose another account, this one kept running (Start's "Switch
+    /// user").
+    SwitchUser,
     /// Sign out of the account.
     SignOut,
 }
@@ -221,6 +224,16 @@ pub fn power(power: Power) -> bool {
     match power {
         // SAFETY: plain Win32 calls.
         Power::Lock => unsafe { LockWorkStation() }.is_ok(),
+        // Leaves this session for the sign-in screen, as Start's "Switch user" does.
+        // SAFETY: plain Win32 call on this session.
+        Power::SwitchUser => unsafe {
+            windows::Win32::System::RemoteDesktop::WTSDisconnectSession(
+                Some(windows::Win32::System::RemoteDesktop::WTS_CURRENT_SERVER_HANDLE),
+                windows::Win32::System::RemoteDesktop::WTS_CURRENT_SESSION,
+                false,
+            )
+        }
+        .is_ok(),
         // Sleep, not hibernate, waking events allowed.
         // SAFETY: as above.
         Power::Sleep => unsafe { SetSuspendState(false, false, false) },

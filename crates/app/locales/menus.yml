@@ -3071,6 +3071,17 @@ launcher.sleep:
   ru: "Спящий режим"
   fr: "Veille"
   ko: "절전"
+launcher.switch_user:
+  en: "Switch user"
+  zh-TW: "切換使用者"
+  zh-CN: "切换用户"
+  de: "Benutzer wechseln"
+  es: "Cambiar de usuario"
+  pt-BR: "Trocar de usuário"
+  ja: "ユーザーの切り替え"
+  ru: "Сменить пользователя"
+  fr: "Changer d’utilisateur"
+  ko: "사용자 전환"
 launcher.sign_out:
   en: "Sign out"
   zh-TW: "登出"

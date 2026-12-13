@@ -195,7 +195,7 @@ pub(crate) fn toggle(services: &Services, cx: &mut App) {
         ..Default::default()
     };
     let opened = cx.open_window(options, move |window, cx| {
-        place(window);
+        place(window, cx);
         cx.new(|cx| Launcher::new(services, catalog, window, cx))
     });
     match opened {
@@ -212,9 +212,10 @@ pub(crate) fn toggle(services: &Services, cx: &mut App) {
     }
 }
 
-/// Puts the launcher at the bottom left of the screen the pointer is on, above the taskbar and over
-/// its Start button.
-fn place(window: &Window) {
+/// Puts the launcher by the taskbar's Start button on the screen the pointer is on: at the bottom
+/// left above a bar at the bottom, at the top left under one at the top or beside one on the left,
+/// at the top right beside one on the right.
+fn place(window: &Window, cx: &mut App) {
     let (Some(me), Some(screen)) = (
         crate::shell::window_ref(window),
         shell_desk::screen_at_pointer().or_else(|| shell_desk::screens().into_iter().next()),
@@ -226,9 +227,20 @@ fn place(window: &Window) {
     let (left, top, right, bottom) = screen.work;
     let width = at(WIDTH).min(right - left);
     let height = at(HEIGHT).min(bottom - top - at(GAP) * 2);
-    // Over the Start button, which is at the bar's left end: the launcher opens from it.
-    let x = left + at(GAP);
-    let y = bottom - height - at(GAP);
+    // By the Start button, which is at the bar's start (its left end, or its top in a column):
+    // the launcher opens from it. The work area leaves the bar's strip out.
+    let edge = crate::settings::SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .taskbar_edge;
+    let x = match edge {
+        crate::settings::TaskbarEdge::Right => right - width - at(GAP),
+        _ => left + at(GAP),
+    };
+    let y = match edge {
+        crate::settings::TaskbarEdge::Bottom => bottom - height - at(GAP),
+        _ => top + at(GAP),
+    };
     shell_desk::place_bar(me, (x, y, x + width, y + height));
 }
 
@@ -1370,8 +1382,9 @@ const TAUGHT_FILE: &str = "file|";
 const TAUGHT_FOLDER: &str = "folder|";
 
 /// The commands and their pictures, in the order the launcher lists them.
-const COMMANDS: [(Command, Icon); 8] = [
+const COMMANDS: [(Command, Icon); 9] = [
     (Command::Power(Power::Lock), Icon::Lock),
+    (Command::Power(Power::SwitchUser), Icon::KfUserFill),
     (Command::Power(Power::Sleep), Icon::Clock),
     (Command::Power(Power::SignOut), Icon::KfUser),
     (Command::Power(Power::Restart), Icon::Refresh),
@@ -1384,6 +1397,7 @@ const COMMANDS: [(Command, Icon); 8] = [
 fn command_name(command: Command) -> String {
     match command {
         Command::Power(Power::Lock) => t!("launcher.lock"),
+        Command::Power(Power::SwitchUser) => t!("launcher.switch_user"),
         Command::Power(Power::Sleep) => t!("launcher.sleep"),
         Command::Power(Power::SignOut) => t!("launcher.sign_out"),
         Command::Power(Power::Restart) => t!("launcher.restart"),

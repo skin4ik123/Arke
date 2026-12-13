@@ -44,6 +44,8 @@ pub fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) {
 pub enum DriveEvent {
     /// The drive is being removed or dismounted: tabs showing it should move away.
     Leaving(std::path::PathBuf),
+    /// The drive was pulled out without a safe removal: tabs showing it close.
+    Gone(std::path::PathBuf),
     /// A drive letter came or went (a USB drive plugged in or pulled out): the sidebar's drive
     /// list is read again (#330).
     Changed,

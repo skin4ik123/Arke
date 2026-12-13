@@ -18,6 +18,8 @@ pub(super) enum GroupKey {
     Lone(WindowRef),
     /// A notification area icon (its tip shows over it, as a button's windows do).
     Tray(TrayIconId),
+    /// One of the bar's own tools with its words left off (a column of buttons): its tip.
+    Tool(&'static str),
 }
 
 /// A button: a pinned program, or an app with windows, or both.

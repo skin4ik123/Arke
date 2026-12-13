@@ -186,6 +186,10 @@ fn takes_drops(item: &DeskItem) -> bool {
 
 impl Desk {
     /// One item, at its place, with its mouse handling.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one item: its box, icon, name, tip, and the pointer's and drops' handlers"
+    )]
     pub(super) fn item_view(
         ix: usize,
         item: &DeskItem,
@@ -206,6 +210,7 @@ impl Desk {
         div()
             .id(("desk-item", ix))
             .group(group.clone())
+            .tooltip(item_tooltip(item))
             .absolute()
             .left(bounds.origin.x)
             .top(bounds.origin.y)
@@ -552,4 +557,56 @@ fn hover_layer(group: &SharedString, fading: Option<u64>) -> AnyElement {
             .into_any_element(),
         None => layer.into_any_element(),
     }
+}
+
+/// What Windows' desktop says of an item the pointer rests on (its type, size and date), read
+/// when the tip opens.
+fn item_tooltip(
+    item: &DeskItem,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + use<> {
+    let (name, parsing) = (item.name.clone(), item.parsing.clone());
+    move |window, cx| crate::workspace::tooltip(item_tip(&name, &parsing))(window, cx)
+}
+
+/// The tip of the desktop's item `name` (shell parsing name `parsing`), as Windows' desktop shows
+/// it: the type, the size of a file and when it was changed; a shell item (This PC, the Recycle
+/// Bin) its name alone. Read as the tip opens, not on every frame.
+fn item_tip(name: &str, parsing: &str) -> String {
+    use crate::shell::Shell as _;
+    let path = std::path::Path::new(parsing);
+    let Some(meta) = (!parsing.starts_with("::"))
+        .then(|| std::fs::metadata(path).ok())
+        .flatten()
+    else {
+        return name.to_owned();
+    };
+    let kind = if meta.is_dir() {
+        arke_core::EntryKind::Dir
+    } else {
+        arke_core::EntryKind::File
+    };
+    let file_name = path
+        .file_name()
+        .map_or_else(|| name.to_owned(), |n| n.to_string_lossy().into_owned());
+    let entry = arke_core::Entry::new(file_name, kind, meta.len(), meta.modified().ok(), 0);
+    let mut lines = vec![format!(
+        "{}: {}",
+        rust_i18n::t!("col.type"),
+        arke_core::format::type_label(&entry)
+    )];
+    if meta.is_file() {
+        lines.push(format!(
+            "{}: {}",
+            rust_i18n::t!("col.size"),
+            arke_core::format::format_size(meta.len())
+        ));
+    }
+    if let Ok(modified) = meta.modified() {
+        lines.push(format!(
+            "{}: {}",
+            rust_i18n::t!("col.modified"),
+            crate::platform::SystemShell.format_time(modified)
+        ));
+    }
+    lines.join("\n")
 }

@@ -1586,6 +1586,17 @@ cmd.global_search:
   ru: "Вывести Простор на передний план и искать на этом компьютере"
   fr: "Mettre Prostor au premier plan et rechercher dans ce PC"
   ko: "Prostor를 앞으로 가져와 내 PC 검색"
+cmd.open_launcher:
+  en: Open the Prostor launcher
+  zh-TW: 開啟 Prostor 啟動器
+  zh-CN: 打开 Prostor 启动器
+  de: Prostor-Starter öffnen
+  es: Abrir el lanzador de Prostor
+  pt-BR: Abrir o iniciador do Prostor
+  ja: Prostor ランチャーを開く
+  ru: "Открыть меню запуска Простора"
+  fr: "Ouvrir le lanceur de Prostor"
+  ko: "Prostor 실행기 열기"
 cmd.refresh:
   en: Refresh
   zh-TW: 重新整理

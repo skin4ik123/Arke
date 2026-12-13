@@ -109,8 +109,14 @@ impl Render for Tooltip {
 /// The tooltip bubble itself. It fades in where it is, as quickly as a context menu (it only
 /// shows after the pointer rested, so nothing waits on it).
 fn tooltip_card(text: &SharedString) -> AnyElement {
-    // Tooltips lay out at minimum size (max_w has no effect), so long text gets an explicit width to wrap.
-    let long = text.chars().count() > 48;
+    // Tooltips lay out at minimum size (max_w has no effect), so long text gets an explicit width to
+    // wrap. Lines of their own (a desktop item's type, size and date) are measured each.
+    let long = text
+        .lines()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0)
+        > 48;
     let card = div()
         .debug_selector(|| "tooltip-card".to_owned())
         .px(theme::s_8())
@@ -122,7 +128,14 @@ fn tooltip_card(text: &SharedString) -> AnyElement {
         .ui_font()
         .text_size(theme::fs_12())
         .text_color(theme::text())
-        .child(text.clone());
+        // A line each: text with line breaks is measured as one long line, and the bubble came
+        // out as wide as all of them together.
+        .when(!text.contains('\n'), |d| d.child(text.clone()))
+        .when(text.contains('\n'), |d| {
+            d.flex()
+                .flex_col()
+                .children(text.split('\n').map(|line| div().child(line.to_owned())))
+        });
     if !crate::motion::enabled() {
         return card.into_any_element();
     }

@@ -34,6 +34,7 @@ use crate::platform::desk::{
     Strip, TrayClick, TrayIconId,
 };
 use crate::platform::types::WindowRef;
+use crate::settings::TaskbarEdge;
 use crate::theme::{self, UiFont as _};
 use groups::GroupKey;
 use state::Tasks;
@@ -125,7 +126,14 @@ pub(super) fn start(cx: &mut App) -> Shared {
     // doesn't move them back. They are put back once the bars have their strips.
     let before = crate::desk::items_now();
     arrange(&shared, false, cx);
-    if let Some(before) = before {
+    // Only where Prostor's bar takes the strip Windows' gave up (the bottom): at another edge the
+    // places before are under the bar now, and Windows moves those icons out of its way.
+    let same_edge = crate::settings::SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .taskbar_edge
+        == TaskbarEdge::Bottom;
+    if let Some(before) = before.filter(|_| same_edge) {
         crate::platform::spawn_thread("desk-icons-back", move || {
             std::thread::sleep(ICONS_BACK_AFTER);
             crate::desk::put_items_back(&before);
@@ -284,6 +292,35 @@ fn bar_thickness(native: Option<i32>, primary_scale: f32, scale: f32) -> i32 {
     (logical * scale).round() as i32
 }
 
+/// How wide a column bar is (left or right), in logical pixels: Windows' vertical taskbar, with
+/// room for the clock's date.
+const UPRIGHT_W: f32 = 72.;
+
+/// The platform's edge for the setting's.
+const fn platform_edge(edge: TaskbarEdge) -> Edge {
+    match edge {
+        TaskbarEdge::Bottom => Edge::Bottom,
+        TaskbarEdge::Top => Edge::Top,
+        TaskbarEdge::Left => Edge::Left,
+        TaskbarEdge::Right => Edge::Right,
+    }
+}
+
+/// The strip `thickness` thick along `edge` of the screen `whole` (left, top, right, bottom).
+const fn edge_rect(
+    edge: TaskbarEdge,
+    whole: (i32, i32, i32, i32),
+    thickness: i32,
+) -> (i32, i32, i32, i32) {
+    let (left, top, right, bottom) = whole;
+    match edge {
+        TaskbarEdge::Bottom => (left, bottom - thickness, right, bottom),
+        TaskbarEdge::Top => (left, top, right, top + thickness),
+        TaskbarEdge::Left => (left, top, left + thickness, bottom),
+        TaskbarEdge::Right => (right - thickness, top, right, bottom),
+    }
+}
+
 /// A window of Prostor's, as its own shortcut opens one: this exe started without arguments
 /// hands that to the resident Prostor.
 fn open_prostor(cx: &App) {
@@ -343,12 +380,21 @@ fn ask_for_launcher(cx: &App) {
 
 /// Opens the bar of `screen`.
 fn open_bar(screen: Screen, tasks: Entity<Tasks>, cx: &mut App) -> Option<WindowHandle<Bar>> {
-    let (left, _, right, bottom) = screen.whole;
+    let edge = crate::settings::SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .taskbar_edge;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a bar's thickness in pixels, a few dozen"
+    )]
+    let thickness = if edge.upright() { UPRIGHT_W } else { BAR_H } as i32;
+    let (left, top, right, bottom) = edge_rect(edge, screen.whole, thickness);
     let options = WindowOptions {
         // Placed in the screen's own pixels once it is open (`Bar::reserve`).
         window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(left as f32), px(bottom as f32 - BAR_H)),
-            size: size(px((right - left) as f32), px(BAR_H)),
+            origin: point(px(left as f32), px(top as f32)),
+            size: size(px((right - left) as f32), px((bottom - top) as f32)),
         })),
         titlebar: None,
         focus: false,
@@ -405,6 +451,10 @@ enum Act {
     Copy(String),
     /// Empty every Recycle Bin, Windows asking first.
     EmptyBin,
+    /// Prostor's launcher, as the Start button opens it.
+    Launcher,
+    /// The two windows in front side by side.
+    SideBySide,
     /// Ask the resident Prostor (its settings, quitting it).
     Ask(Request),
     /// Quitting Prostor, chosen once: its row asks for a second click.
@@ -505,6 +555,11 @@ pub(super) struct Bar {
     screen: Screen,
     me: Option<WindowRef>,
     strip: Option<Strip>,
+    /// The edge of the screen the bar keeps (Settings › "Taskbar position").
+    edge: TaskbarEdge,
+    /// The edge its strip was kept at: another one takes a strip of its own (Windows doesn't
+    /// move a strip kept at one edge to another).
+    strip_edge: TaskbarEdge,
     /// The window's scale when its strip was kept, to keep it again at another one.
     kept_at: f32,
     /// Above other windows (else behind a window covering the screen).
@@ -554,6 +609,11 @@ impl Bar {
             screen,
             me,
             strip: None,
+            edge: crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .taskbar_edge,
+            strip_edge: TaskbarEdge::Bottom,
             kept_at: 0.,
             on_top: true,
             pressed_active: None,
@@ -570,7 +630,7 @@ impl Bar {
         }
     }
 
-    /// Keeps the bar's strip at the bottom of its screen, as thick as the bar is at the window's
+    /// Keeps the bar's strip at its edge of the screen, as thick as the bar is at the window's
     /// scale, and puts the window there.
     fn reserve(&mut self, window: &mut Window, _: &mut Context<Self>) {
         let Some(me) = self.me else {
@@ -586,27 +646,36 @@ impl Bar {
         let native = shell_desk::native_taskbar_state()
             .and_then(|saved| shell_desk::saved_thickness(&saved))
             .or_else(shell_desk::native_thickness);
-        let thickness = bar_thickness(native, primary_scale, scale);
+        // A column of buttons is as wide as Windows' vertical taskbar; a row as thick as its own.
+        let thickness = if self.edge.upright() {
+            (UPRIGHT_W * scale).round() as i32
+        } else {
+            bar_thickness(native, primary_scale, scale)
+        };
+        let edge = platform_edge(self.edge);
+        // At another edge: the strip given back, and one taken there.
+        if self.strip_edge != self.edge {
+            self.strip = None;
+            self.strip_edge = self.edge;
+        }
         if self.strip.is_none() {
             log::info!(
-                "taskbar: strip {thickness} px (Windows' taskbar {native:?} px, scale {scale})"
+                "taskbar: strip {thickness} px at {edge:?} (Windows' taskbar {native:?} px, scale \
+                 {scale})"
             );
         }
         // A strip already kept moves (no gap for maximized windows to grow into meanwhile).
         let kept = if let Some(strip) = &self.strip {
-            strip.place(Edge::Bottom, self.screen.whole, thickness)
-        } else if let Some((strip, place)) =
-            Strip::keep(me, Edge::Bottom, self.screen.whole, thickness)
-        {
+            strip.place(edge, self.screen.whole, thickness)
+        } else if let Some((strip, place)) = Strip::keep(me, edge, self.screen.whole, thickness) {
             self.strip = Some(strip);
             Some(place)
         } else {
             None
         };
         let place = kept.unwrap_or_else(|| {
-            log::warn!("taskbar: no strip of the screen kept; drawn over its bottom");
-            let (left, _, right, bottom) = self.screen.whole;
-            (left, bottom - thickness, right, bottom)
+            log::warn!("taskbar: no strip of the screen kept; drawn over its edge");
+            edge_rect(self.edge, self.screen.whole, thickness)
         });
         shell_desk::place_bar(me, place);
         // Behind a window covering the screen it stays behind it: placing it put it on top.
@@ -811,6 +880,8 @@ impl Bar {
                     .detach();
             }
             Act::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            Act::Launcher => self.open_launcher(cx),
+            Act::SideBySide => self.side_by_side(cx),
             Act::EmptyBin => {
                 let owner = self.me;
                 let done = cx
@@ -1391,10 +1462,19 @@ impl Bar {
                 .find(|(k, _)| k == key)
                 .map(|(_, b)| *b)
         });
+        let size = window.bounds().size;
         let over_rect = match (at, button) {
+            // Across the bar at the pointer: a list opens off the bar's inner side, whichever edge
+            // it keeps.
+            (Some(at), _) if self.edge.upright() => {
+                let (x, y) = to_screen(0., f32::from(at.y));
+                let w = (f32::from(size.width) * scale).round() as i32;
+                crate::popup::ScreenRect::new(x, y, w, 1)
+            }
             (Some(at), _) => {
                 let (x, y) = to_screen(f32::from(at.x), 0.);
-                crate::popup::ScreenRect::new(x, y, 1, 1)
+                let h = (f32::from(size.height) * scale).round() as i32;
+                crate::popup::ScreenRect::new(x, y, 1, h)
             }
             (None, Some(b)) => {
                 let (x, y) = to_screen(f32::from(b.origin.x), f32::from(b.origin.y));
@@ -1572,9 +1652,15 @@ impl Bar {
         }
         list.window = ListWindow::Opening;
         let serial = list.serial;
-        let anchor = crate::popup::Anchor::Below {
-            control: list.over_rect,
-            align_right: false,
+        // Off the bar's inner side: above or below a row bar (the popup picks the side with
+        // room), beside a column one.
+        let anchor = match self.edge {
+            TaskbarEdge::Bottom | TaskbarEdge::Top => crate::popup::Anchor::Below {
+                control: list.over_rect,
+                align_right: false,
+            },
+            TaskbarEdge::Left => crate::popup::Anchor::At(list.over_rect.right, list.over_rect.top),
+            TaskbarEdge::Right => crate::popup::Anchor::At(list.over_rect.left, list.over_rect.top),
         };
         let group = list.group.clone();
         let owner = window.window_handle();
@@ -1856,7 +1942,24 @@ impl Bar {
 
     /// Search: Prostor's launcher, which finds programs, settings and files (Windows' Search when
     /// the resident Prostor isn't there to show it, as for Start).
-    fn search(cx: &mut Context<Self>) -> AnyElement {
+    fn search(upright: bool, cx: &mut Context<Self>) -> AnyElement {
+        if upright {
+            // A column has no room for the box: its magnifier alone, as Windows' vertical bar.
+            return Self::tool("taskbar-search", cx)
+                .w(px(TILE_W))
+                .child(
+                    gpui::svg()
+                        .path(Icon::Search.path())
+                        .size(theme::icon())
+                        .text_color(theme::text()),
+                )
+                .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                    let tip = t!("taskbar.search").into();
+                    this.hover_tool("search", tip, Act::Launcher, *hovered, window, cx);
+                }))
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(cx)))
+                .into_any_element();
+        }
         div()
             .id("taskbar-search")
             .h(tile_h() - px(8.))
@@ -1903,14 +2006,17 @@ impl Bar {
     /// measured on each frame for the next.
     fn programs(&self, looks: Vec<TileLook>, cx: &mut Context<Self>) -> AnyElement {
         // As many buttons as the room holds; the others under "»" at the end.
+        let upright = self.edge.upright();
         let room = self.tiles_room.get();
+        // A row of buttons as wide as a button each; a column of them as tall as one.
+        let step = if upright { f32::from(tile_h()) } else { TILE_W };
         let fit = if room > 0. {
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
                 reason = "a small positive count of buttons"
             )]
-            let fit = ((room + 2.) / (TILE_W + 2.)).floor().max(1.) as usize;
+            let fit = ((room + 2.) / (step + 2.)).floor().max(1.) as usize;
             fit
         } else {
             usize::MAX
@@ -1933,19 +2039,47 @@ impl Bar {
         div()
             .relative()
             .flex_1()
-            .min_w_0()
-            .h_full()
             .flex()
             .items_center()
             .gap(theme::s_2())
             .overflow_hidden()
+            .map(|d| {
+                if upright {
+                    d.min_h_0().w_full().flex_col()
+                } else {
+                    d.min_w_0().h_full()
+                }
+            })
+            // A shortcut or a program dropped among the buttons is pinned, as on Windows' taskbar.
+            .drag_over::<gpui::ExternalPaths>(|style, paths, _, _| {
+                if paths.paths().iter().any(|p| shell_desk::pinnable(p)) {
+                    style.bg(theme::wash())
+                } else {
+                    style
+                }
+            })
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                let pins: Vec<PathBuf> = paths
+                    .paths()
+                    .iter()
+                    .filter(|p| shell_desk::pinnable(p))
+                    .cloned()
+                    .collect();
+                if !pins.is_empty() {
+                    this.tasks.update(cx, |_, cx| Tasks::pin_files(pins, cx));
+                }
+            }))
             // The room the buttons have, for the next frame's count.
             .child(
                 gpui::canvas(
                     move |bounds, window, _| {
-                        let width = f32::from(bounds.size.width);
-                        if (room_cell.get() - width).abs() > 0.5 {
-                            room_cell.set(width);
+                        let room = f32::from(if upright {
+                            bounds.size.height
+                        } else {
+                            bounds.size.width
+                        });
+                        if (room_cell.get() - room).abs() > 0.5 {
+                            room_cell.set(room);
                             window.refresh();
                         }
                     },
@@ -2143,7 +2277,7 @@ impl Bar {
     }
 
     /// "Side by side": the two windows used last, each on half of the screen.
-    fn halves(cx: &mut Context<Self>) -> AnyElement {
+    fn halves(upright: bool, cx: &mut Context<Self>) -> AnyElement {
         Self::tool("taskbar-side-by-side", cx)
             .px(theme::s_8())
             .text_size(theme::fs_12())
@@ -2154,7 +2288,14 @@ impl Bar {
                     .flex_none()
                     .text_color(theme::text_muted()),
             )
-            .child(t!("taskbar.side_by_side").to_string())
+            // A column has room for the picture only: the words are its tip.
+            .when(!upright, |d| d.child(t!("taskbar.side_by_side").to_string()))
+            .when(upright, |d| {
+                d.on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                    let tip = t!("taskbar.side_by_side").into();
+                    this.hover_tool("side-by-side", tip, Act::SideBySide, *hovered, window, cx);
+                }))
+            })
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.side_by_side(cx)))
             .into_any_element()
     }
@@ -2249,17 +2390,25 @@ impl Bar {
             .into_any_element()
     }
 
-    /// The clock: the time and date as Windows writes them; UTC beside them when chosen.
-    fn clock(face: &ClockFace, utc: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The clock: the time and date as Windows writes them; UTC beside them when chosen (under
+    /// them in a column bar).
+    fn clock(face: &ClockFace, utc: bool, upright: bool, cx: &mut Context<Self>) -> AnyElement {
         Self::tool("taskbar-clock", cx)
             .px(theme::s_8())
             .gap(theme::s_12())
+            .when(upright, |d| {
+                d.flex_col_reverse()
+                    .h_auto()
+                    .py(theme::s_4())
+                    .gap(theme::s_2())
+                    .px(theme::s_2())
+            })
             .when(utc, |d| {
                 d.child(
                     div()
                         .flex()
                         .flex_col()
-                        .items_end()
+                        .map(|d| if upright { d.items_center() } else { d.items_end() })
                         .text_color(theme::text_muted())
                         .text_size(theme::fs_12())
                         .child(t!("taskbar.utc").to_string())
@@ -2270,7 +2419,7 @@ impl Bar {
                 div()
                     .flex()
                     .flex_col()
-                    .items_end()
+                    .map(|d| if upright { d.items_center() } else { d.items_end() })
                     .child(
                         div()
                             .text_size(theme::fs_13())
@@ -2355,9 +2504,12 @@ impl Bar {
             },
         )
         .size_0();
+        let upright = self.edge.upright();
         div()
             .flex()
             .items_center()
+            // A column bar: two icons a row, as Windows' vertical taskbar lays them.
+            .when(upright, |d| d.flex_wrap().justify_center().w(px(TRAY_W * 2.)))
             .children(more)
             .children(
                 shown
@@ -2446,6 +2598,52 @@ impl Bar {
                 this.hover_tray(id, &tip, *hovered, window, cx);
             }))
             .into_any_element()
+    }
+
+    /// The pointer rests on a tool of a column bar that shows no words: what it is, beside it after
+    /// a moment.
+    fn hover_tool(
+        &mut self,
+        tool: &'static str,
+        tip: SharedString,
+        act: Act,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = GroupKey::Tool(tool);
+        if !hovered {
+            if self.resting.as_ref().is_some_and(|(k, _)| *k == key) {
+                self.resting = None;
+            }
+            self.close_soon(cx);
+            return;
+        }
+        if self.list.as_ref().is_some_and(|l| l.sticky) {
+            return;
+        }
+        let rows = vec![Row::Item {
+            label: tip,
+            glyph: None,
+            image: None,
+            bold: false,
+            lit: false,
+            act,
+            closes: None,
+        }];
+        let handle = window.window_handle();
+        let rest_key = key.clone();
+        let wait = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_OPEN).await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.resting = None;
+                    let at = window.mouse_position();
+                    this.open_list(Some(rest_key), rows, false, Some(at), window, cx);
+                });
+            });
+        });
+        self.resting = Some((key, wait));
     }
 
     /// The pointer rests on a notification area icon: its tip over it after a moment.
@@ -2624,14 +2822,17 @@ impl Bar {
             .into_any_element()
     }
 
-    /// The thin edge at the far right that shows the desktop, as Windows' has.
-    fn desktop_edge(cx: &mut Context<Self>) -> AnyElement {
+    /// The thin edge at the far end that shows the desktop, as Windows' has.
+    fn desktop_edge(upright: bool, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("taskbar-show-desktop")
-            .h_full()
-            .w(px(8.))
-            .ml(theme::s_4())
-            .border_l_1()
+            .map(|d| {
+                if upright {
+                    d.w_full().h(px(8.)).mt(theme::s_4()).border_t_1()
+                } else {
+                    d.h_full().w(px(8.)).ml(theme::s_4()).border_l_1()
+                }
+            })
             .border_color(theme::line())
             .hover(|s| s.bg(theme::wash()))
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -2648,7 +2849,25 @@ impl Render for Bar {
         if (window.scale_factor() - self.kept_at).abs() > 0.01 {
             cx.defer_in(window, Self::reserve);
         }
-        let bar_h = f32::from(window.bounds().size.height);
+        // Moved to another edge in Settings: the strip there, the buttons the new way.
+        let edge = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .taskbar_edge;
+        if edge != self.edge {
+            log::info!("taskbar: to the {edge:?} edge (was {:?})", self.edge);
+            self.edge = edge;
+            self.tiles_room.set(0.);
+            self.close_list(cx);
+            cx.defer_in(window, Self::reserve);
+        }
+        let upright = self.edge.upright();
+        // A column's buttons are as tall as a full bar's.
+        let bar_h = if upright {
+            BAR_H
+        } else {
+            f32::from(window.bounds().size.height)
+        };
         TILE.with(|t| t.set(tile_height(bar_h)));
         self.sync_list(window, cx);
         let utc = crate::settings::SettingsStore::global(cx)
@@ -2697,10 +2916,15 @@ impl Render for Bar {
             .size_full()
             .flex()
             .items_center()
-            .pl(theme::s_8())
             .gap(theme::s_2())
             .bg(theme::frame_solid())
-            .border_t_1()
+            // The line on the side toward the screen.
+            .map(|d| match self.edge {
+                TaskbarEdge::Bottom => d.pl(theme::s_8()).border_t_1(),
+                TaskbarEdge::Top => d.pl(theme::s_8()).border_b_1(),
+                TaskbarEdge::Left => d.flex_col().pt(theme::s_8()).border_r_1(),
+                TaskbarEdge::Right => d.flex_col().pt(theme::s_8()).border_l_1(),
+            })
             .border_color(theme::line())
             .ui_font()
             .text_size(theme::fs_13())
@@ -2713,15 +2937,15 @@ impl Render for Bar {
                 }),
             )
             .child(Self::start(cx))
-            .child(Self::search(cx))
+            .child(Self::search(upright, cx))
             .child(self.programs(looks, cx))
             .children(low_disk.map(|(root, free, total)| Self::low_disk(root, free, total, cx)))
-            .child(Self::halves(cx))
+            .child(Self::halves(upright, cx))
             .child(self.tray(tray, cx))
             .child(Self::quick_settings(status, cx))
-            .child(Self::clock(&face, utc, cx))
+            .child(Self::clock(&face, utc, upright, cx))
             .child(Self::notifications(cx))
-            .child(Self::desktop_edge(cx))
+            .child(Self::desktop_edge(upright, cx))
     }
 }
 

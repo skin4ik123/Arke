@@ -232,6 +232,9 @@ fn remember(files: &mut HashSet<FileVersion>, key: &MediaKey) {
     files.insert((key.path.clone(), key.modified, key.size));
 }
 
+/// How long a picture that couldn't be read waits before it is read once more.
+const PICTURE_READ_AGAIN: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// Images and PDFs Arke couldn't make a thumbnail of this run: Windows is asked instead (#751),
 /// by the loader that waits for the thumbnail host, so the others' threads don't.
 static ASK_WINDOWS: LazyLock<Mutex<HashSet<FileVersion>>> = LazyLock::new(Mutex::default);
@@ -968,18 +971,46 @@ impl MediaStore {
                     // A picture: a big JPEG's EXIF preview when it is big enough, read alone;
                     // otherwise the whole file. Reads of a spinning disk take turns.
                     None => {
-                        let turn = turns.turn(&key.path);
-                        let thumb = picture_thumbnail(
-                            fs.as_ref(),
-                            &key.path,
-                            key.px.max(1),
-                            turn.as_deref(),
-                        )
-                        .ok()?
-                        .ok();
+                        let make = || {
+                            let turn = turns.turn(&key.path);
+                            picture_thumbnail(
+                                fs.as_ref(),
+                                &key.path,
+                                key.px.max(1),
+                                turn.as_deref(),
+                            )
+                        };
+                        // A photo just copied in can be held a moment (an antivirus reading it):
+                        // read once more.
+                        let result = make().or_else(|err| {
+                            log::info!(
+                                "thumbnail: {} not read ({err}), once more",
+                                key.path.display()
+                            );
+                            std::thread::sleep(PICTURE_READ_AGAIN);
+                            make()
+                        });
+                        let thumb = match result {
+                            Ok(Ok(thumb)) => Some(thumb),
+                            Ok(Err(err)) => {
+                                log::info!(
+                                    "thumbnail: {} didn't decode ({err:?}); Windows makes it",
+                                    key.path.display()
+                                );
+                                None
+                            }
+                            Err(err) => {
+                                log::info!(
+                                    "thumbnail: {} not read ({err}); Windows makes it",
+                                    key.path.display()
+                                );
+                                None
+                            }
+                        };
                         if thumb.is_none() {
-                            // Too big to decode here (#824), or a kind of file the decoder doesn't
-                            // know (#751): asked of Windows from now on.
+                            // Too big to decode here (#824), a kind of file the decoder doesn't
+                            // know (#751), or one that couldn't be read: asked of Windows from
+                            // now on, the next frame already.
                             remember(&mut ASK_WINDOWS.lock(), key);
                         }
                         thumb

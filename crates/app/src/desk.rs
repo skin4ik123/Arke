@@ -315,6 +315,10 @@ pub(crate) fn put_items_back(before: &[(String, (i32, i32))]) {
     }
 }
 
+/// When the layout is read again after Prostor's taskbar moved to another edge (each pause after
+/// the one before): once its strip is there, and once more for the shell's own moves after.
+const BAR_MOVE_READS: [Duration; 2] = [Duration::from_millis(1500), Duration::from_millis(2500)];
+
 /// How long [`steady_work_areas`] waits at most, and how long the work areas must hold still.
 const WORK_AREA_WAIT: Duration = Duration::from_millis(2500);
 const WORK_AREA_STILL: Duration = Duration::from_millis(700);
@@ -771,6 +775,7 @@ impl Desk {
             keys_seen: 0,
         };
         this.reload(cx);
+        Self::follow_taskbar_edge(cx);
         // The types under New, read ahead so the first menu lists them.
         this.read_new_types(cx);
         this.read_picture_sizes(cx);
@@ -1121,8 +1126,128 @@ impl Desk {
         self.read_icons(stamps, &again, cx);
         self.save_soon(cx);
         self.place_landing(cx);
+        self.out_from_under_the_bar(cx);
         self.rename_if_new();
         cx.notify();
+    }
+
+    /// Prostor's taskbar moved to another edge (Settings), or keeps one other than the bottom from
+    /// the start: the layout is read again once its strip is there, so the icons it covers move out
+    /// from under it ([`Self::out_from_under_the_bar`]). Windows' word of the work area changing
+    /// doesn't always come for a strip that moves.
+    fn follow_taskbar_edge(cx: &mut Context<Self>) {
+        use crate::settings::{SettingsStore, TaskbarEdge};
+        let settings = SettingsStore::global(cx);
+        let mut edge = settings.read(cx).settings.taskbar_edge;
+        cx.observe(&settings, move |_, store, cx| {
+            let now = store.read(cx).settings.taskbar_edge;
+            if now != edge {
+                edge = now;
+                Self::read_after_the_bar_moves(cx);
+            }
+        })
+        .detach();
+        if edge != TaskbarEdge::Bottom {
+            Self::read_after_the_bar_moves(cx);
+        }
+    }
+
+    fn read_after_the_bar_moves(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            for pause in BAR_MOVE_READS {
+                cx.background_executor().timer(pause).await;
+                if this.update(cx, Self::reload).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Items the taskbar's strip covers more than a quarter of a cell, when Prostor's taskbar keeps
+    /// the top or a side of the screen: into the nearest free cells beside it, as the shell moves
+    /// them when its own taskbar moves there. The bottom is left to the shell and
+    /// [`put_items_back`]; items on no screen (a monitor gone for a moment) stay where they are.
+    fn out_from_under_the_bar(&mut self, cx: &mut Context<Self>) {
+        use crate::settings::TaskbarEdge;
+        let edge = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .taskbar_edge;
+        if edge == TaskbarEdge::Bottom {
+            return;
+        }
+        if self
+            .hold_layout_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            log::info!("desktop: the {edge:?} taskbar's icons wait for the layout to settle");
+            return;
+        }
+        let Some((ox, oy)) = shell_desk::client_origin(self.view) else {
+            return;
+        };
+        let (cell_w, cell_h) = self.layout.spacing;
+        let (cell_w, cell_h) = (cell_w.max(1), cell_h.max(1));
+        let screens = shell_desk::screens();
+        let covered = |at: (i32, i32)| {
+            let (x, y) = (at.0 + ox, at.1 + oy);
+            let Some(screen) = screens.iter().find(|s| {
+                let (l, t, r, b) = s.whole;
+                (l..r).contains(&x) && (t..b).contains(&y)
+            }) else {
+                return false;
+            };
+            let (l, t, r, _) = screen.work;
+            match edge {
+                TaskbarEdge::Left => l - x > cell_w / 4,
+                TaskbarEdge::Top => t - y > cell_h / 4,
+                TaskbarEdge::Right => x + cell_w - r > cell_w / 4,
+                TaskbarEdge::Bottom => false,
+            }
+        };
+        let under: Vec<(String, (i32, i32))> = self
+            .layout
+            .items
+            .iter()
+            .filter(|i| covered(i.at))
+            .map(|i| (i.parsing.clone(), i.at))
+            .collect();
+        log::info!(
+            "desktop: {} of {} icons under the {edge:?} taskbar (origin {ox},{oy}, cell \
+             {cell_w}x{cell_h}, work areas {:?})",
+            under.len(),
+            self.layout.items.len(),
+            screens.iter().map(|s| s.work).collect::<Vec<_>>()
+        );
+        if under.is_empty() {
+            return;
+        }
+        let mut others: Vec<(i32, i32)> = self
+            .layout
+            .items
+            .iter()
+            .filter(|i| !under.iter().any(|(n, _)| *n == i.parsing))
+            .map(|i| i.at)
+            .collect();
+        let mut places = Vec::with_capacity(under.len());
+        for (name, at) in under {
+            let area = self.icon_area(at);
+            let wanted = (
+                at.0.clamp(area.left, area.right),
+                at.1.clamp(area.top, area.bottom),
+            );
+            let place = grid_places(&[wanted], &others, self.layout.spacing, area)[0];
+            others.push(place);
+            places.push((name, place));
+        }
+        log::info!(
+            "desktop: {} icons moved out from under the taskbar ({edge:?})",
+            places.len()
+        );
+        cx.background_executor()
+            .spawn(async move { shell_desk::place_items(&places) })
+            .detach();
     }
 
     /// Where items' top left corners may be (the view's physical pixels) for their whole cells to

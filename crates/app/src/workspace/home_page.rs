@@ -509,9 +509,13 @@ impl Workspace {
         // This runs on every frame Home is shown: the settings are lent, not copied.
         page.view.update(cx, |home, cx| {
             let settings = &SettingsStore::global(cx).read(cx).settings;
-            home.set_locations(places, &settings.net_places);
+            let changed = home.set_locations(places, &settings.net_places);
             home.set_favorites(favorites);
             home.set_names(&settings.place_names, rename);
+            // Drives plugged in or pulled out while Home is shown: it draws them now.
+            if changed {
+                cx.notify();
+            }
         });
     }
 

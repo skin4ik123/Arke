@@ -351,6 +351,28 @@ pub(crate) enum Material {
     Solid,
 }
 
+/// The edge of the screen Prostor's taskbar keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TaskbarEdge {
+    /// At the bottom, as Windows has its own.
+    #[default]
+    Bottom,
+    /// At the top.
+    Top,
+    /// On the left, the buttons one under another.
+    Left,
+    /// On the right.
+    Right,
+}
+
+impl TaskbarEdge {
+    /// The bar is a column of buttons (left or right).
+    pub(crate) const fn upright(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
 /// Where a new window opens when no path is given.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1016,6 +1038,8 @@ pub(crate) struct Settings {
     pub(crate) own_taskbar: bool,
     /// The taskbar's clock shows the time in UTC beside the local time.
     pub(crate) taskbar_utc: bool,
+    /// The edge of every screen the taskbar keeps.
+    pub(crate) taskbar_edge: TaskbarEdge,
     /// Roles (docs/fork/ROADMAP.md): several people at one shared computer, each with their own
     /// pinned folders (the list under the favorites' tiles) and programs at hand in the launcher;
     /// the tiles are everyone's. Switched in the launcher, with no other Windows account. Off:
@@ -1293,6 +1317,7 @@ impl Default for Settings {
             own_desktop: false,
             own_taskbar: false,
             taskbar_utc: true,
+            taskbar_edge: TaskbarEdge::Bottom,
             roles_on: false,
             roles_text: String::new(),
             role: String::new(),
