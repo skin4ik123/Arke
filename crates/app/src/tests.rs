@@ -137,6 +137,7 @@ mod listing;
 mod network;
 mod path_bar;
 mod preview_pane;
+mod prostor_menu;
 mod recycle_bin;
 mod redraw;
 mod rename;
@@ -500,8 +501,12 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
-    /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
+    /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does. They
+    /// are flash drives to copy onto too (`is_flash_drive`).
     ejectable: Mutex<Vec<PathBuf>>,
+    /// Extensions (lower case, no dot) Windows can print, and the files printed, in order.
+    printable: Mutex<Vec<String>>,
+    printed: Mutex<Vec<PathBuf>>,
     /// Drives Arke asked to eject itself, in order.
     ejects: Mutex<Vec<PathBuf>>,
     /// Drives handed to Windows' own eject (`eject_with_windows`), in order.
@@ -1639,6 +1644,24 @@ impl Shell for FakeShell {
 
     fn is_ejectable(&self, root: &Path) -> bool {
         self.ejectable.lock().iter().any(|d| d == root)
+    }
+
+    fn is_flash_drive(&self, root: &Path) -> bool {
+        self.ejectable.lock().iter().any(|d| d == root)
+    }
+
+    fn can_print(&self, path: &Path) -> bool {
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            self.printable
+                .lock()
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(e))
+        })
+    }
+
+    fn print(&self, path: &Path) -> Result<(), ShellError> {
+        self.printed.lock().push(path.to_path_buf());
+        Ok(())
     }
 
     fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
