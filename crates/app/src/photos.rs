@@ -133,8 +133,10 @@ fn name_of(path: &Path) -> String {
 #[derive(Clone)]
 struct Shown {
     image: Arc<RenderImage>,
+    /// The width it was decoded at.
     width: u32,
-    height: u32,
+    /// The picture's own size (it is decoded smaller for the screen).
+    original: (u32, u32),
 }
 
 /// The viewer's window.
@@ -298,8 +300,8 @@ impl PhotoViewer {
     fn fit(&self, shown: &Shown) -> f32 {
         let w = f32::from(self.stage.width).max(1.);
         let h = f32::from(self.stage.height).max(1.);
-        (w / shown.width.max(1) as f32)
-            .min(h / shown.height.max(1) as f32)
+        (w / shown.original.0.max(1) as f32)
+            .min(h / shown.original.1.max(1) as f32)
             .min(1.)
     }
 
@@ -323,8 +325,8 @@ impl PhotoViewer {
         } else {
             self.zoom = Some(next);
         }
-        // Past the screen-sized picture's own pixels: the picture whole.
-        if next > 1. && self.whole.is_none() {
+        // Drawn bigger than the screen-sized picture: the picture whole.
+        if next * shown.original.0 as f32 > shown.width as f32 * 1.05 && self.whole.is_none() {
             self.load_whole(cx);
         }
         cx.notify();
@@ -454,9 +456,10 @@ impl PhotoViewer {
                 .into_div()
         };
         let place = format!("{} / {}", self.index + 1, self.files.len());
+        // The picture's own size, and how big it is drawn against it.
         let detail = self.shown().map(|s| {
             let percent = (self.zoom.unwrap_or_else(|| self.fit(s)) * 100.).round();
-            format!("{} × {} · {percent}%", s.width, s.height)
+            format!("{} × {} · {percent}%", s.original.0, s.original.1)
         });
         let fullscreen = window.is_fullscreen();
         div()
@@ -565,21 +568,29 @@ fn decode(services: &Services, path: &Path, side: u32) -> Option<Shown> {
         .and_then(|e| e.to_str())
         .map_or_else(String::new, str::to_ascii_lowercase);
     let started = std::time::Instant::now();
+    // The picture, and its own size where the decoder says it (else the size decoded).
     let picture = if matches!(ext.as_str(), "heic" | "heif" | "hif" | "avif") {
-        services.shell.video_thumbnail(path, side).ok().flatten()
+        services
+            .shell
+            .video_thumbnail(path, side)
+            .ok()
+            .flatten()
+            .map(|t| (t, None))
     } else if arke_core::raw::is_raw_extension(&ext) {
-        arke_core::thumbs::raw_photo(&*services.fs, path, side).map(|p| p.image)
+        arke_core::thumbs::raw_photo(&*services.fs, path, side)
+            .map(|p| (p.image, Some((p.width, p.height))))
     } else {
         let bytes = services.fs.read(path, MAX_PHOTO_BYTES).ok()?;
         arke_core::thumbs::decode_photo(&bytes, side)
             .ok()
-            .map(|p| p.image)
+            .map(|p| (p.image, Some((p.width, p.height))))
     };
-    let Some(picture) = picture else {
+    let Some((picture, original)) = picture else {
         log::info!("photos: {} not read", path.display());
         return None;
     };
-    let (width, height) = (picture.width, picture.height);
+    let width = picture.width;
+    let original = original.unwrap_or((picture.width, picture.height));
     let took = started.elapsed();
     if took.as_millis() >= 300 {
         log::info!("photos: {} read in {took:?} at {side}", path.display());
@@ -587,7 +598,7 @@ fn decode(services: &Services, path: &Path, side: u32) -> Option<Shown> {
     Some(Shown {
         image: crate::media::to_render_image(picture)?,
         width,
-        height,
+        original,
     })
 }
 
@@ -600,9 +611,10 @@ impl Render for PhotoViewer {
         let stage = self.stage;
         let picture = self.shown().cloned().map(|shown| {
             let scale = self.zoom.unwrap_or_else(|| self.fit(&shown));
-            // The decoded picture's pixels are drawn at `scale` logical pixels each.
-            let w = px(shown.width as f32 * scale);
-            let h = px(shown.height as f32 * scale);
+            // The picture's own pixels are drawn at `scale` logical pixels each, whichever
+            // decode of it is shown.
+            let w = px(shown.original.0 as f32 * scale);
+            let h = px(shown.original.1 as f32 * scale);
             let left = (stage.width - w) / 2. + self.pan.x;
             let top = (stage.height - h) / 2. + self.pan.y;
             img(shown.image)
