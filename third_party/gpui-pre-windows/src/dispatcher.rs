@@ -96,6 +96,22 @@ impl WindowsDispatcher {
         runnable.run();
         gpui::profiler::save_task_timing();
     }
+
+    /// Arke: a task on the main thread, logged with where it was spawned when it held the thread
+    /// 300 ms or longer: every window of the app waits on it (a folder on a server that doesn't
+    /// answer, read on the UI thread, froze a window 14 s and no input or frame was slow).
+    pub(crate) fn execute_main_runnable(runnable: RunnableVariant) {
+        let location = runnable.metadata().location;
+        let started = std::time::Instant::now();
+        Self::execute_runnable(runnable);
+        let took = started.elapsed();
+        if took >= std::time::Duration::from_millis(300) {
+            log::warn!(
+                "slow task on the main thread: {} ms, spawned at {location}",
+                took.as_millis()
+            );
+        }
+    }
 }
 
 impl PlatformDispatcher for WindowsDispatcher {

@@ -1,0 +1,66 @@
+Main-thread tasks that hold the thread 300 ms or longer are logged with where they were spawned.
+
+Changes not in any patch yet: move each into the patch it belongs to (third_party/README.md).
+
+diff --git a/src/dispatcher.rs b/src/dispatcher.rs
+index 33c5532896982f6325ad97a4d5650cb65cb7e70c..241a1f5e81f49a9633bf4110d21cd530b7180929 100644
+--- a/src/dispatcher.rs
++++ b/src/dispatcher.rs
+@@ -96,6 +96,22 @@ impl WindowsDispatcher {
+         runnable.run();
+         gpui::profiler::save_task_timing();
+     }
++
++    /// Arke: a task on the main thread, logged with where it was spawned when it held the thread
++    /// 300 ms or longer: every window of the app waits on it (a folder on a server that doesn't
++    /// answer, read on the UI thread, froze a window 14 s and no input or frame was slow).
++    pub(crate) fn execute_main_runnable(runnable: RunnableVariant) {
++        let location = runnable.metadata().location;
++        let started = std::time::Instant::now();
++        Self::execute_runnable(runnable);
++        let took = started.elapsed();
++        if took >= std::time::Duration::from_millis(300) {
++            log::warn!(
++                "slow task on the main thread: {} ms, spawned at {location}",
++                took.as_millis()
++            );
++        }
++    }
+ }
+ 
+ impl PlatformDispatcher for WindowsDispatcher {
+diff --git a/src/events.rs b/src/events.rs
+index c80a61415595838812d4d293289055a2ae96e024..e6a79fdf44fa37ad76bad4fe794248375a210089 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -347,7 +347,7 @@ impl WindowsWindowInner {
+         if wparam.0 == SIZE_MOVE_LOOP_TIMER_ID {
+             let mut runnables = self.main_receiver.clone().try_iter();
+             while let Some(Ok(runnable)) = runnables.next() {
+-                WindowsDispatcher::execute_runnable(runnable);
++                WindowsDispatcher::execute_main_runnable(runnable);
+             }
+             self.handle_paint_msg(handle)
+         } else {
+diff --git a/src/platform.rs b/src/platform.rs
+index d8789b2e019759c6f4835934bf9e8ebe5b1f2aaf..80c5cc986e166487ed86f8d2b6fcf5f4116b48e1 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1544,7 +1544,7 @@ impl WindowsPlatformInner {
+                 }
+                 let mut main_receiver = self.main_receiver.clone();
+                 match main_receiver.try_pop() {
+-                    Ok(Some(runnable)) => WindowsDispatcher::execute_runnable(runnable),
++                    Ok(Some(runnable)) => WindowsDispatcher::execute_main_runnable(runnable),
+                     _ => break 'timeout_loop,
+                 }
+             }
+@@ -1557,7 +1557,7 @@ impl WindowsPlatformInner {
+                 Ok(Some(runnable)) => {
+                     self.dispatcher.wake_posted.store(true, Ordering::Release);
+ 
+-                    WindowsDispatcher::execute_runnable(runnable);
++                    WindowsDispatcher::execute_main_runnable(runnable);
+                 }
+                 _ => break 'tasks,
+             }

@@ -477,6 +477,11 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   input the app takes 300 ms or longer over is logged by its kind (`slow mouse down: 1200 ms`),
   and so is a frame that long. A window that answers clicks late on one computer only (Prostor
   on a ship's PC) then tells from its log whether its handlers or its frames are slow.
+- Slow main-thread tasks logged (`src/dispatcher.rs` `execute_main_runnable`, used where the
+  main thread runs tasks in `src/platform.rs` and `src/events.rs`): a task that holds the thread
+  300 ms or longer is logged with the place it was spawned at (`slow task on the main thread:
+  1772 ms, spawned at crates/app/src/desk.rs:853:29`). A window froze 14 s with a favorite on a
+  server that didn't answer, and no input or frame was slow: the wait was in a task.
 
 ## accesskit_windows 0.34.0
 
