@@ -816,6 +816,7 @@ impl Explorer {
         {
             self.press.rename = Some(entry.name);
         } else if on_name
+            && event.click_count == 1
             && self.selection.len() == 1
             && self
                 .view()
@@ -825,13 +826,23 @@ impl Explorer {
             // A press on the name of the only selected item that won't rename: why, for a slow
             // second click that did nothing (#89).
             log::info!(
-                "slow click: no rename (list focused {list_was_focused}, clicks {}, first mouse {}, \
-                 renaming {}, search {})",
-                event.click_count,
+                "slow click: no rename (list focused {list_was_focused}, first mouse {}, renaming \
+                 {}, search {})",
                 event.first_mouse,
                 self.renaming.is_some(),
                 self.search.mode
             );
+        } else if !on_name
+            && list_was_focused
+            && event.click_count == 1
+            && self.selection.len() == 1
+            && self
+                .view()
+                .and_then(|v| v.get(ix).map(|e| self.selection.contains(&e.name)))
+                .unwrap_or(false)
+        {
+            // Explorer renames only on a press on the name itself, not beside it.
+            log::info!("slow click: the press was beside the name, not on it (no rename)");
         }
         if self.search.mode {
             self.search_press(ix, m, event.click_count);
