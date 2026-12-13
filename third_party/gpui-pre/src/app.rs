@@ -123,6 +123,12 @@ impl std::fmt::Debug for AppBorrowError {
 impl std::error::Error for AppBorrowError {}
 
 impl AppCell {
+    /// Arke: whether the App is borrowed now (an update is on this thread's stack), asked
+    /// without borrowing it.
+    pub(crate) fn is_borrowed(&self) -> bool {
+        self.app.try_borrow_mut().is_err()
+    }
+
     #[doc(hidden)]
     #[track_caller]
     pub fn borrow(&self) -> AppRef<'_> {

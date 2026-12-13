@@ -1,10 +1,10 @@
 Arke: a file drag from another program entering, moving over or dropping on a window counts as mouse input (`Window::dispatch_event`'s `last_input_modality`), so a drop right after typing hovers its target and lands there.
 
 diff --git a/src/window.rs b/src/window.rs
-index 6663ddcbe947f8abc287cd46bfb10ee2e1798b1a..030388022b110e71c7e609b0be71521ff097d5f1 100644
+index f95e008014daa36a7e5e35c1617823ade1eb1ed8..c536a207f5082fd41640a8a4e02650b291647f9c 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -6258,6 +6258,13 @@ impl Window {
+@@ -6189,6 +6189,13 @@ impl Window {
          self.last_input_modality = match &event {
              PlatformInput::KeyDown(_) => InputModality::Keyboard,
              PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,

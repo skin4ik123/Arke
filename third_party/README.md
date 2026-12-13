@@ -640,6 +640,16 @@ With them, tests read what a screen reader is given through `Window::debug_a11y_
   over or dropping on the window sets the last input to the mouse. Such a drag sends no mouse
   moves of the window's own, so after a key press the keyboard stayed the last input, under which
   no hitbox counts as hovered, and a drop right after typing landed nowhere.
+- Window events while the App is borrowed (`src/window.rs` `update_or_later`, the frame request,
+  the window control hit tests; `src/app.rs` `AppCell::is_borrowed`, `src/app/async_context.rs`
+  `AsyncApp::app_is_borrowed`): Windows sends some messages synchronously from inside the app's
+  own calls (`SetWindowPos`, `ShowWindow`, `SetParent` in an update). Upstream tried to update the
+  App then, logged "RefCell already borrowed" and dropped the event: a moved or resized window
+  (Prostor's taskbar, its desktop) kept its old bounds, an activation or hover change was lost.
+  Resize, move, insets, button layout, active, visibility and hover changes now run once the
+  update holding the App is over (a burst as one run, with the latest status); a frame asked for
+  then is drawn after (the window is refreshed); a window control hit test, which must be
+  answered at once, gets the last answer.
 
 The `examples`, `tests` and `benches` folders and their
 `Cargo.toml` entries are left out. Offered upstream; drop this copy once a gpui-pre has it.

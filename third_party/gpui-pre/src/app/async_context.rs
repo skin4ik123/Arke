@@ -26,6 +26,12 @@ pub struct AsyncApp {
 }
 
 impl AsyncApp {
+    /// Arke: whether the App is borrowed now (a platform event came from inside one of the app's
+    /// own calls), asked without borrowing it.
+    pub(crate) fn app_is_borrowed(&self) -> bool {
+        self.app.upgrade().is_some_and(|app| app.is_borrowed())
+    }
+
     fn app(&self) -> std::rc::Rc<AppCell> {
         self.app
             .upgrade()

@@ -1922,6 +1922,8 @@ impl Window {
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
+            // Arke: a frame asked for while the App is borrowed is drawn once it is free.
+            let frame_later = Rc::new(Cell::new(false));
             move |request_frame_options| {
                 #[cfg(feature = "profiler")]
                 let (_foreground_turn, window_id) = {
@@ -1955,6 +1957,31 @@ impl Window {
                     deferred_force_render |= request_frame_options.force_render;
                     #[cfg(feature = "profiler")]
                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
+                    return;
+                }
+                // Arke: the App borrowed (Windows asks for a frame from inside one of the app's own
+                // calls): every step below would fail on it. The window is refreshed once the
+                // update holding it is over, which asks for this frame again.
+                if cx.app_is_borrowed() {
+                    deferred_force_render |= request_frame_options.force_render;
+                    if !frame_later.replace(true) {
+                        let (frame_later, mut cx) = (Rc::clone(&frame_later), cx.clone());
+                        cx.foreground_executor()
+                            .clone()
+                            .spawn(async move {
+                                frame_later.set(false);
+                                handle
+                                    .update(&mut cx, |_, window, _| window.refresh())
+                                    .with_context(|| {
+                                        format!(
+                                            "refreshing window {:?} after a frame it was too busy for",
+                                            handle.window_id()
+                                        )
+                                    })
+                                    .log_err();
+                            })
+                            .detach();
+                    }
                     return;
                 }
                 // Take the deferred flag first: `||` short-circuits, and leaving
@@ -2164,31 +2191,31 @@ impl Window {
         }));
         platform_window.on_insets_changed(Box::new({
             let mut cx = cx.to_async();
+            let pending = Rc::new(Cell::new(false));
             move |_| {
-                handle
-                    .update(&mut cx, |_, window, _| window.refresh())
-                    .with_context(|| {
-                        format!("handling insets change for window {:?}", handle.window_id())
-                    })
-                    .log_err();
+                update_or_later(handle, &mut cx, &pending, "handling insets change", |window, _| {
+                    window.refresh();
+                });
             }
         }));
+        // Arke: these, and the status changes below, are run late rather than lost when they come
+        // while the App is borrowed (`update_or_later`).
         platform_window.on_resize(Box::new({
             let mut cx = cx.to_async();
+            let pending = Rc::new(Cell::new(false));
             move |_, _| {
-                handle
-                    .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
-                    .with_context(|| format!("handling resize for window {:?}", handle.window_id()))
-                    .log_err();
+                update_or_later(handle, &mut cx, &pending, "handling resize", |window, cx| {
+                    window.bounds_changed(cx);
+                });
             }
         }));
         platform_window.on_moved(Box::new({
             let mut cx = cx.to_async();
+            let pending = Rc::new(Cell::new(false));
             move || {
-                handle
-                    .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
-                    .with_context(|| format!("handling move for window {:?}", handle.window_id()))
-                    .log_err();
+                update_or_later(handle, &mut cx, &pending, "handling move", |window, cx| {
+                    window.bounds_changed(cx);
+                });
             }
         }));
         platform_window.on_display_changed(Box::new({
@@ -2219,23 +2246,32 @@ impl Window {
         }));
         platform_window.on_button_layout_changed(Box::new({
             let mut cx = cx.to_async();
+            let pending = Rc::new(Cell::new(false));
             move || {
-                handle
-                    .update(&mut cx, |_, window, cx| window.button_layout_changed(cx))
-                    .with_context(|| {
-                        format!(
-                            "handling button layout change for window {:?}",
-                            handle.window_id()
-                        )
-                    })
-                    .log_err();
+                update_or_later(
+                    handle,
+                    &mut cx,
+                    &pending,
+                    "handling button layout change",
+                    |window, cx| window.button_layout_changed(cx),
+                );
             }
         }));
         platform_window.on_active_status_change(Box::new({
             let mut cx = cx.to_async();
+            let pending = Rc::new(Cell::new(false));
+            // The latest status, for a run made late (several may come before it).
+            let latest = Rc::new(Cell::new(false));
             move |active| {
-                handle
-                    .update(&mut cx, |_, window, cx| {
+                latest.set(active);
+                let latest = Rc::clone(&latest);
+                update_or_later(
+                    handle,
+                    &mut cx,
+                    &pending,
+                    "handling active status change",
+                    move |window, cx| {
+                        let active = latest.get();
                         window.active.set(active);
                         window.modifiers = window.platform_window.modifiers();
                         window.capslock = window.platform_window.capslock();
@@ -2248,47 +2284,40 @@ impl Window {
                         window.refresh();
 
                         SystemWindowTabController::update_last_active(cx, window.handle.id);
-                    })
-                    .with_context(|| {
-                        format!(
-                            "handling active status change for window {:?}",
-                            handle.window_id()
-                        )
-                    })
-                    .log_err();
+                    },
+                );
             }
         }));
         platform_window.on_visibility_change(Box::new({
             let mut cx = cx.to_async();
+            let pending = Rc::new(Cell::new(false));
             move |_| {
-                handle
-                    .update(&mut cx, |_, window, cx| {
-                        window.refresh_visibility(cx);
-                    })
-                    .with_context(|| {
-                        format!(
-                            "handling visibility change for window {:?}",
-                            handle.window_id()
-                        )
-                    })
-                    .log_err();
+                update_or_later(
+                    handle,
+                    &mut cx,
+                    &pending,
+                    "handling visibility change",
+                    |window, cx| window.refresh_visibility(cx),
+                );
             }
         }));
         platform_window.on_hover_status_change(Box::new({
             let mut cx = cx.to_async();
-            move |active| {
-                handle
-                    .update(&mut cx, |_, window, _| {
-                        window.hovered.set(active);
+            let pending = Rc::new(Cell::new(false));
+            let latest = Rc::new(Cell::new(false));
+            move |hovered| {
+                latest.set(hovered);
+                let latest = Rc::clone(&latest);
+                update_or_later(
+                    handle,
+                    &mut cx,
+                    &pending,
+                    "handling hover status change",
+                    move |window, _| {
+                        window.hovered.set(latest.get());
                         window.refresh();
-                    })
-                    .with_context(|| {
-                        format!(
-                            "handling hover status change for window {:?}",
-                            handle.window_id()
-                        )
-                    })
-                    .log_err();
+                    },
+                );
             }
         }));
         platform_window.on_input({
@@ -2305,8 +2334,14 @@ impl Window {
         });
         platform_window.on_hit_test_window_control({
             let mut cx = cx.to_async();
+            // Arke: asked while the App is borrowed (Windows asks from inside the app's own
+            // calls), the last answer stands; it must be answered now, so it can't wait.
+            let last = Rc::new(Cell::new(None));
             Box::new(move || {
-                handle
+                if cx.app_is_borrowed() {
+                    return last.get();
+                }
+                let answer = handle
                     .update(&mut cx, |_, window, _cx| {
                         for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
                             if window.mouse_hit_test.ids.contains(&hitbox.id) {
@@ -2322,13 +2357,20 @@ impl Window {
                         )
                     })
                     .log_err()
-                    .unwrap_or(None)
+                    .unwrap_or(None);
+                last.set(answer);
+                answer
             })
         });
         platform_window.on_hit_test_window_control_at({
             let mut cx = cx.to_async();
+            let last = Rc::new(Cell::new(None));
             Box::new(move |position| {
-                handle
+                // Arke: as above.
+                if cx.app_is_borrowed() {
+                    return last.get();
+                }
+                let answer = handle
                     .update(&mut cx, |_, window, _cx| {
                         // Arke (#658): what is at the point asked about, in the frame on screen.
                         let hit = window.rendered_frame.hit_test(position);
@@ -2346,7 +2388,9 @@ impl Window {
                         )
                     })
                     .log_err()
-                    .unwrap_or(None)
+                    .unwrap_or(None);
+                last.set(answer);
+                answer
             })
         });
         platform_window.on_hit_test_native_view({
@@ -8485,6 +8529,42 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
     } else {
         ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
     }
+}
+
+
+/// Arke: runs `f` on `handle`'s window now, or, when the App is borrowed, once the update holding
+/// it is over (on the foreground executor), rather than losing the event: Windows sends some
+/// synchronously from inside the app's own calls (`SetWindowPos`, `ShowWindow`, `SetParent` in an
+/// update), and upstream logged "RefCell already borrowed" and dropped them (a taskbar left at its
+/// old size). `pending` gathers a burst into one late run, which reads the window's state then.
+fn update_or_later(
+    handle: AnyWindowHandle,
+    cx: &mut crate::AsyncApp,
+    pending: &Rc<Cell<bool>>,
+    what: &'static str,
+    f: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    if !cx.app_is_borrowed() {
+        handle
+            .update(cx, |_, window, cx| f(window, cx))
+            .with_context(|| format!("{what} for window {:?}", handle.window_id()))
+            .log_err();
+        return;
+    }
+    if pending.replace(true) {
+        return;
+    }
+    let (pending, mut later) = (Rc::clone(pending), cx.clone());
+    cx.foreground_executor()
+        .clone()
+        .spawn(async move {
+            pending.set(false);
+            handle
+                .update(&mut later, |_, window, cx| f(window, cx))
+                .with_context(|| format!("{what} (late) for window {:?}", handle.window_id()))
+                .log_err();
+        })
+        .detach();
 }
 
 #[cfg(test)]
