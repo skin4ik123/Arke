@@ -579,34 +579,30 @@ impl Tasks {
     fn follow_disk(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                let low = cx
-                    .background_executor()
-                    .spawn(async {
-                        let root = PathBuf::from(format!(
-                            "{}\\",
-                            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
-                        ));
-                        let shell: &dyn crate::shell::Shell = &crate::platform::SystemShell;
-                        shell
-                            .disk_spaces(std::slice::from_ref(&root))
-                            .into_iter()
-                            .next()
-                            .and_then(|(root, (free, total))| {
-                                is_low(free, total).then_some((root, free, total))
-                            })
-                    })
-                    .await;
-                let Ok(()) = this.update(cx, |this, cx| {
-                    if this.low_disk != low {
-                        this.low_disk = low;
-                        cx.notify();
-                    }
-                }) else {
+                let low = cx.background_executor().spawn(async { low_disk() }).await;
+                let Ok(()) = this.update(cx, |this, cx| this.set_low_disk(low, cx)) else {
                     break;
                 };
                 cx.background_executor().timer(DISK_CHECK).await;
             }
         })
+    }
+
+    /// Looks at the system drive's free room now (the Recycle Bin was just emptied).
+    pub(super) fn look_at_disk(cx: &mut Context<Self>) {
+        let low = cx.background_executor().spawn(async { low_disk() });
+        cx.spawn(async move |this, cx| {
+            let low = low.await;
+            let _ = this.update(cx, |this, cx| this.set_low_disk(low, cx));
+        })
+        .detach();
+    }
+
+    fn set_low_disk(&mut self, low: Option<(PathBuf, u64, u64)>, cx: &mut Context<Self>) {
+        if self.low_disk != low {
+            self.low_disk = low;
+            cx.notify();
+        }
     }
 
     /// Reads the network's reach and the sound every [`STATUS_CHECK`], off the UI thread.
@@ -740,6 +736,21 @@ enum IconSource {
 /// Whether a drive with `free` of `total` bytes free is short of room.
 fn is_low(free: u64, total: u64) -> bool {
     total > 0 && (free < LOW_BYTES || free.saturating_mul(100) < total.saturating_mul(LOW_PERCENT))
+}
+
+/// The system drive, with its free and total bytes, when it is short of room. Reads the drive:
+/// background thread.
+fn low_disk() -> Option<(PathBuf, u64, u64)> {
+    let root = PathBuf::from(format!(
+        "{}\\",
+        std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+    ));
+    let shell: &dyn crate::shell::Shell = &crate::platform::SystemShell;
+    shell
+        .disk_spaces(std::slice::from_ref(&root))
+        .into_iter()
+        .next()
+        .and_then(|(root, (free, total))| is_low(free, total).then_some((root, free, total)))
 }
 
 #[cfg(test)]

@@ -274,6 +274,25 @@ pub fn empty_recycle_bin() -> bool {
     .is_ok()
 }
 
+/// Bytes and items in every drive's Recycle Bin, as Windows counts them. Windows reads each item
+/// for it: seconds on a big bin. Background thread.
+pub fn recycle_bin_holds() -> Option<(u64, u64)> {
+    use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
+    let Ok(_com) = Com::init() else {
+        return None;
+    };
+    let mut info = SHQUERYRBINFO {
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: no root (every drive); info is a properly sized out struct.
+    unsafe { SHQueryRecycleBinW(windows::core::PCWSTR::null(), &raw mut info) }.ok()?;
+    Some((
+        u64::try_from(info.i64Size).ok()?,
+        u64::try_from(info.i64NumItems).ok()?,
+    ))
+}
+
 /// Empties the Recycle Bin of every drive as Windows' desktop does it: Windows asks first, over
 /// `owner`, and shows its progress. Whether it was emptied. Background thread.
 pub fn empty_recycle_bin_asking(owner: Option<crate::types::WindowRef>) -> bool {

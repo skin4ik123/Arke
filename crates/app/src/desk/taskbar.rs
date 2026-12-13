@@ -401,6 +401,8 @@ enum Act {
     Settings(&'static str),
     /// Put this text on the clipboard.
     Copy(String),
+    /// Empty every Recycle Bin, Windows asking first.
+    EmptyBin,
     /// Ask the resident Prostor (its settings, quitting it).
     Ask(Request),
     /// Quitting Prostor, chosen once: its row asks for a second click.
@@ -803,6 +805,21 @@ impl Bar {
                     .detach();
             }
             Act::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            Act::EmptyBin => {
+                let owner = self.me;
+                let done = cx
+                    .background_executor()
+                    .spawn(async move { shell_desk::empty_recycle_bin_asking(owner) });
+                cx.spawn(async move |this, cx| {
+                    if done.await {
+                        // The room it made shows at once, not at the next look at the disk.
+                        let _ = this.update(cx, |this, cx| {
+                            this.tasks.update(cx, |_, cx| Tasks::look_at_disk(cx));
+                        });
+                    }
+                })
+                .detach();
+            }
             // Kept in the list above.
             Act::ArmQuit => {}
             Act::Quit(_) => self.run(Act::Ask(Request::Quit), cx),
@@ -2490,9 +2507,19 @@ impl Bar {
                 closes: None,
             },
             Row::Line,
+            // What the bins hold is counted once the list is open (Windows reads every item).
+            Row::Item {
+                label: t!("taskbar.empty_bin").into(),
+                glyph: Some(Icon::Trash),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::EmptyBin,
+                closes: None,
+            },
             Row::Item {
                 label: t!("taskbar.disk_cleanup").into(),
-                glyph: Some(Icon::Trash),
+                glyph: Some(Icon::Drive),
                 image: None,
                 bold: false,
                 lit: false,
@@ -2523,8 +2550,56 @@ impl Bar {
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 let at = window.mouse_position();
                 this.open_list(None, rows.clone(), true, Some(at), window, cx);
+                this.count_bin(cx);
             }))
             .into_any_element()
+    }
+
+    /// Puts what the Recycle Bins hold on the open list's "Empty Recycle Bin" row, once Windows
+    /// has counted it; an empty bin takes the row away.
+    fn count_bin(&mut self, cx: &mut Context<Self>) {
+        let serial = self.list.as_ref().map(|l| l.serial);
+        let counted = cx
+            .background_executor()
+            .spawn(async { shell_desk::recycle_bin_holds() });
+        cx.spawn(async move |this, cx| {
+            let Some((bytes, items)) = counted.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let Some(list) = this.list.as_mut().filter(|l| Some(l.serial) == serial) else {
+                    return;
+                };
+                if items == 0 {
+                    list.rows.retain(|row| {
+                        !matches!(
+                            row,
+                            Row::Item {
+                                act: Act::EmptyBin,
+                                ..
+                            }
+                        )
+                    });
+                } else {
+                    for row in &mut list.rows {
+                        if let Row::Item {
+                            label,
+                            act: Act::EmptyBin,
+                            ..
+                        } = row
+                        {
+                            *label = t!(
+                                "taskbar.empty_bin_holds",
+                                size = arke_core::format::format_size(bytes)
+                            )
+                            .into();
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Notifications (Windows').
