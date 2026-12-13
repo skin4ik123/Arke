@@ -6,8 +6,8 @@
 //! - a sync root that is a pinned folder, or inside one, is shown through that pinned folder
 //!   (once, under the sync root's own name when they're the same folder);
 //! - a root shown through no pinned folder is left out, as in Explorer: a provider's other roots,
-//!   and the roots of one that pinned nothing, as WPS leaves its sync root behind when "show it in
-//!   This PC" is turned off and only takes its pin away (#1238).
+//!   and the roots of one that pinned nothing, as a provider whose "show it in This PC" is turned
+//!   off may leave its sync root behind and only take its pin away (#1238).
 
 use std::path::PathBuf;
 
@@ -149,24 +149,24 @@ mod tests {
         assert_eq!(picked[0].1, PathBuf::from(r"C:\Users\me\Nutstore"));
     }
 
-    /// #1238: WPS's sync root stays when "show it in This PC" is off; only its pin goes.
+    /// #1238: a provider's sync root may stay when "show it in This PC" is off; only its pin goes.
     #[test]
     fn a_provider_that_pinned_nothing_is_left_out() {
         let roots = [
             root(
-                "WPSCloudProvider",
-                "WPS云盘",
-                r"C:\Users\me\WPSDrive\1226474438\WPS云盘",
+                "SomeProvider",
+                "Cloud",
+                r"C:\Users\me\CloudDrive\1226474438\Cloud",
             ),
             root("OneDrive", "OneDrive", r"C:\Users\me\OneDrive"),
         ];
         let pinned = [pin("OneDrive", r"C:\Users\me\OneDrive")];
         assert_eq!(labels(&pick(&roots, &pinned)), ["OneDrive"]);
-        let wps_on = [
+        let shown = [
             pin("OneDrive", r"C:\Users\me\OneDrive"),
-            pin("WPS云盘", r"C:\Users\me\WPSDrive\1226474438\WPS云盘"),
+            pin("Cloud", r"C:\Users\me\CloudDrive\1226474438\Cloud"),
         ];
-        assert_eq!(labels(&pick(&roots, &wps_on)), ["WPS云盘", "OneDrive"]);
+        assert_eq!(labels(&pick(&roots, &shown)), ["Cloud", "OneDrive"]);
     }
 
     #[test]

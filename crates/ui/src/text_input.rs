@@ -3262,7 +3262,12 @@ mod wrap_tests {
 
     impl Render for Narrow {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().w(px(120.)).flex().child(self.input.clone())
+            // Not stretched to the window's height: the box is as tall as its rows.
+            div()
+                .w(px(120.))
+                .flex()
+                .items_start()
+                .child(self.input.clone())
         }
     }
 
