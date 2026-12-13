@@ -324,8 +324,9 @@ pub(super) fn current_room(input: &FitInput) -> Pixels {
 /// "…" piece. All fit: `None`, every level shows. Otherwise levels are hidden from the middle
 /// outwards, keeping the drive (first) and the current folder (last) and preferring to keep the
 /// levels nearest the current folder: the returned range is never empty and never includes the
-/// last segment. If even hiding everything between first and last doesn't fit, the drive goes too
-/// ("… › current folder") and the current folder truncates.
+/// last segment. Where only two levels fit, the parent stays rather than the drive ("… › parent
+/// › current folder"). If even hiding everything between first and last doesn't fit, the drive
+/// goes too ("… › current folder") and the current folder truncates.
 pub(super) fn collapse_crumbs(
     widths: &[Pixels],
     avail: Pixels,
@@ -360,6 +361,14 @@ pub(super) fn collapse_crumbs(
             hidden.end += 1;
         }
         left_turn = !left_turn;
+    }
+    // Down to the drive and the current folder (or less): the folder above the current one says
+    // more than the drive, so "… › parent › current folder" goes first when it fits.
+    if hidden.start <= 1 && hidden.end == n - 1 && n >= 3 {
+        let parent = 0..n - 2;
+        if shown(&parent) <= avail {
+            return Some(parent);
+        }
     }
     if shown(&hidden) > avail {
         hidden.start = 0;
@@ -805,6 +814,30 @@ mod tests {
                 crate::theme::scaled_px(30.)
             ),
             None
+        );
+    }
+
+    /// Room for two levels: the parent stays rather than the drive.
+    #[test]
+    fn crumbs_keep_the_parent_before_the_drive() {
+        let w = crumbs(&[40., 80., 80., 60., 100.]);
+        assert_eq!(
+            collapse_crumbs(
+                &w,
+                crate::theme::scaled_px(190.),
+                crate::theme::scaled_px(30.)
+            ),
+            Some(0..3),
+            "… › parent › current"
+        );
+        assert_eq!(
+            collapse_crumbs(
+                &crumbs(&[40., 60., 100.]),
+                crate::theme::scaled_px(190.),
+                crate::theme::scaled_px(30.)
+            ),
+            Some(0..1),
+            "the drive goes, the parent stays"
         );
     }
 

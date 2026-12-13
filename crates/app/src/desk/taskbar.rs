@@ -2167,12 +2167,11 @@ impl Bar {
                     div()
                         .id("taskbar-sound")
                         .when(own_flyouts, |d| {
-                            d.on_click(|event, window, cx| {
+                            d.on_click(|_, _, cx| {
                                 cx.stop_propagation();
-                                let at = crate::popup::to_screen(window, event.position());
                                 cx.background_executor()
-                                    .spawn(async move {
-                                        shell_desk::open_volume_flyout(at);
+                                    .spawn(async {
+                                        shell_desk::open_volume_flyout();
                                     })
                                     .detach();
                             })

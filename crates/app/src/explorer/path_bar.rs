@@ -1001,15 +1001,22 @@ impl Explorer {
         if slot <= px(0.) {
             return None;
         }
-        // Shrunk for the search box: just "… › current folder".
-        if compact && crumbs.len() > 1 {
-            return Some(0..crumbs.len() - 1);
-        }
         // The slot is the bar's share of the pane row and what the rest left over, the same in
         // every folder (`Explorer::row_layout`, #528): the levels fold to fit it. Search results
         // shown here take the room of their tag too (#562).
         let avail = slot - self.path_chrome() - self.search_tag_width(window);
         let (widths, more) = Self::crumb_widths(crumbs, window);
+        // Shrunk for the search box: "… › parent › current folder" where it fits, else "… ›
+        // current folder".
+        if compact && crumbs.len() > 1 {
+            let n = crumbs.len();
+            let last_two = more + widths[n - 1] + widths.get(n - 2).copied().unwrap_or_default();
+            return Some(if n > 2 && last_two <= avail {
+                0..n - 2
+            } else {
+                0..n - 1
+            });
+        }
         super::layout::collapse_crumbs(&widths, avail, more)
     }
 

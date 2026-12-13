@@ -387,13 +387,19 @@ pub fn windows_10() -> bool {
     })
 }
 
-/// Windows' volume slider (the flyout `SndVol.exe -f` shows), placed by the point `at` (screen
-/// pixels) as Windows 10's taskbar places it by its sound icon. Whether it started.
-pub fn open_volume_flyout(at: (i32, i32)) -> bool {
+/// Windows' volume slider (the flyout `SndVol.exe -f` shows), placed by the pointer as Windows
+/// 10's taskbar places it by its sound icon (the click on it was just made). Whether it started.
+pub fn open_volume_flyout() -> bool {
     use std::os::windows::process::CommandExt as _;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let x = u32::try_from(at.0.max(0)).unwrap_or(0) & 0xFFFF;
-    let y = u32::try_from(at.1.max(0)).unwrap_or(0) & 0xFFFF;
+    let mut at = POINT::default();
+    // SAFETY: `at` outlives the call.
+    if unsafe { GetCursorPos(&raw mut at) }.is_err() {
+        return false;
+    }
+    let x = u32::try_from(at.x.max(0)).unwrap_or(0) & 0xFFFF;
+    let y = u32::try_from(at.y.max(0)).unwrap_or(0) & 0xFFFF;
     std::process::Command::new("SndVol.exe")
         .args(["-f", &((y << 16) | x).to_string()])
         .creation_flags(CREATE_NO_WINDOW)
