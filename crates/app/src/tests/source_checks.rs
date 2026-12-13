@@ -597,10 +597,14 @@ fn names_windows_crate(code: &str) -> bool {
 /// 4. calls a decider the policy replaced, by its old name.
 ///
 /// Drops of the drags that carry no files (tabs, favorites, Home cards, menu rows reordering)
-/// stay their places' own: they are reorders, not drops of files. There is no other exception.
+/// stay their places' own: they are reorders, not drops of files. Prostor's taskbar is the one
+/// other exception (`DESKTOP_PROCESS`): it runs in the desktop's process, which has no explorer
+/// tabs for the policy's places to run drops in, and takes only shortcuts and programs, to pin
+/// them, as Windows' taskbar does.
 #[test]
 fn every_file_drop_asks_the_drop_policy() {
     const DROP_CODE: &[&str] = &["app/explorer/dnd.rs", "app/explorer/drop_policy.rs"];
+    const DESKTOP_PROCESS: &[&str] = &["app/desk/taskbar.rs"];
     const FILE_DRAGS: [&str; 2] = ["DraggedFiles", "ExternalPaths"];
     // The per-surface decisions `decide()` replaced.
     const REPLACED: &[&str] = &[
@@ -622,6 +626,7 @@ fn every_file_drop_asks_the_drop_policy() {
         // This file spells out the patterns it looks for.
         if name == "app/tests/source_checks.rs"
             || DROP_CODE.contains(&name.as_str())
+            || DESKTOP_PROCESS.contains(&name.as_str())
             || name.starts_with("app/explorer/dnd/")
         {
             continue;
@@ -688,6 +693,18 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "brand.rs PROSTOR",
         "the taskbar's mark, decoded once; never changes",
+    ),
+    (
+        "desk.rs MOVED_BY_HAND",
+        "whether icons were moved by hand while they are put back; never drawn",
+    ),
+    (
+        "desk.rs PUT_BACK",
+        "tells the desktop icons were put back: it reads its layout again, which redraws it",
+    ),
+    (
+        "desk.rs SETTLING",
+        "holds the desktop's cache writes while icons are put back; never drawn",
     ),
     (
         "desk/menu.rs SERIAL",
@@ -805,6 +822,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "media.rs CACHE",
         "thumbnail cache; loads reach the views through the media store's events",
+    ),
+    (
+        "media.rs LOGGED",
+        "the types Windows made no thumbnail of, logged once each; never drawn",
     ),
     (
         "media.rs NO_PREVIEW",

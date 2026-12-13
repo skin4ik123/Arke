@@ -608,14 +608,14 @@ mod tests {
     }
 
     #[test]
-    fn a_drive_pulled_out_unasked_moves_its_tabs_once() {
+    fn a_drive_pulled_out_unasked_closes_its_tabs_once() {
         assert_eq!(
             run(&[E::Removed]),
-            (S::Gone, vec![Step::LeaveTabs, Step::Forget])
+            (S::Gone, vec![Step::CloseTabs, Step::Forget])
         );
         assert_eq!(
             run(&[E::Lock, E::Removed]),
-            (S::Gone, vec![Step::Release, Step::LeaveTabs, Step::Forget])
+            (S::Gone, vec![Step::Release, Step::CloseTabs, Step::Forget])
         );
         // Tabs already left when it was dismounted.
         assert_eq!(
