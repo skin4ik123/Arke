@@ -1405,7 +1405,7 @@ fn a_pasted_agile_source_is_still_read_by_a_thread_of_its_own() {
         std::fs::read(stage.join("zip.bin")).unwrap(),
         expected_stream(1000)
     );
-    let contents = seen.contents.lock();
+    let contents = seen.contents.lock().clone();
     assert_eq!(contents.len(), 1);
     assert!(contents.iter().all(|(_, t)| *t != pasting));
 }

@@ -843,9 +843,8 @@ fn merge_twin_submenus(entries: Vec<ShellMenuEntry>) -> Vec<ShellMenuEntry> {
             continue;
         };
         let twin = out.iter().position(|kept| {
-            submenu_signature(kept).is_some_and(|(l, r)| {
-                l == label && (r == rows || r.is_empty() || rows.is_empty())
-            })
+            submenu_signature(kept)
+                .is_some_and(|(l, r)| l == label && (r == rows || r.is_empty() || rows.is_empty()))
         });
         match twin {
             None => out.push(entry),
@@ -1579,7 +1578,12 @@ mod duplicate_tests {
     /// not read yet gives way to a read one.
     #[test]
     fn a_submenu_listed_twice_shows_once() {
-        let rows = |names: &[&str]| names.iter().map(|n| shell_item(n, None)).collect::<Vec<_>>();
+        let rows = |names: &[&str]| {
+            names
+                .iter()
+                .map(|n| shell_item(n, None))
+                .collect::<Vec<_>>()
+        };
         let menu = vec![
             shell_submenu("Bandizip", rows(&["Open", "Extract"])),
             shell_item("Share", None),

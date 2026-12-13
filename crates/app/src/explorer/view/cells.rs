@@ -487,12 +487,7 @@ pub(crate) fn lists_shares(dir: Option<&Path>) -> bool {
 /// physical size the kind icon is drawn at ([`crate::media::icon_source_px`]), rather than a
 /// thumbnail, which is decoded at a bigger one. Icons are squares, so it is the longest side that
 /// has to fit: a portrait photo's width alone does (63 by 128 for a 419 by 858 picture, #1265).
-pub(super) fn is_system_icon_image(
-    width: i32,
-    height: i32,
-    icon_size: Pixels,
-    scale: f32,
-) -> bool {
+pub(super) fn is_system_icon_image(width: i32, height: i32, icon_size: Pixels, scale: f32) -> bool {
     let limit = crate::media::icon_source_px(f32::from(icon_size), scale);
     match (u32::try_from(width), u32::try_from(height)) {
         (Ok(w), Ok(h)) => w.max(h) <= limit,

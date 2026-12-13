@@ -35,7 +35,13 @@ impl Shared {
         // Silent otherwise: such a root is watched, and changes made while Arke was closed are
         // only found by the next rebuild (#1389).
         if self.opts.journal.is_some() {
-            for (root, _) in self.opts.roots.iter().zip(&now).filter(|(_, c)| c.is_none()) {
+            for (root, _) in self
+                .opts
+                .roots
+                .iter()
+                .zip(&now)
+                .filter(|(_, c)| c.is_none())
+            {
                 log::info!(
                     "global search: the index service gave no journal position for {}, \
                      watching it",

@@ -236,11 +236,14 @@ fn checkpoints_move_on_while_changes_keep_coming() {
         journal.push(a.join("kept-report.txt"), false);
         let after_kept = journal.cursor(root).expect("position");
         wait("followed", || found(&svc, "kept-report").len() == 1);
-        wait("checkpoint past the change while changes keep coming", || {
-            svc.checkpointed(0).is_some_and(|c| c.usn >= after_kept.usn)
-        });
+        wait(
+            "checkpoint past the change while changes keep coming",
+            || svc.checkpointed(0).is_some_and(|c| c.usn >= after_kept.usn),
+        );
         drop(churn);
-        wait("checkpoint with the last change", || svc.checkpoint_is_current());
+        wait("checkpoint with the last change", || {
+            svc.checkpoint_is_current()
+        });
     }
     // While closed: the journal wraps past the build-time position, and a file is added.
     journal.forget_all();
@@ -271,7 +274,8 @@ fn checkpoints_move_on_while_changes_keep_coming() {
         found(&svc, "later-report").len() == 1
     });
     wait("checkpoint moves on after the restart", || {
-        svc.checkpointed(0).is_some_and(|c| c.usn >= after_later.usn)
+        svc.checkpointed(0)
+            .is_some_and(|c| c.usn >= after_later.usn)
     });
     drop(churn);
     drop(svc);

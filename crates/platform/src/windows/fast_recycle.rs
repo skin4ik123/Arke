@@ -225,6 +225,10 @@ impl Batch {
     }
 
     /// One item of the batch: in the bin, too big for it, or for the engine.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one item's way into the bin, step by step, each way out said where it is"
+    )]
     pub(crate) fn recycle(&mut self, path: &Path) -> Outcome {
         let Some(sid) = self
             .user

@@ -16,10 +16,10 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     }
     // Relative input inside a remote folder stays on that server; a local absolute path
     // (`C:\Windows`, `D:\`, `\\server\share`, `\\?\C:\x`) goes to that local location (#1343).
-    if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
-        if !is_local_absolute(trimmed) {
-            return Some(here.join(trimmed).to_path());
-        }
+    if let Some(here) = crate::remote::RemoteUrl::from_path(current)
+        && !is_local_absolute(trimmed)
+    {
+        return Some(here.join(trimmed).to_path());
     }
     let mut s = trimmed.replace('/', "\\");
     // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
