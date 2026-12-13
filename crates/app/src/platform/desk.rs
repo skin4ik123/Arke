@@ -29,7 +29,7 @@ pub(crate) use arke_platform::windows::desk::screens::{
     screen_of_window, screens, snap,
 };
 pub(crate) use arke_platform::windows::desk::start_key::{take_start_key, watch_start_key};
-pub(crate) use arke_platform::windows::desk::status::{Medium, Reach, Status, status};
+pub(crate) use arke_platform::windows::desk::status::{Battery, Medium, Reach, Status, status};
 pub(crate) use arke_platform::windows::desk::tasks::{
     AppId, Panel, TaskEvent, TaskWindow, app_icon, bring_forward, close, covers_its_screen,
     describe, foreground, is_minimized, is_model_id, let_others_forward, listed, minimize,

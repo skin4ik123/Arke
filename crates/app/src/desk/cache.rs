@@ -113,7 +113,28 @@ fn encode(kept: &Kept, out: &mut Vec<u8>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn decode(input: &mut &[u8]) -> Option<Kept> {
+/// How much of the cache [`read_layout`] reads: the layout comes first, the icons after it.
+const LAYOUT_PART: u64 = 512 * 1024;
+
+/// Only the layout the cache keeps, without its icons: a read of its start, for the start of
+/// Prostor (the icons are many times the layout's size, and the disk is busy then).
+pub(super) fn read_layout(path: &Path) -> Option<DeskLayout> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(LAYOUT_PART)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let whole = (bytes.len() as u64) < LAYOUT_PART;
+    decode_layout(&mut bytes.as_slice())
+        .map(|(_, layout)| layout)
+        // A layout longer than the part read: the whole cache, then.
+        .or_else(|| if whole { None } else { read(path).map(|kept| kept.layout) })
+}
+
+/// The header and the layout: the icons' side and the items, `input` left at the icons.
+fn decode_layout(input: &mut &[u8]) -> Option<(u32, DeskLayout)> {
     let mut magic = [0u8; 8];
     input.read_exact(&mut magic).ok()?;
     if &magic != MAGIC || get_u32(input)? != VERSION {
@@ -139,6 +160,18 @@ fn decode(input: &mut &[u8]) -> Option<Kept> {
             kind,
         });
     }
+    Some((
+        icon_px,
+        DeskLayout {
+            items,
+            spacing,
+            icon_size,
+        },
+    ))
+}
+
+fn decode(input: &mut &[u8]) -> Option<Kept> {
+    let (icon_px, layout) = decode_layout(input)?;
     let count = get_u32(input)?;
     if count > MAX_ITEMS {
         return None;
@@ -168,11 +201,7 @@ fn decode(input: &mut &[u8]) -> Option<Kept> {
     }
     Some(Kept {
         icon_px,
-        layout: DeskLayout {
-            items,
-            spacing,
-            icon_size,
-        },
+        layout,
         icons,
     })
 }
@@ -283,6 +312,15 @@ mod tests {
         let mut bytes = Vec::new();
         encode(&kept, &mut bytes).unwrap();
         assert_eq!(decode(&mut bytes.as_slice()), Some(kept));
+    }
+
+    #[test]
+    fn the_layout_reads_without_the_icons() {
+        let kept = sample();
+        let mut bytes = Vec::new();
+        encode(&kept, &mut bytes).unwrap();
+        let (icon_px, layout) = decode_layout(&mut bytes.as_slice()).unwrap();
+        assert_eq!((icon_px, layout), (kept.icon_px, kept.layout));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use gpui::{
 
 use super::Desk;
 use super::pick::Spot;
-use crate::platform::desk::{DeskItem, DeskLayout, ItemKind};
+use crate::platform::desk::{self as shell_desk, DeskItem, DeskLayout, ItemKind};
 use crate::theme;
 
 /// Where the shell draws an icon and its label relative to the item's position in its view, at
@@ -561,8 +561,35 @@ fn item_tooltip(
     item: &DeskItem,
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + use<> {
     let (name, parsing) = (item.name.clone(), item.parsing.clone());
-    move |window, cx| crate::workspace::tooltip(item_tip(&name, &parsing))(window, cx)
+    move |window, cx| {
+        // A window opened over the desktop doesn't tell it the pointer left, and the tip stayed
+        // over that window: it goes once the pointer is over another program's window.
+        window
+            .spawn(cx, async move |cx| {
+                let started = std::time::Instant::now();
+                while started.elapsed() < TIP_WATCH_FOR {
+                    cx.background_executor().timer(TIP_WATCH).await;
+                    if !shell_desk::desktop_at_cursor() {
+                        let _ = cx.update(|window, cx| {
+                            let left = gpui::MouseExitEvent {
+                                position: gpui::point(px(-1.), px(-1.)),
+                                ..Default::default()
+                            };
+                            let _ =
+                                window.dispatch_event(gpui::PlatformInput::MouseExited(left), cx);
+                        });
+                        break;
+                    }
+                }
+            })
+            .detach();
+        crate::workspace::tooltip(item_tip(&name, &parsing))(window, cx)
+    }
 }
+
+/// How often a shown tip looks whether the pointer is still over the desktop, and for how long.
+const TIP_WATCH: std::time::Duration = std::time::Duration::from_millis(300);
+const TIP_WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The tip of the desktop's item `name` (shell parsing name `parsing`), as Windows' desktop shows
 /// it: the type, the size of a file and when it was changed; a shell item (This PC, the Recycle

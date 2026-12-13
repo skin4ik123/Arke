@@ -60,6 +60,17 @@ pub struct Status {
     pub medium: Option<Medium>,
     /// `None` without speakers (no output device).
     pub volume: Option<Volume>,
+    /// `None` without a battery (a desktop PC).
+    pub battery: Option<Battery>,
+}
+
+/// A laptop's battery, as Windows' taskbar shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    /// Charge left, in percent (0-100).
+    pub percent: u8,
+    /// Plugged in (charging, or full on the charger).
+    pub plugged: bool,
 }
 
 /// The status now. Background thread: asks Windows' network list and the default output device.
@@ -71,7 +82,33 @@ pub fn status() -> Status {
         reach: reach(),
         medium: medium(),
         volume: volume(),
+        battery: battery(),
     }
+}
+
+/// The battery, if the PC has one: `GetSystemPowerStatus`, which costs no device call.
+fn battery() -> Option<Battery> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: `power` outlives the call, which only fills it.
+    unsafe { GetSystemPowerStatus(&raw mut power) }.ok()?;
+    battery_of(
+        power.BatteryFlag,
+        power.BatteryLifePercent,
+        power.ACLineStatus,
+    )
+}
+
+/// The battery from `SYSTEM_POWER_STATUS`'s fields: none when the flag says there is none (128)
+/// or doesn't know (255), or the charge is unknown (255).
+fn battery_of(flag: u8, percent: u8, line: u8) -> Option<Battery> {
+    if flag == 255 || flag & 128 != 0 || percent > 100 {
+        return None;
+    }
+    Some(Battery {
+        percent,
+        plugged: line == 1,
+    })
 }
 
 fn reach() -> Option<Reach> {
@@ -198,6 +235,27 @@ fn volume() -> Option<Volume> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A desktop PC has no battery; a laptop's charge and charger read as Windows reports them.
+    #[test]
+    fn batteries_read_as_windows_reports_them() {
+        assert_eq!(battery_of(128, 255, 1), None, "no battery");
+        assert_eq!(battery_of(255, 255, 255), None, "unknown");
+        assert_eq!(
+            battery_of(8, 57, 1),
+            Some(Battery {
+                percent: 57,
+                plugged: true
+            })
+        );
+        assert_eq!(
+            battery_of(0, 100, 0),
+            Some(Battery {
+                percent: 100,
+                plugged: false
+            })
+        );
+    }
 
     #[test]
     fn internet_wins_over_a_local_network() {

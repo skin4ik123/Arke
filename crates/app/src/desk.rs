@@ -308,10 +308,10 @@ pub(crate) fn items_as_last_seen() -> Option<Vec<(String, (i32, i32))>> {
         .iter()
         .map(|i| (i.parsing.clone(), i.at))
         .collect();
-    let Some(kept) = cache::path().and_then(|p| cache::read(&p)) else {
+    let Some(kept) = cache::path().and_then(|p| cache::read_layout(&p)) else {
         return Some(live);
     };
-    if kept.layout.spacing != now.spacing {
+    if kept.spacing != now.spacing {
         return Some(live);
     }
     let slack = (now.spacing.0 / 4).max(4).max(now.spacing.1 / 4);
@@ -321,7 +321,6 @@ pub(crate) fn items_as_last_seen() -> Option<Vec<(String, (i32, i32))>> {
         .iter()
         .map(|(parsing, at)| {
             let was = kept
-                .layout
                 .items
                 .iter()
                 .find(|k| &k.parsing == parsing)

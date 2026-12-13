@@ -91,6 +91,17 @@ pub(crate) fn restore_taskbar() -> std::process::ExitCode {
 /// then Windows' taskbar gets its own strip and its state again, and the desktop's icons the work
 /// area's change moved go back where they were right before.
 pub(crate) fn give_taskbar_back() {
+    give_taskbar_back_then(false);
+}
+
+/// [`give_taskbar_back`] at the start of Prostor: the icons go back on a thread of their own, so
+/// the desktop and the taskbar start at once (after a shutdown, Windows had laid them all out
+/// again, and putting them back takes a few seconds).
+fn give_taskbar_back_at_start() {
+    give_taskbar_back_then(true);
+}
+
+fn give_taskbar_back_then(icons_aside: bool) {
     use crate::platform::desk::{
         native_taskbar_state, remove_strips, restore_native, taskbar_strips,
     };
@@ -115,7 +126,13 @@ pub(crate) fn give_taskbar_back() {
     if (strips.is_some() || restored)
         && let Some(before) = before
     {
-        crate::desk::put_items_back(&before, std::time::Duration::ZERO);
+        if icons_aside {
+            crate::platform::spawn_thread("desk-icons-back-start", move || {
+                crate::desk::put_items_back(&before, std::time::Duration::ZERO);
+            });
+        } else {
+            crate::desk::put_items_back(&before, std::time::Duration::ZERO);
+        }
     }
 }
 
@@ -248,7 +265,12 @@ enum Next {
 /// Prostor quits.
 fn run(wanted: &flume::Receiver<Parts>, shared: &Running) {
     // A desktop that ended with an earlier Prostor may have left Windows' taskbar hidden.
-    give_taskbar_back();
+    let started = Instant::now();
+    give_taskbar_back_at_start();
+    log::info!(
+        "desktop host: ready to start the desktop after {} ms",
+        started.elapsed().as_millis()
+    );
     let mut parts = Parts::default();
     // The parts the running process draws.
     let mut running = Parts::default();

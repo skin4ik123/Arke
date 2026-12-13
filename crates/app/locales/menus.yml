@@ -2653,17 +2653,6 @@ taskbar.utc:
   ru: "UTC"
   fr: "UTC"
   ko: "UTC"
-taskbar.input_tip:
-  en: "To switch, press Windows key+Space"
-  zh-TW: "若要切換，請按 Windows 鍵+空白鍵"
-  zh-CN: "若要切换，请按 Windows 徽标键+空格键"
-  de: "Zum Wechseln Windows-Taste+Leertaste drücken"
-  es: "Para cambiar, presiona la tecla Windows+Espacio"
-  pt-BR: "Para alternar, pressione a tecla Windows+Espaço"
-  ja: "切り替えるには Windows キー+Space キーを押します"
-  ru: "Для переключения нажмите клавишу Windows+Пробел"
-  fr: "Pour changer, appuyez sur la touche Windows+Espace"
-  ko: "전환하려면 Windows 키+스페이스바를 누르세요"
 taskbar.input_settings:
   en: "Language preferences"
   zh-TW: "語言喜好設定"

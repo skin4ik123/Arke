@@ -2320,26 +2320,16 @@ impl Bar {
     /// internet), or none; the speakers, or muted.
     /// The keyboard language of the window in front (ENG, RUS), with two or more set up: a click
     /// lists them to switch, as Windows' language bar does; Win+Space and Alt+Shift still work.
+    /// No tip of its own: Windows shows its own as the language changes, and the two came
+    /// together.
     fn input_indicator(input: &Input, upright: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let current = input.current()?;
-        let tip: SharedString = format!("{}\n{}", current.name, t!("taskbar.input_tip")).into();
         Some(
             Self::tool("taskbar-input", cx)
                 .px(theme::s_8())
                 .when(upright, |d| d.px(theme::s_2()))
                 .text_size(theme::fs_13())
                 .child(current.short.clone())
-                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                    let tip = tip.clone();
-                    this.hover_tool(
-                        "input",
-                        tip,
-                        Act::Settings("ms-settings:regionlanguage"),
-                        *hovered,
-                        window,
-                        cx,
-                    );
-                }))
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                     this.open_input_list(window, cx);
                 }))
@@ -2480,12 +2470,54 @@ impl Bar {
                         .child(glyph(sound)),
                 )
             })
-            .when(network.is_none() && sound.is_none(), |d| {
-                d.child(glyph(Icon::Settings))
-            })
+            .when_some(status.battery, |d, battery| d.child(Self::battery(battery)))
+            .when(
+                network.is_none() && sound.is_none() && status.battery.is_none(),
+                |d| d.child(glyph(Icon::Settings)),
+            )
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                 this.run(Act::Panel(Panel::QuickSettings), cx);
             }))
+            .into_any_element()
+    }
+
+    /// A laptop's battery, as Windows' taskbar draws it: its outline filled as far as it is
+    /// charged (red when low and not plugged in), a bolt beside it on the charger.
+    fn battery(battery: shell_desk::Battery) -> AnyElement {
+        let low = battery.percent <= 20 && !battery.plugged;
+        let full = (f32::from(battery.percent) / 100.).clamp(0.08, 1.);
+        div()
+            .id("taskbar-battery")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(1.))
+            .child(
+                div()
+                    .w(px(19.))
+                    .h(px(10.))
+                    .p(px(1.5))
+                    .rounded(px(2.5))
+                    .border_1()
+                    .border_color(theme::text())
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded(px(1.))
+                            .bg(if low { theme::danger() } else { theme::text() })
+                            .w(gpui::relative(full)),
+                    ),
+            )
+            .child(div().w(px(1.5)).h(px(4.)).rounded(px(1.)).bg(theme::text()))
+            .when(battery.plugged, |d| {
+                d.child(
+                    gpui::svg()
+                        .path(Icon::Bolt.path())
+                        .size(px(12.))
+                        .flex_none()
+                        .text_color(theme::text()),
+                )
+            })
             .into_any_element()
     }
 
