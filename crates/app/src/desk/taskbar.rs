@@ -2459,6 +2459,37 @@ impl Bar {
         self.open_list(None, rows, true, Some(window.mouse_position()), window, cx);
     }
 
+    /// What the network and the sound say when the pointer rests on them, as Windows' own tips:
+    /// the network's name and whether it reaches the internet, the volume or that it is off.
+    fn status_tips(status: &Status) -> (SharedString, SharedString) {
+        let network_tip: SharedString = {
+            let reach = match status.reach {
+                Some(Reach::Internet) => t!("taskbar.tip_internet"),
+                Some(Reach::Local) => t!("taskbar.tip_local"),
+                _ => t!("taskbar.tip_offline"),
+            };
+            match &status.network {
+                Some(name) if status.reach != Some(Reach::None) => format!("{name} — {reach}"),
+                _ => reach.into_owned(),
+            }
+            .into()
+        };
+        let sound_tip: SharedString = match status.volume {
+            Some(v) if !v.muted => {
+                let percent = (v.level * 100.).round() as u32;
+                t!("taskbar.tip_volume", percent = percent)
+                    .into_owned()
+                    .into()
+            }
+            _ => t!("taskbar.tip_muted").into_owned().into(),
+        };
+        (network_tip, sound_tip)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the network, the sound and the battery in order, each with its flyout and tip"
+    )]
     fn quick_settings(status: Status, cx: &mut Context<Self>) -> AnyElement {
         let network = match (status.reach, status.medium) {
             (Some(Reach::None), _) => Some(Icon::NetOff),
@@ -2475,6 +2506,7 @@ impl Bar {
             Some(_) => Some(Icon::VolumeMuted),
             None => status.reach.is_some().then_some(Icon::VolumeMuted),
         };
+        let (network_tip, sound_tip) = Self::status_tips(&status);
         let glyph = |glyph: Icon| {
             gpui::svg()
                 .path(glyph.path())
@@ -2493,6 +2525,17 @@ impl Bar {
                     div()
                         .id("taskbar-network")
                         .relative()
+                        .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                            let tip = network_tip.clone();
+                            this.hover_tool(
+                                "network",
+                                tip,
+                                Act::Panel(Panel::QuickSettings),
+                                *hovered,
+                                window,
+                                cx,
+                            );
+                        }))
                         .when(own_flyouts, |d| {
                             d.on_click(|_, _, cx| {
                                 cx.stop_propagation();
@@ -2524,6 +2567,17 @@ impl Bar {
                 d.child(
                     div()
                         .id("taskbar-sound")
+                        .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                            let tip = sound_tip.clone();
+                            this.hover_tool(
+                                "sound",
+                                tip,
+                                Act::Panel(Panel::QuickSettings),
+                                *hovered,
+                                window,
+                                cx,
+                            );
+                        }))
                         .when(own_flyouts, |d| {
                             d.on_click(|_, _, cx| {
                                 cx.stop_propagation();
@@ -2537,7 +2591,9 @@ impl Bar {
                         .child(glyph(sound)),
                 )
             })
-            .when_some(status.battery, |d, battery| d.child(Self::battery(battery)))
+            .when_some(status.battery, |d, battery| {
+                d.child(Self::battery(battery, cx))
+            })
             .when(
                 network.is_none() && sound.is_none() && status.battery.is_none(),
                 |d| d.child(glyph(Icon::Settings)),
@@ -2550,11 +2606,28 @@ impl Bar {
 
     /// A laptop's battery, as Windows' taskbar draws it: its outline filled as far as it is
     /// charged (red when low and not plugged in), a bolt beside it on the charger.
-    fn battery(battery: shell_desk::Battery) -> AnyElement {
+    fn battery(battery: shell_desk::Battery, cx: &mut Context<Self>) -> AnyElement {
         let low = battery.percent <= 20 && !battery.plugged;
+        let tip: SharedString = if battery.plugged {
+            t!("taskbar.tip_battery_plugged", percent = battery.percent)
+        } else {
+            t!("taskbar.tip_battery", percent = battery.percent)
+        }
+        .into_owned()
+        .into();
         let full = (f32::from(battery.percent) / 100.).clamp(0.08, 1.);
         div()
             .id("taskbar-battery")
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                this.hover_tool(
+                    "battery",
+                    tip.clone(),
+                    Act::Panel(Panel::QuickSettings),
+                    *hovered,
+                    window,
+                    cx,
+                );
+            }))
             .flex()
             .flex_none()
             .items_center()
@@ -3112,7 +3185,7 @@ impl Render for Bar {
             (
                 looks,
                 tray,
-                tasks.status,
+                tasks.status.clone(),
                 tasks.clock.clone(),
                 tasks.low_disk.clone(),
                 if self.screen.primary {

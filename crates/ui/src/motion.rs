@@ -3,9 +3,9 @@
 //! Every animation in Arke uses one of these durations and easings:
 //!
 //! - [`FAST`] (120 ms): a control changing state in place (switch thumb, a chevron turning).
-//! - [`MENU`] (80 ms): a context menu, submenu, dropdown list or tooltip appearing. A short fade
-//!   in place, no slide, like Windows 11 menus: a menu is opened to pick from right away, so it
-//!   shouldn't travel.
+//! - [`MENU`] (160 ms): a context menu, submenu, dropdown list or tooltip appearing: faded in
+//!   within the first half, it settles [`MENU_DROP`] into place on the spring, as macOS's and
+//!   Windows 11's menus do; seen at once, so it is picked from right away.
 //! - [`BASE`] (180 ms): a surface entering or moving: flyouts, dialogs, toasts, Quick Look,
 //!   panels, the sidebar expanding, a new split pane, the view switch crossfade, tabs and tiles
 //!   sliding after a reorder.
@@ -64,8 +64,11 @@ use gpui::{
 
 /// A control changing state in place.
 pub const FAST: Duration = Duration::from_millis(120);
-/// A context menu appearing.
-pub(crate) const MENU: Duration = Duration::from_millis(80);
+/// A context menu, a dropdown list or a tooltip appearing: long enough to be seen at 60 Hz (ten
+/// frames), short enough not to be waited for.
+pub(crate) const MENU: Duration = Duration::from_millis(160);
+/// How far a menu, dropdown list or tooltip settles from as it appears.
+pub const MENU_DROP: f32 = 5.;
 /// A surface entering or moving.
 pub(crate) const BASE: Duration = Duration::from_millis(240);
 /// A dismissed surface leaving.
@@ -77,6 +80,12 @@ pub const FLASH: Duration = Duration::from_millis(1600);
 /// A list row's or tile's hover highlight fading out after the pointer left it (lighting is
 /// instant), as in File Explorer. Linear, like every fade out, so it starts on the next frame.
 pub const HOVER_FADE: Duration = Duration::from_millis(160);
+
+/// How far a folder's contents travel as they arrive: in from the right going into a folder,
+/// from the left going back or up, from below jumping elsewhere.
+pub const ARRIVE: f32 = 28.;
+/// The opacity a folder's contents start their arrival at.
+pub const ARRIVE_FROM: f32 = 0.25;
 
 /// Entrance offset for flyouts dropping from their button.
 pub const NUDGE: f32 = 6.;
@@ -143,12 +152,19 @@ const SAME: Duration = Duration::from_millis(3);
 const WEIGHED: u32 = 30;
 const LATE_ALLOWED: u32 = 9;
 
+/// The first frames of an animation, which aren't weighed: a menu or a tooltip is a window of
+/// its own, and Windows takes a moment to make and show it, so its first frames come late on
+/// every computer. Counted, they turned animation off after a few menus.
+const SETTLING_FRAMES: u32 = 3;
+
 /// The animated frames seen lately.
 #[derive(Default)]
 struct Pace {
     last: Option<Instant>,
     seen: u32,
     late: u32,
+    /// Frames since the animation (the run of frames closer than [`APART`]) started.
+    run: u32,
 }
 
 thread_local! {
@@ -180,6 +196,11 @@ impl Pace {
                 return None;
             }
             if gap < APART {
+                self.run += 1;
+                if self.run <= SETTLING_FRAMES {
+                    self.last = Some(now);
+                    return None;
+                }
                 self.seen += 1;
                 if gap > LATE {
                     self.late += 1;
@@ -191,6 +212,9 @@ impl Pace {
                     self.seen = 0;
                     self.late = 0;
                 }
+            } else {
+                // A pause: the next frames start another animation.
+                self.run = 0;
             }
         }
         self.last = Some(now);
@@ -269,10 +293,10 @@ pub fn drawer() -> Animation {
     Animation::new(BASE).with_easing(ease_out_soft)
 }
 
-/// A context menu appearing ([`MENU`], eased out: most of the fade lands on the first frame, so
-/// it reads as instant without popping). Draw it with [`fade_in`].
+/// A context menu, dropdown list or tooltip appearing ([`MENU`], on [`spring_soft`]). Draw it
+/// with [`fade_in`].
 pub fn menu_enter() -> Animation {
-    Animation::new(MENU).with_easing(ease_out)
+    Animation::new(MENU).with_easing(spring_soft)
 }
 
 /// Start's launcher rising from the taskbar ([`RISE`], on [`spring_soft`], so the rise is seen
@@ -309,7 +333,9 @@ pub fn slide_in<E: Styled>(el: E, t: f32, dx: f32, dy: f32) -> E {
         .top(px(dy * (1. - t)))
 }
 
-/// Element at progress `t` (0 to 1): fades in where it is.
+/// A menu, dropdown list or tooltip at progress `t` (0 to 1): seen at once (the fade is over in
+/// the first half), it settles into place from [`MENU_DROP`] above, as macOS's and Windows 11's
+/// menus come out of the point they were opened at.
 pub fn fade_in<E: Styled>(el: E, t: f32) -> E {
     if !enabled() {
         return el;
@@ -317,7 +343,8 @@ pub fn fade_in<E: Styled>(el: E, t: f32) -> E {
     if t < 1. {
         note_frame();
     }
-    el.opacity(t.clamp(0., 1.))
+    el.opacity((t * 2.).clamp(0., 1.))
+        .top(px(-MENU_DROP * (1. - t)))
 }
 
 /// A card in the window's bottom right corner (the first-run card, the update notice), 360 px wide.
@@ -444,6 +471,25 @@ impl Cue {
         } else {
             el
         }
+    }
+
+    /// A folder's contents arriving over [`BASE`] from (`dx`, `dy`) on [`spring_soft`]: they
+    /// never start blank (from [`ARRIVE_FROM`] opacity), so a quick switch reads as a move, not a
+    /// blink. Styled in place, as [`Cue::slide`].
+    pub fn arrive<E: Styled>(&self, el: E, window: &Window, dx: f32, dy: f32) -> E {
+        let Some(t) = self.progress_at(Instant::now()) else {
+            return el;
+        };
+        window.request_animation_frame();
+        if !enabled() {
+            return el;
+        }
+        note_frame();
+        let moved = spring_soft(t);
+        let shown = (t * 2.5).min(1.);
+        el.opacity(ARRIVE_FROM + (1. - ARRIVE_FROM) * shown)
+            .left(px(dx * (1. - moved)))
+            .top(px(dy * (1. - moved)))
     }
 
     /// [`Cue::progress_at`] now, for drawing code that has no `Window`: while it is `Some`, the
@@ -1068,6 +1114,9 @@ mod tests {
         assert_eq!(frames(&[16, 16, 16, 900]), None);
         // An odd late frame now and then.
         assert_eq!(frames(&[16, 16, 16, 16, 60]), None);
+        // Menus opened one after another: each window's first frames come late while Windows
+        // shows it, the rest on time.
+        assert_eq!(frames(&[900, 70, 60, 50, 16, 16, 16, 16, 16, 16, 16]), None);
         // 15 frames a second.
         assert!(frames(&[66]).is_some());
     }
@@ -1165,16 +1214,19 @@ mod tests {
         );
     }
 
-    /// Menus open faster than any other surface, and only fade: no offset, so they appear exactly
-    /// where they are drawn. Reduced motion draws them as they are.
+    /// Menus, dropdowns and tips come in quickly but visibly: over ten frames at 60 Hz, faded in
+    /// within the first half, settling from a few pixels above. Reduced motion draws them as they
+    /// are.
     #[test]
-    fn menus_fade_in_place_quickly() {
-        assert!(MENU < EXIT && MENU <= Duration::from_millis(100));
+    fn menus_settle_in_quickly() {
+        assert!(MENU >= Duration::from_millis(150) && MENU <= Duration::from_millis(200));
         force_for_test(true);
         let mut el = fade_in(div(), 0.25);
         let style = el.style();
-        assert!(style.opacity.is_some_and(|o| (o - 0.25).abs() < 1e-6));
-        assert!(style.inset.left.is_none() && style.inset.top.is_none());
+        assert!(style.opacity.is_some_and(|o| (o - 0.5).abs() < 1e-6));
+        assert!(style.inset.top.is_some(), "settles from above");
+        let mut done = fade_in(div(), 1.);
+        assert!(done.style().opacity.is_some_and(|o| (o - 1.).abs() < 1e-6));
         force_for_test(false);
         assert!(fade_in(div(), 0.25).style().opacity.is_none());
     }

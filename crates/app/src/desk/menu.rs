@@ -1376,12 +1376,15 @@ impl Desk {
                     .enumerate()
                     .map(|(ix, (glyph, label, act))| {
                         let enabled = act.is_some();
-                        // As wide as a label needs, not the menu's width: one button alone
-                        // (the Recycle Bin's Rename) stays a button.
+                        // At least a button's width and as wide as its label needs, on one
+                        // line ("Переименовать" broke in two); one button alone (the Recycle
+                        // Bin's Rename) stays a button.
                         div()
                             .id(("desk-menu-action", ix))
-                            .w(theme::scaled_px(STRIP_BUTTON_W))
+                            .min_w(theme::scaled_px(STRIP_BUTTON_W))
+                            .px(theme::s_6())
                             .flex_none()
+                            .whitespace_nowrap()
                             .flex()
                             .flex_col()
                             .items_center()

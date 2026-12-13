@@ -52,12 +52,14 @@ pub struct Volume {
 }
 
 /// What the quick settings button shows now.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     /// `None` when the network couldn't be asked.
     pub reach: Option<Reach>,
     /// What the connection with a gateway goes through; `None` without one.
     pub medium: Option<Medium>,
+    /// The name of the network connected to (a Wi-Fi's name, "Network 2"), for the tip.
+    pub network: Option<String>,
     /// `None` without speakers (no output device).
     pub volume: Option<Volume>,
     /// `None` without a battery (a desktop PC).
@@ -81,6 +83,7 @@ pub fn status() -> Status {
     Status {
         reach: reach(),
         medium: medium(),
+        network: network_name(),
         volume: volume(),
         battery: battery(),
     }
@@ -109,6 +112,25 @@ fn battery_of(flag: u8, percent: u8, line: u8) -> Option<Battery> {
         percent,
         plugged: line == 1,
     })
+}
+
+/// The name of the first network connected to, as Windows names it.
+fn network_name() -> Option<String> {
+    use windows::Win32::Networking::NetworkListManager::{INetwork, NLM_ENUM_NETWORK_CONNECTED};
+    // SAFETY: COM is initialized on this thread; NetworkListManager is Windows' own.
+    let list: INetworkListManager =
+        unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }.ok()?;
+    // SAFETY: a COM call on the list got above.
+    let networks = unsafe { list.GetNetworks(NLM_ENUM_NETWORK_CONNECTED) }.ok()?;
+    let mut first: [Option<INetwork>; 1] = [None];
+    // SAFETY: `first` outlives the call, which fills at most its one slot.
+    unsafe { networks.Next(&mut first, None) }.ok()?;
+    let [Some(network)] = first else {
+        return None;
+    };
+    // SAFETY: a COM call on the network the enumeration gave.
+    let name = unsafe { network.GetName() }.ok()?.to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 fn reach() -> Option<Reach> {

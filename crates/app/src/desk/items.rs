@@ -570,13 +570,15 @@ fn item_tooltip(
                 while started.elapsed() < TIP_WATCH_FOR {
                     cx.background_executor().timer(TIP_WATCH).await;
                     if !shell_desk::desktop_at_cursor() {
+                        // A move off the window: GPUI takes tips (and hovers) down on a move,
+                        // not on the pointer leaving.
                         let _ = cx.update(|window, cx| {
-                            let left = gpui::MouseExitEvent {
+                            let away = gpui::MouseMoveEvent {
                                 position: gpui::point(px(-1.), px(-1.)),
-                                ..Default::default()
+                                pressed_button: None,
+                                modifiers: window.modifiers(),
                             };
-                            let _ =
-                                window.dispatch_event(gpui::PlatformInput::MouseExited(left), cx);
+                            let _ = window.dispatch_event(gpui::PlatformInput::MouseMove(away), cx);
                         });
                         break;
                     }

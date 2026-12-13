@@ -1063,6 +1063,10 @@ pub(crate) struct Explorer {
     /// A refresh the user asked for, and the list's fade (or the button's tint) once it lands
     /// (#612).
     refresh_flash: refresh_flash::RefreshFlash,
+    /// A folder's contents arriving after a navigation (not a refresh), and where they come
+    /// from: into a folder from the right, back or up from the left, elsewhere from below.
+    arrival: crate::motion::Cue,
+    arrival_from: (f32, f32),
     pub(crate) show_loading: bool,
     pub(crate) error: Option<String>,
     /// Failed on first open: the list shows an error page instead of a toast.
@@ -1399,6 +1403,8 @@ impl Explorer {
             cloud: cloud::CloudStates::default(),
             measured: view::Measured::new(),
             refresh_flash: refresh_flash::RefreshFlash::default(),
+            arrival: crate::motion::Cue::default(),
+            arrival_from: (0., 0.),
             show_loading: false,
             error: None,
             failed: None,

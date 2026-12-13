@@ -634,6 +634,11 @@ impl Explorer {
             self.cursor = None;
         }
         // Otherwise a refresh keeps the selection.
+        // The new folder's contents arrive from the way it was gone to.
+        if pending.kind != NavKind::Refresh && previous.is_some() {
+            self.arrival_from = arrival_from(pending.kind, previous.as_deref(), path);
+            self.arrival.fire();
+        }
         self.model = Some(DirModel::new(
             path.to_path_buf(),
             pending.generation,
@@ -671,6 +676,22 @@ impl Explorer {
 
 /// The item in `dir` on the way to `inner`: going up or back to any ancestor selects the folder
 /// you came from, as in File Explorer (#7). Paths compare ignoring case, like Windows does.
+/// Where a folder's contents arrive from when `target` was gone to from `previous` by `kind`:
+/// the right going forward or into a folder, the left going back or up to one it is in, below
+/// for a jump elsewhere (the sidebar, a typed path).
+fn arrival_from(kind: NavKind, previous: Option<&Path>, target: &Path) -> (f32, f32) {
+    let far = crate::motion::ARRIVE;
+    match kind {
+        NavKind::Back | NavKind::Jump { back: true, .. } => (-far, 0.),
+        NavKind::Forward | NavKind::Jump { back: false, .. } => (far, 0.),
+        _ => match previous {
+            Some(previous) if arke_core::path::is_within(target, previous) => (far, 0.),
+            Some(previous) if arke_core::path::is_within(previous, target) => (-far, 0.),
+            _ => (0., far * 0.5),
+        },
+    }
+}
+
 fn child_toward(dir: &Path, inner: &Path) -> Option<Arc<str>> {
     if inner.parent() == Some(dir) {
         return inner

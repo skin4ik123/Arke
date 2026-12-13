@@ -1488,9 +1488,11 @@ impl Explorer {
         } else {
             self.view().map_or(0, |v| v.len())
         };
-        // A refresh just landed: the list fades back in from blank (#612), styled in place.
-        self.refresh_flash
-            .list(div(), window)
+        // A refresh just landed: the list fades back in from blank (#612), styled in place; a
+        // folder just gone to arrives from the way it was gone to.
+        let (dx, dy) = self.arrival_from;
+        self.arrival
+            .arrive(self.refresh_flash.list(div(), window), window, dx, dy)
             .id("file-list")
             .debug_selector(|| "file-list".to_owned())
             .a11y_list(|| self.list_a11y_label(), count)
