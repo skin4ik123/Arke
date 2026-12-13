@@ -700,6 +700,17 @@ impl Explorer {
     pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
+        // A picture opens in Prostor's viewer, which steps through the folder's pictures in
+        // this view's order.
+        if crate::photos::opens(&path) {
+            let order = (0..self.view().map_or(0, |v| v.len()))
+                .filter_map(|ix| self.path_at(ix))
+                .filter(|(_, is_dir)| !is_dir)
+                .map(|(p, _)| p)
+                .collect();
+            crate::photos::open(path, order, self.services.clone(), cx);
+            return;
+        }
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         let shortcut = path

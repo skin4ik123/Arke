@@ -190,6 +190,9 @@ icons![
     // One metaphor per command, so no two neighbors in a menu or settings page look alike
     Undo => "undo",
     Redo => "redo",
+    // The photo viewer's turns
+    RotateLeft => "rotate-left",
+    RotateRight => "rotate-right",
     CopyPath => "copy-path",
     Font => "font",
     Update => "update",
