@@ -214,6 +214,11 @@ pub(super) fn path_compact_below() -> gpui::Pixels {
 fn path_min() -> gpui::Pixels {
     crate::theme::scaled_px(160.)
 }
+/// The least the path bar keeps in a row squeezed past its minimum (a narrow window): still the
+/// current folder, or a search's scope and a few letters.
+fn path_min_squeezed() -> gpui::Pixels {
+    crate::theme::scaled_px(112.)
+}
 /// The same in a split pane, half as wide with more view buttons: still "… › current folder".
 fn path_min_split() -> gpui::Pixels {
     crate::theme::scaled_px(64.)
@@ -681,6 +686,12 @@ impl Explorer {
                     .flex_1()
                     .min_w(if self.pane.split {
                         path_min_split()
+                    } else if fold.squeezed {
+                        // Everything that folds is folded and the row is still short: the box
+                        // gives up more of its minimum rather than push the buttons that never
+                        // fold (paste, new folder, the view tools) past the pane's edge, where
+                        // they were cut in half (a narrow window searching).
+                        path_min_squeezed()
                     } else {
                         path_min()
                     })
