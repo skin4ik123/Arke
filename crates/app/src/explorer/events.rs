@@ -209,7 +209,7 @@ impl Explorer {
                     let folder_view = pending.folder_view;
                     let kind = pending.kind;
                     let stepped = self.commit_navigation(pending, &path, sorted_by);
-                    self.folder_view_on_commit(folder_view, cx);
+                    self.folder_view_on_commit(folder_view, &entries, cx);
                     cx.emit(ExplorerEvent::Navigated {
                         path: path.clone(),
                         stepped,

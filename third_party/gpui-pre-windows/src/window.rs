@@ -7,7 +7,7 @@ use std::{
     rc::{Rc, Weak},
     str::FromStr,
     sync::{Arc, Once, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result};
@@ -1702,7 +1702,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
 #[derive(Debug, Clone)]
 pub(crate) struct ClickState {
     button: Cell<MouseButton>,
-    last_click: Cell<Instant>,
+    /// Arke: when the last press was made, in the messages' milliseconds (`GetMessageTime`),
+    /// not when it was handled: a second press handled late (the window's thread was busy after
+    /// the first, as opening a big folder's selection can keep it) still makes a double-click,
+    /// as in Windows' own controls.
+    last_click: Cell<Option<u32>>,
     last_position: Cell<Point<DevicePixels>>,
     double_click_spatial_tolerance_width: Cell<i32>,
     double_click_spatial_tolerance_height: Cell<i32>,
@@ -1718,7 +1722,7 @@ impl ClickState {
 
         ClickState {
             button: Cell::new(MouseButton::Left),
-            last_click: Cell::new(Instant::now()),
+            last_click: Cell::new(None),
             last_position: Cell::new(Point::default()),
             double_click_spatial_tolerance_width: Cell::new(double_click_spatial_tolerance_width),
             double_click_spatial_tolerance_height: Cell::new(double_click_spatial_tolerance_height),
@@ -1729,12 +1733,24 @@ impl ClickState {
 
     /// update self and return the needed click count
     pub fn update(&self, button: MouseButton, new_position: Point<DevicePixels>) -> usize {
-        if self.button.get() == button && self.is_double_click(new_position) {
+        // The time of the press message being handled.
+        let time = unsafe { GetMessageTime() } as u32;
+        self.update_at(button, new_position, time)
+    }
+
+    /// [`Self::update`] for a press made at `time` (the messages' milliseconds).
+    pub(crate) fn update_at(
+        &self,
+        button: MouseButton,
+        new_position: Point<DevicePixels>,
+        time: u32,
+    ) -> usize {
+        if self.button.get() == button && self.is_double_click(new_position, time) {
             self.current_count.update(|it| it + 1);
         } else {
             self.current_count.set(1);
         }
-        self.last_click.set(Instant::now());
+        self.last_click.set(Some(time));
         self.last_position.set(new_position);
         self.button.set(button);
 
@@ -1760,10 +1776,13 @@ impl ClickState {
     }
 
     #[inline]
-    fn is_double_click(&self, new_position: Point<DevicePixels>) -> bool {
+    fn is_double_click(&self, new_position: Point<DevicePixels>, time: u32) -> bool {
         let diff = self.last_position.get() - new_position;
+        let interval = self.double_click_interval.get().as_millis();
 
-        self.last_click.get().elapsed() < self.double_click_interval.get()
+        self.last_click
+            .get()
+            .is_some_and(|last| u128::from(time.wrapping_sub(last)) < interval)
             && diff.x.0.abs() <= self.double_click_spatial_tolerance_width.get()
             && diff.y.0.abs() <= self.double_click_spatial_tolerance_height.get()
     }
@@ -2362,49 +2381,35 @@ mod tests {
     #[test]
     fn test_double_click_interval() {
         let state = ClickState::new();
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Right, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            2
-        );
-        state
-            .last_click
-            .update(|it| it - Duration::from_millis(700));
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
-            1
-        );
+        let at = |button, time| state.update_at(button, point(DevicePixels(0), DevicePixels(0)), time);
+        assert_eq!(at(MouseButton::Left, 1000), 1);
+        assert_eq!(at(MouseButton::Right, 1000), 1);
+        assert_eq!(at(MouseButton::Left, 1000), 1);
+        assert_eq!(at(MouseButton::Left, 1100), 2);
+        assert_eq!(at(MouseButton::Left, 1800), 1);
+    }
+
+    #[test]
+    fn a_double_click_counts_from_the_presses_not_from_when_they_are_handled() {
+        // The second press waited in the queue: its message time is still 200 ms after the
+        // first's, whatever the clock says now.
+        let state = ClickState::new();
+        let origin = point(DevicePixels(0), DevicePixels(0));
+        assert_eq!(state.update_at(MouseButton::Left, origin, 5000), 1);
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(state.update_at(MouseButton::Left, origin, 5200), 2);
+        // The milliseconds wrap after 49 days.
+        assert_eq!(state.update_at(MouseButton::Left, origin, u32::MAX - 50), 1);
+        assert_eq!(state.update_at(MouseButton::Left, origin, 100), 2);
     }
 
     #[test]
     fn test_double_click_spatial_tolerance() {
         let state = ClickState::new();
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(-3), DevicePixels(0))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(3))),
-            2
-        );
-        assert_eq!(
-            state.update(MouseButton::Right, point(DevicePixels(3), DevicePixels(2))),
-            1
-        );
-        assert_eq!(
-            state.update(MouseButton::Right, point(DevicePixels(10), DevicePixels(0))),
-            1
-        );
+        let at = |button, x, y| state.update_at(button, point(DevicePixels(x), DevicePixels(y)), 0);
+        assert_eq!(at(MouseButton::Left, -3, 0), 1);
+        assert_eq!(at(MouseButton::Left, 0, 3), 2);
+        assert_eq!(at(MouseButton::Right, 3, 2), 1);
+        assert_eq!(at(MouseButton::Right, 10, 0), 1);
     }
 }

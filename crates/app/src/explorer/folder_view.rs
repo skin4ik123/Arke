@@ -9,6 +9,9 @@
 //!   columns themselves do) keeps the columns and the sort instead of switching per folder.
 //! - Downloads, with no remembered view, opens by Date modified, newest first, as in File Explorer
 //!   (found by its known folder, not its name). A view the user picked there always wins.
+//! - A folder with no remembered view that holds mostly photos and videos opens in large icons
+//!   (their thumbnails) when the default view is Details, as File Explorer opens a Pictures
+//!   folder. Nothing is recorded: a view the user picks there wins from then on.
 //! - New defaults in Settings reach tabs showing a folder without a remembered view; remembered
 //!   folders keep theirs. "Reset folder views" puts tabs showing a remembered view back on the
 //!   defaults.
@@ -42,6 +45,28 @@ pub(super) struct PendingView {
     before: Option<Before>,
     /// The user picked a view or sort while the folder was opening: save it once it opens.
     record: bool,
+    /// The folder has no view of its own and opens in the default Details: one that turns out
+    /// to hold mostly photos and videos shows them as large icons instead, as File Explorer's
+    /// Pictures folders do.
+    photos: bool,
+}
+
+/// Whether `entries` are mostly photos and videos (by their files; folders don't count): more
+/// than half of the files, and at least two.
+pub(super) fn mostly_photos(entries: &[arke_core::Entry]) -> bool {
+    use arke_core::filetype::{FileKind, file_kind};
+    let (mut files, mut photos) = (0usize, 0usize);
+    for entry in entries {
+        match file_kind(entry) {
+            FileKind::Folder => {}
+            FileKind::Image | FileKind::Video => {
+                files += 1;
+                photos += 1;
+            }
+            _ => files += 1,
+        }
+    }
+    photos >= 2 && photos * 2 > files
 }
 
 /// How a tab treats new defaults from Settings.
@@ -147,16 +172,19 @@ impl Explorer {
                 applied: self.folder_view.applied,
                 downloads: self.folder_view.downloads,
             });
-        self.apply_folder_view(path, cx);
+        let photos = self.apply_folder_view(path, cx);
         PendingView {
             before: Some(before),
             record: false,
+            photos,
         }
     }
 
-    fn apply_folder_view(&mut self, target: &Path, cx: &mut Context<Self>) {
+    /// Shows `target`'s view; whether it got the default Details for want of its own (a folder
+    /// of photos then shows them as large icons once its listing arrives).
+    fn apply_folder_view(&mut self, target: &Path, cx: &mut Context<Self>) -> bool {
         if !self.folder_view.enabled || self.columns_move(target) {
-            return;
+            return false;
         }
         let remembered = FolderViewStore::global(cx).update(cx, |s, _| s.lookup(target));
         let (sort, view) = match remembered {
@@ -170,6 +198,7 @@ impl Explorer {
         self.sort = sort;
         self.set_icon_size(remembered.map_or(self.folder_view.defaults.2, |v| v.icons));
         self.set_view_mode(view, cx);
+        remembered.is_none() && !self.folder_view.downloads && view == ViewMode::Details
     }
 
     /// Whether `path` is the Downloads known folder (from the places loaded off the UI thread; none
@@ -217,10 +246,19 @@ impl Explorer {
             || (super::columns::is_drive_root(here) && super::columns::is_drive_root(target))
     }
 
-    /// The navigation opened its folder.
-    pub(super) fn folder_view_on_commit(&mut self, pending: PendingView, cx: &mut Context<Self>) {
+    /// The navigation opened its folder, `entries` its first listing.
+    pub(super) fn folder_view_on_commit(
+        &mut self,
+        pending: PendingView,
+        entries: &[arke_core::Entry],
+        cx: &mut Context<Self>,
+    ) {
         if pending.record {
             self.remember_folder_view(cx);
+        } else if pending.photos && !self.search.mode && mostly_photos(entries) {
+            // Not remembered: the folder's own view is still the one the user picks.
+            self.set_icon_size(IconSize::LARGE);
+            self.set_view_mode(ViewMode::Icons, cx);
         }
     }
 
@@ -375,5 +413,48 @@ impl Explorer {
     /// The current sort and view come from the per-folder memory.
     pub(crate) fn folder_view_applied(&self) -> bool {
         self.folder_view.applied
+    }
+}
+
+#[cfg(test)]
+mod photo_folder_tests {
+    use arke_core::{Entry, EntryKind};
+
+    use super::mostly_photos;
+
+    fn file(name: &str) -> Entry {
+        Entry::new(name, EntryKind::File, 1, None, 0)
+    }
+
+    fn folder(name: &str) -> Entry {
+        Entry::new(name, EntryKind::Dir, 0, None, 0)
+    }
+
+    #[test]
+    fn a_folder_of_photos_is_one_by_its_files_not_its_folders() {
+        let holds = [
+            folder("CH1"),
+            folder("CH2"),
+            folder("CH3"),
+            file("20261017_103657.heic"),
+            file("K640_20261017_103411.JPG"),
+            file("K640_20261017_103506.JPG"),
+            file("notes.txt"),
+        ];
+        assert!(mostly_photos(&holds));
+        assert!(mostly_photos(&[file("a.jpg"), file("b.mp4")]));
+    }
+
+    #[test]
+    fn a_folder_of_papers_or_a_lone_photo_is_not() {
+        assert!(!mostly_photos(&[file("a.jpg")]));
+        assert!(!mostly_photos(&[
+            file("a.jpg"),
+            file("b.png"),
+            file("c.docx"),
+            file("d.pdf")
+        ]));
+        assert!(!mostly_photos(&[folder("x"), folder("y")]));
+        assert!(!mostly_photos(&[]));
     }
 }

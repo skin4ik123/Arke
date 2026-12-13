@@ -2352,16 +2352,20 @@ impl Bar {
                 MouseButton::Right,
                 cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
             )
+            // The release too stays the icon's: the bar's own menu (opened on a right release
+            // anywhere on it) would come over the program's and close it.
             .on_mouse_up(
                 MouseButton::Right,
                 cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
                     this.run(Act::Tray(id, TrayClick::Right, at_pointer(window)), cx);
+                    cx.stop_propagation();
                 }),
             )
             .on_mouse_up(
                 MouseButton::Middle,
                 cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
                     this.run(Act::Tray(id, TrayClick::Middle, at_pointer(window)), cx);
+                    cx.stop_propagation();
                 }),
             )
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {

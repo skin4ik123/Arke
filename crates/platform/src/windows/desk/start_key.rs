@@ -26,6 +26,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
@@ -37,11 +38,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, HC_ACTION, HHOOK,
-    KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostThreadMessageW, SetTimer, SetWindowsHookExW,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, FindWindowExW, GetMessageW,
+    HC_ACTION, HHOOK, IsWindowVisible, KBDLLHOOKSTRUCT, KillTimer, LLKHF_INJECTED, MSG,
+    PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER,
 };
+use windows::core::{PCWSTR, w};
 
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
@@ -163,6 +166,8 @@ thread_local! {
         })
     };
     static THREAD: Cell<u32> = const { Cell::new(0) };
+    /// The timer that looks whether Start came with Windows' search (0: none set).
+    static START_CHECK: Cell<usize> = const { Cell::new(0) };
     static SINK: Cell<Option<flume::Sender<()>>> = const { Cell::new(None) };
 }
 
@@ -215,6 +220,14 @@ fn run(launches: flume::Sender<()>) -> windows::core::Result<()> {
             WM_MASK => {
                 let vk = u16::try_from(msg.wParam.0).unwrap_or(0);
                 send_mask_and_release(vk);
+            }
+            WM_TIMER if msg.wParam.0 != 0 && msg.wParam.0 == START_CHECK.with(Cell::get) => {
+                START_CHECK.with(|c| c.set(0));
+                // SAFETY: the thread timer set by `on_foreground`, killed once.
+                let _ = unsafe { KillTimer(None, msg.wParam.0) };
+                if start_is_shown() {
+                    replace_windows_start();
+                }
             }
             WM_TIMER if msg.wParam.0 == timer => {
                 // The new hook first, then the old one goes: no key slips between them.
@@ -295,7 +308,8 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
 }
 
 /// A window came to the front: when it is Windows' Start and Arke didn't open it, it is closed
-/// and the launcher opens.
+/// and the launcher opens. Windows 10 puts its search box in front with Start: Start is looked
+/// for a moment later (it is still coming), and a search opened alone is left alone.
 ///
 /// # Safety
 ///
@@ -309,28 +323,111 @@ unsafe extern "system" fn on_foreground(
     _: u32,
     _: u32,
 ) {
-    if !TAKEN.load(Ordering::Relaxed) {
+    if !TAKEN.load(Ordering::Relaxed) || start_let_open() {
+        return;
+    }
+    match shell_part(hwnd) {
+        Some(ShellPart::Start) => replace_windows_start(),
+        Some(ShellPart::Search) if START_CHECK.with(Cell::get) == 0 => {
+            // SAFETY: a thread timer (no window); WM_TIMER arrives in `run`'s loop.
+            let check = unsafe { SetTimer(None, 0, START_CHECK_MS, None) };
+            START_CHECK.with(|c| c.set(check));
+        }
+        _ => {}
+    }
+}
+
+/// How long after Windows' search came to the front Start is looked for.
+const START_CHECK_MS: u32 = 250;
+
+/// Whether Arke opened Windows' Start a moment ago.
+fn start_let_open() -> bool {
+    // SAFETY: plain Win32 call.
+    let now = unsafe { GetTickCount64() };
+    now < START_LET_UNTIL.load(Ordering::Relaxed)
+}
+
+/// When Windows' Start was last closed for the launcher (`GetTickCount64`).
+static REPLACED_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Windows' Start, opened anyway: closed, and the launcher opens. Once for one opening: Start
+/// seen again while it closes would ask for the launcher again, which closes it.
+fn replace_windows_start() {
+    if !TAKEN.load(Ordering::Relaxed) || start_let_open() {
         return;
     }
     // SAFETY: plain Win32 call.
     let now = unsafe { GetTickCount64() };
-    if now < START_LET_UNTIL.load(Ordering::Relaxed) || !is_windows_start(hwnd) {
+    if now.saturating_sub(REPLACED_AT.load(Ordering::Relaxed)) < START_LET_MS {
         return;
     }
+    REPLACED_AT.store(now, Ordering::Relaxed);
     log::info!("taskbar: Windows' Start opened; the launcher instead");
     send_keys(&[(VK_ESCAPE, false), (VK_ESCAPE, true)]);
     launch();
 }
 
-/// Whether `hwnd` is Windows' Start (Windows 10 1903 and later, Windows 11).
-fn is_windows_start(hwnd: HWND) -> bool {
-    super::tasks::class_of(hwnd) == "Windows.UI.Core.CoreWindow"
-        && super::tasks::program_of(super::tasks::process_of(hwnd)).is_some_and(|program| {
-            program.file_name().is_some_and(|name| {
-                name.to_string_lossy()
-                    .eq_ignore_ascii_case("StartMenuExperienceHost.exe")
-            })
-        })
+/// The parts of Windows' shell that Start shows as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShellPart {
+    /// Start itself (Windows 10 1903 and later, Windows 11).
+    Start,
+    /// Windows' search, which Windows 10 brings to the front with Start.
+    Search,
+}
+
+/// Which part of Windows' shell `hwnd` is, if any.
+fn shell_part(hwnd: HWND) -> Option<ShellPart> {
+    if super::tasks::class_of(hwnd) != "Windows.UI.Core.CoreWindow" {
+        return None;
+    }
+    let program = super::tasks::program_of(super::tasks::process_of(hwnd))?;
+    let name = program.file_name()?.to_string_lossy().to_ascii_lowercase();
+    match name.as_str() {
+        "startmenuexperiencehost.exe" => Some(ShellPart::Start),
+        "searchapp.exe" | "searchhost.exe" | "searchui.exe" => Some(ShellPart::Search),
+        _ => None,
+    }
+}
+
+/// Whether Windows' Start is open: its window shown, not cloaked (Windows keeps it ready,
+/// cloaked, while closed).
+fn start_is_shown() -> bool {
+    let mut after: Option<HWND> = None;
+    loop {
+        // SAFETY: reads only the static class name; `after` came from this loop.
+        let Ok(next) = (unsafe {
+            FindWindowExW(
+                None,
+                after,
+                w!("Windows.UI.Core.CoreWindow"),
+                PCWSTR::null(),
+            )
+        }) else {
+            return false;
+        };
+        if next.is_invalid() {
+            return false;
+        }
+        if shell_part(next) == Some(ShellPart::Start) {
+            let mut cloaked = 0u32;
+            // SAFETY: `cloaked` outlives the call; the attribute is a u32.
+            let read = unsafe {
+                DwmGetWindowAttribute(
+                    next,
+                    DWMWA_CLOAKED,
+                    (&raw mut cloaked).cast(),
+                    u32::try_from(size_of::<u32>()).unwrap_or(4),
+                )
+            };
+            // SAFETY: plain Win32 call on a window FindWindowExW gave.
+            let visible = unsafe { IsWindowVisible(next) }.as_bool();
+            if visible && read.is_ok() && cloaked == 0 {
+                return true;
+            }
+        }
+        after = Some(next);
+    }
 }
 
 /// The mask key, then the Windows key `vk` released: Windows sees a shortcut it does nothing

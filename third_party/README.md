@@ -465,6 +465,14 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   whole strip of the screen (Prostor's taskbar and desktop) drew short of its edges, and the
   Windows 10 top border row (below) was left see-through on it. Such a window, like an anchored
   popup, has no frame, so it doesn't get that row either.
+- Double-clicks by the presses' times (`src/window.rs` `ClickState`): upstream timed the
+  interval between two presses with `Instant::now()` when each was handled. A window whose
+  thread was busy after the first press (selecting a folder with heavy subfolders in Prostor)
+  handled the second one late, past the double-click time, and took it for a single click: a
+  double-click on a folder did nothing now and then. The presses' message times
+  (`GetMessageTime`) are compared instead, as Windows' own controls do (they wrap after 49
+  days). Tests: `test_double_click_interval`,
+  `a_double_click_counts_from_the_presses_not_from_when_they_are_handled`.
 
 ## accesskit_windows 0.34.0
 
