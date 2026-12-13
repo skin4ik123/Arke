@@ -18,6 +18,9 @@ pub(super) struct Renaming {
     _events: Subscription,
 }
 
+/// The most lines the rename box grows to; a longer name scrolls inside it.
+const RENAME_MAX_LINES: usize = 8;
+
 impl Desk {
     /// Starts renaming `parsing` (another rename in progress is finished first).
     pub(super) fn start_rename(
@@ -33,6 +36,8 @@ impl Desk {
         let stem = stem_len(&name, parsing);
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
+            // The whole name on as many lines as it takes, as Windows' box under an icon.
+            input.set_wrap(Some(RENAME_MAX_LINES), cx);
             input.set_text(name.clone(), cx);
             input.select_range(0..stem, cx);
             input

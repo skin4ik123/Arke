@@ -32,9 +32,9 @@ const BOX_BOTTOM: f32 = 1.;
 /// of a slow second click for it still to rename.
 const RENAME_STILL: f32 = 4.;
 /// The rename box's room around the name typed (its border and a little space), and how many
-/// cells wide it grows at most (a longer name scrolls in it).
+/// cells wide it grows at most (a longer name wraps onto more lines, as in Windows).
 const RENAME_PAD: f32 = 10.;
-const RENAME_CELLS: f32 = 2.;
+const RENAME_CELLS: f32 = 1.3;
 /// The icons' size when the shell's view doesn't say (Windows' "Medium icons").
 const MEDIUM_ICONS: i32 = 48;
 /// The cell of an icon when the shell's view doesn't say: Windows' default spacing at 100 %.
@@ -473,8 +473,9 @@ impl Desk {
 /// whole name shows), or the rename box in its place.
 fn label_block(item: &DeskItem, look: &Look, cell: Bounds<Pixels>, icon: Pixels) -> AnyElement {
     if let Some((input, typed)) = look.rename.clone() {
-        // As Windows' box: as wide as the name in it (no narrower than the icon, at most two
-        // cells), centered under the icon, kept on the screen at its left edge.
+        // As Windows' box: as wide as the name in it (no narrower than the icon, a little wider
+        // than the cell at most, the rest on more lines), centered under the icon, kept on the
+        // screen at its left edge.
         let width = (typed + px(RENAME_PAD))
             .max(icon + px(RENAME_PAD))
             .min(cell.size.width * RENAME_CELLS);
