@@ -1240,6 +1240,53 @@ impl Desk {
         }));
     }
 
+    /// The items, each at its place. The one whose whole name shows (selected, with the
+    /// keyboard) or that is being renamed is drawn last: its name runs over the items below it,
+    /// as on Windows' desktop, not under their icons.
+    fn item_views(
+        &self,
+        geometry: Geometry,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let cursor = self.pick.cursor().map(str::to_owned);
+        let whole = self.layout.items.iter().position(|item| {
+            self.rename_box(&item.parsing).is_some()
+                || (focused
+                    && cursor.as_deref() == Some(item.parsing.as_str())
+                    && self.pick.is_selected(&item.parsing))
+        });
+        let mut items: Vec<AnyElement> = self
+            .layout
+            .items
+            .iter()
+            .enumerate()
+            .map(|(ix, item)| {
+                let selected = self.pick.is_selected(&item.parsing);
+                let on_cursor = cursor.as_deref() == Some(item.parsing.as_str());
+                let look = Look {
+                    chosen: match (selected, focused) {
+                        (false, _) => Chosen::No,
+                        (true, true) => Chosen::Focused,
+                        (true, false) => Chosen::Unfocused,
+                    },
+                    ring: on_cursor && focused && self.keys_used,
+                    whole_name: selected && on_cursor && focused,
+                    fading: self.hover_fade(&item.parsing),
+                    rename: self.rename_box(&item.parsing),
+                    drag: Some(self.drag_of(&item.parsing)),
+                };
+                let image = self.icons.get(&item.parsing).cloned();
+                Self::item_view(ix, item, image, geometry, look, cx)
+            })
+            .collect();
+        if let Some(ix) = whole {
+            let on_top = items.remove(ix);
+            items.push(on_top);
+        }
+        items
+    }
+
     /// What waits for a frame, which has the window: the keys back to the desktop (the box that
     /// had them went), a new item's rename (it came).
     fn before_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1703,31 +1750,7 @@ impl Render for Desk {
             scale,
         }
         .elements();
-        let cursor = self.pick.cursor().map(str::to_owned);
-        let items: Vec<AnyElement> = self
-            .layout
-            .items
-            .iter()
-            .enumerate()
-            .map(|(ix, item)| {
-                let selected = self.pick.is_selected(&item.parsing);
-                let on_cursor = cursor.as_deref() == Some(item.parsing.as_str());
-                let look = Look {
-                    chosen: match (selected, focused) {
-                        (false, _) => Chosen::No,
-                        (true, true) => Chosen::Focused,
-                        (true, false) => Chosen::Unfocused,
-                    },
-                    ring: on_cursor && focused && self.keys_used,
-                    whole_name: selected && on_cursor && focused,
-                    fading: self.hover_fade(&item.parsing),
-                    rename: self.rename_box(&item.parsing),
-                    drag: Some(self.drag_of(&item.parsing)),
-                };
-                let image = self.icons.get(&item.parsing).cloned();
-                Self::item_view(ix, item, image, geometry, look, cx)
-            })
-            .collect();
+        let items = self.item_views(geometry, focused, cx);
         let marquee = self.marquee.as_ref().map(|m| {
             let area = m.area();
             div()

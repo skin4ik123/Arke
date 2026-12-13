@@ -1847,6 +1847,20 @@ impl Shell for RemoteShell {
 static PHONES: parking_lot::Mutex<Vec<arke_remote::mtp::Device>> =
     parking_lot::Mutex::new(Vec::new());
 
+/// The name of the phone whose top `path` is (`mtp://<key>`), as Windows calls it ("Pixel 11 Pro
+/// XL"), for a tab's title; `None` for any other path or a phone no longer connected.
+pub(crate) fn phone_name(path: &Path) -> Option<String> {
+    let url = arke_core::remote::RemoteUrl::from_path(path)?;
+    if !url.scheme.is_mtp() || !url.path.trim_matches('/').is_empty() {
+        return None;
+    }
+    PHONES
+        .lock()
+        .iter()
+        .find(|device| device.key == url.host)
+        .map(|device| device.name.clone())
+}
+
 /// The phones in [`PHONES`] as places under This PC (#292).
 fn phone_places() -> Vec<Place> {
     PHONES

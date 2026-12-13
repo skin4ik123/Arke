@@ -162,10 +162,26 @@ pub(crate) fn run() {
 fn make(kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
     match kind {
         Kind::Video => crate::platform::sys::make_video_thumbnail(path, max_side),
-        Kind::Pdf => crate::platform::sys::render_pdf_page(path, 0, (max_side, max_side))
-            .ok()
-            .map(|r| r.image),
+        // A small page is drawn bigger and shrunk by averaging, as Windows' own thumbnails are:
+        // drawn at the small size its text breaks into dots and looks blurred.
+        Kind::Pdf => {
+            let drawn = max_side.saturating_mul(pdf_oversample(max_side));
+            crate::platform::sys::render_pdf_page(path, 0, (drawn, drawn))
+                .ok()
+                .map(|r| arke_core::thumbs::shrink(r.image, max_side))
+        }
         Kind::Details | Kind::DocProps | Kind::SetDocProp => None,
+    }
+}
+
+/// How many times bigger a PDF page of `max_side` is drawn before it is shrunk to it: three times
+/// for icons, twice for larger thumbnails, as it is for the big ones.
+#[cfg(not(test))]
+const fn pdf_oversample(max_side: u32) -> u32 {
+    match max_side {
+        0..=128 => 3,
+        129..=256 => 2,
+        _ => 1,
     }
 }
 

@@ -63,6 +63,7 @@ impl Explorer {
     pub(crate) fn folder_title(&self) -> SharedString {
         match self.display_path() {
             Some(p) => crate::place_names::shown_name(&self.display.place_names, p)
+                .or_else(|| crate::remote_shell::phone_name(p))
                 .unwrap_or_else(|| tab_title_for(p))
                 .into(),
             None => arke_core::product::NAME.into(),

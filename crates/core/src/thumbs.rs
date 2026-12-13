@@ -324,6 +324,25 @@ fn embedded_thumbnail(embedded: &crate::design::Embedded, max_side: u32) -> Opti
     Some(thumb)
 }
 
+/// `thumb` shrunk to fit in `max_side` × `max_side` by averaging its pixels (never enlarged): a
+/// page drawn bigger and shrunk so keeps its lines of text as even grey lines, where drawn at the
+/// small size it breaks into dots.
+pub fn shrink(thumb: Thumbnail, max_side: u32) -> Thumbnail {
+    if thumb.width <= max_side && thumb.height <= max_side {
+        return thumb;
+    }
+    let Some(image) = image::RgbaImage::from_raw(thumb.width, thumb.height, thumb.rgba.clone())
+    else {
+        return thumb;
+    };
+    let small = fit(DynamicImage::ImageRgba8(image), max_side).into_rgba8();
+    Thumbnail {
+        width: small.width(),
+        height: small.height(),
+        rgba: small.into_raw(),
+    }
+}
+
 /// `image` shrunk to fit in `max_side` × `max_side`; never enlarged.
 fn fit(image: DynamicImage, max_side: u32) -> DynamicImage {
     // thumbnail() uses a faster downscaler than resize(), better for many thumbnails.
@@ -511,6 +530,26 @@ mod tests {
         out.extend(app1);
         out.extend_from_slice(&jpeg[2..]);
         out
+    }
+
+    /// A page drawn three times as big comes back at the size asked for, its proportions kept;
+    /// one already small enough stays as it is.
+    #[test]
+    fn a_big_page_is_shrunk_to_fit() {
+        let page = Thumbnail {
+            width: 216,
+            height: 306,
+            rgba: vec![255; 216 * 306 * 4],
+        };
+        let small = shrink(page, 72);
+        assert_eq!((small.width, small.height), (51, 72));
+        assert_eq!(small.rgba.len(), 51 * 72 * 4);
+        let tiny = Thumbnail {
+            width: 10,
+            height: 12,
+            rgba: vec![0; 10 * 12 * 4],
+        };
+        assert_eq!(shrink(tiny, 72).width, 10);
     }
 
     /// A portrait phone photo (landscape pixels, EXIF says turn it): the thumbnail comes out

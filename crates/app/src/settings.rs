@@ -2020,6 +2020,13 @@ impl Settings {
         if self.prostor_layout < 3 {
             self.windows_icons = true;
         }
+        // 4: dates in full in the user's own format, as File Explorer writes them (not "Today
+        // 20:06" next to "9/27" and "2021/12/3"); a folder opened from the desktop or another
+        // program in a window of its own, as File Explorer opens it, not a tab of the window open.
+        if self.prostor_layout < 4 {
+            self.full_dates = true;
+            self.single_window = false;
+        }
         self.prostor_layout = PROSTOR_LAYOUT;
     }
 
@@ -2112,7 +2119,7 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
 const SETTINGS_VERSION: u32 = 2;
 
 /// The version of Prostor's own window layout ([`Settings::prostor_layout_once`]).
-const PROSTOR_LAYOUT: u32 = 3;
+const PROSTOR_LAYOUT: u32 = 4;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
@@ -3841,6 +3848,7 @@ mod tests {
             "Windows' items under Show more options"
         );
         assert!(fresh.windows_icons);
+        assert!(fresh.full_dates && !fresh.single_window);
         assert_eq!(fresh.prostor_layout, PROSTOR_LAYOUT);
         // Settings that had the first layout get the later steps only.
         let mut first = Settings {

@@ -312,6 +312,8 @@ fn usage_bar(used: f32) -> gpui::Div {
 fn drive_card_space(place: &Place, network_hidden: bool) -> Option<Option<(u64, u64)>> {
     match place.kind {
         PlaceKind::Drive { remote, space } if !remote || network_hidden => Some(space),
+        // A phone connected by USB is among the drives, as File Explorer lists it under This PC.
+        PlaceKind::Phone => Some(None),
         _ => None,
     }
 }
@@ -1783,7 +1785,11 @@ impl Render for HomePage {
                 let card = Self::place_card(
                     id,
                     self.card_picked(id),
-                    Icon::Drive,
+                    if matches!(p.kind, PlaceKind::Phone) {
+                        Icon::Phone
+                    } else {
+                        Icon::Drive
+                    },
                     CardName::Text(p.label.clone()),
                     None,
                     space,

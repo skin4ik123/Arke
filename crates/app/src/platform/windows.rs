@@ -1026,7 +1026,11 @@ impl Shell for WinShell {
     }
 
     fn format_time(&self, time: SystemTime) -> String {
-        format_local_time(time).unwrap_or_default()
+        // As File Explorer writes it: the user's own short date and time.
+        local_time(time)
+            .map(|local| arke_platform::windows::desk::clock::date_time_text(&local))
+            .or_else(|| format_local_time(time))
+            .unwrap_or_default()
     }
 
     fn format_time_short(&self, time: SystemTime) -> String {

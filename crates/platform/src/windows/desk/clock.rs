@@ -40,6 +40,12 @@ pub fn clock_face() -> ClockFace {
     }
 }
 
+/// `at` (local time) as File Explorer writes a date in its lists: the user's short date and their
+/// time without seconds ("12-Dec-26 20:06", "12.12.2026 20:06").
+pub fn date_time_text(at: &SYSTEMTIME) -> String {
+    format!("{} {}", date_text(at, DATE_SHORTDATE), time_text(at))
+}
+
 fn time_text(at: &SYSTEMTIME) -> String {
     let mut buffer = [0u16; 64];
     // SAFETY: `at` and `buffer` outlive the call; the user's locale and format.
