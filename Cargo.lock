@@ -335,6 +335,7 @@ version = "0.12.3"
 dependencies = [
  "aho-corasick",
  "arke-formats",
+ "bzip2",
  "crc32fast",
  "flate2",
  "flume",
@@ -344,6 +345,7 @@ dependencies = [
  "jpeg-decoder",
  "log",
  "lopdf",
+ "lzma-rust2",
  "memchr",
  "memmap2",
  "notify",

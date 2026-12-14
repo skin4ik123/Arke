@@ -729,6 +729,20 @@ impl Explorer {
                 None,
                 C::Compress,
             ));
+            let seven = menu_name(&format!(
+                "{}.7z",
+                zip_stem_for_targets(self.current_path(), targets)
+            ));
+            entries.push(item(
+                lab_with("compress_7z", t!("menu.compress", name = seven), &seven),
+                None,
+                C::Compress7z,
+            ));
+            entries.push(item(
+                lab("compress_with", t!("menu.compress_with")),
+                None,
+                C::CompressWith,
+            ));
             entries.push(item(
                 lab("move_new", t!("menu.move_to_new_folder")),
                 None,
@@ -1127,7 +1141,9 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::OpenInNewWindow => Some("new_window"),
             C::TogglePin => Some("pin"),
             C::OpenTerminal => Some("terminal"),
-            C::Compress | C::ExtractToFolder | C::ExtractHere => Some("archive"),
+            C::Compress | C::Compress7z | C::CompressWith | C::ExtractToFolder | C::ExtractHere => {
+                Some("archive")
+            }
             C::OpenWith(_) | C::OpenWithType(_) | C::ChooseApp => Some("open_with"),
             C::CopyPath => Some("copy_path"),
             C::CopyRelativePath => Some("relative_path"),
@@ -1176,6 +1192,8 @@ const fn local_only(command: &MenuCommand) -> bool {
         command,
         C::OpenTerminal
             | C::Compress
+            | C::Compress7z
+            | C::CompressWith
             | C::CopyToDrive(_)
             | C::Print
             | C::ExtractToFolder

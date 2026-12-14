@@ -272,6 +272,22 @@ impl Explorer {
     fn render_folder_buttons(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let (can_paste, can_new) = self.folder_buttons();
         let mut buttons: Vec<AnyElement> = Vec::new();
+        // Inside an archive opened as a folder: "Extract all", as Windows 11's zip folders have.
+        if let Some(archive) = self.archive_shown() {
+            buttons.push(
+                action_button(
+                    "extract-all",
+                    Icon::Zip,
+                    t!("ctx.extract_all"),
+                    Tone::Normal,
+                    compact,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.extract_archive(archive.clone(), false, None, cx);
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
         for item in &self.display.bar.actions {
             if !self.display.bar.shows(*item) {
                 continue;

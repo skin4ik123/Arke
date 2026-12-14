@@ -134,6 +134,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     uninstall_page::bind_keys(cx);
     crate::net_dialog::bind_keys(cx);
     crate::archive_password::bind_keys(cx);
+    crate::compress_dialog::bind_keys(cx);
     crate::recycle_bin::bind_keys(cx);
     crate::home::bind_keys(cx);
     crate::page_filter::bind_keys(cx);

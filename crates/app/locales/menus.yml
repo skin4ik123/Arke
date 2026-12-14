@@ -62,6 +62,17 @@ ctx.paste:
   ru: "Вставить"
   fr: "Coller"
   ko: "붙여넣기"
+ctx.extract_all:
+  en: Extract all
+  zh-TW: "全部解壓縮"
+  zh-CN: "全部解压缩"
+  de: Alle extrahieren
+  es: Extraer todo
+  pt-BR: Extrair tudo
+  ja: すべて展開
+  ru: "Извлечь всё"
+  fr: "Tout extraire"
+  ko: "모두 압축 풀기"
 ctx.new_folder:
   en: New folder
   zh-TW: "新增資料夾"
@@ -1176,6 +1187,17 @@ menu.open_with:
   ru: "Открыть в %{name}"
   fr: "Ouvrir avec %{name}"
   ko: "%{name}(으)로 열기"
+menu.compress_with:
+  en: "Compress…"
+  zh-TW: "壓縮…"
+  zh-CN: "压缩…"
+  de: "Komprimieren…"
+  es: "Comprimir…"
+  pt-BR: "Compactar…"
+  ja: "圧縮…"
+  ru: "Сжать…"
+  fr: "Compresser…"
+  ko: "압축…"
 menu.compress:
   en: "Compress to “%{name}”"
   zh-TW: "壓縮成「%{name}」"

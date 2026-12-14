@@ -39,14 +39,19 @@ replaces it only when complete. RAR stays read-only (no RAR writer exists outsid
 
 ## Creating
 
-"Compress to" → ZIP, 7z, and "More options…": format (zip, 7z, tar, tar.gz, tar.xz, tar.bz2,
-tar.zst), level (store … ultra), method for zip (Deflate, BZip2, Zstandard, LZMA, XZ), password
-(zip AES-256, 7z AES-256 with the names hidden), split into volumes.
+"Compress to zip", "Compress to 7z", and "Compress…": format (zip, 7z, tar, tar.gz, tar.xz,
+tar.bz2, tar.zst), level (store … ultra), method (zip: Deflate, BZip2, XZ, PPMd — the zip
+crate writes no LZMA, and zstd only through its C library; 7z: LZMA2, LZMA, BZip2, PPMd,
+Deflate), password (AES-256 for both; 7z can hide the names too), split into volumes (zip, 7z:
+`name.001`, `name.002`… as 7-Zip splits). tar.zst has zstd's fastest level only (ruzstd).
 
 ## Phases
 
-1. Browse, open, copy and drag out, extract all / selected, passwords for reading.
-2. Create with options.
-3. Change in place: add, delete, rename, new folder.
+1. Browse, open, copy and drag out, extract all / selected, passwords for reading (0.1.32).
+2. Create with options: `archive/create.rs`, "Compress…" (`compress_dialog.rs`), "Compress to
+   7z" (0.1.33).
+3. Change in place: add (paste, drop), delete, rename and move inside, new folder and file;
+   zip, 7z, tar and tar.gz (`archive/edit.rs`); several items in one writing of the archive
+   (0.1.33). RAR and the xz/bz2/zst tars stay read-only.
 4. Encrypted RAR (and RAR on Windows 10) through an installed 7-Zip, NanaZip or WinRAR, when
    there is one; else a clear message naming what is needed.

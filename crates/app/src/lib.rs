@@ -69,6 +69,7 @@ mod child_hosts;
 mod cli;
 mod cloud_places;
 mod commands;
+mod compress_dialog;
 mod crashlog;
 #[cfg(windows)]
 mod desk;

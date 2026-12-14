@@ -231,6 +231,9 @@ impl Workspace {
                 self.remote_login(path, source, window, cx);
             }
             ExplorerEvent::ArchivePassword(ask) => self.ask_password(source, ask, window, cx),
+            ExplorerEvent::CompressAsk { targets, stem } => {
+                self.ask_compress(source, targets.clone(), stem, window, cx);
+            }
             ExplorerEvent::NetLogin(path) => {
                 // The pane that asked (`locate` found it at tab_ix, pane_ix) reopens the path.
                 let view = Some(source.clone());

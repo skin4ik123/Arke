@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use arke_core::archive::browse::{self, Contents, Feed, Item};
+use arke_core::archive::edit::{self, Change};
 use arke_core::archive::{ArchiveError, archive_kind};
 use arke_core::remote::RemoteUrl;
 use arke_core::{Entry, EntryKind};
@@ -140,6 +141,62 @@ fn local_to_utc([year, month, day, hour, minute, second]: [u16; 6]) -> Option<Sy
             .to_zoned(jiff::tz::TimeZone::UTC)
             .ok()?;
         Some(SystemTime::from(at.timestamp()))
+    }
+}
+
+/// A moment as this computer's local time (year, month, day, hour, minute, second): what zip
+/// keeps.
+fn local_parts(time: SystemTime) -> Option<[u16; 6]> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        let since = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        let ticks = since.as_secs() * 10_000_000
+            + u64::from(since.subsec_nanos() / 100)
+            + 116_444_736_000_000_000;
+        let file = FILETIME {
+            dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        let mut utc = SYSTEMTIME::default();
+        let mut local = SYSTEMTIME::default();
+        // SAFETY: plain conversions between stack values.
+        unsafe {
+            windows::Win32::System::Time::FileTimeToSystemTime(&raw const file, &raw mut utc)
+        }
+        .ok()?;
+        // SAFETY: as above.
+        unsafe {
+            windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime(
+                None,
+                &raw const utc,
+                &raw mut local,
+            )
+        }
+        .ok()?;
+        Some([
+            local.wYear,
+            local.wMonth,
+            local.wDay,
+            local.wHour,
+            local.wMinute,
+            local.wSecond,
+        ])
+    }
+    #[cfg(not(windows))]
+    {
+        let at = jiff::Timestamp::try_from(time)
+            .ok()?
+            .to_zoned(jiff::tz::TimeZone::UTC);
+        let part = |v: i8| u16::try_from(v).ok();
+        Some([
+            u16::try_from(at.year()).ok()?,
+            part(at.month())?,
+            part(at.day())?,
+            part(at.hour())?,
+            part(at.minute())?,
+            part(at.second())?,
+        ])
     }
 }
 
@@ -297,6 +354,36 @@ impl Archives {
             return Err(RemoteError::Cancelled);
         }
         Ok(summary.files)
+    }
+
+    /// Makes `change` to `url`'s archive: written anew beside itself and put in its place when
+    /// whole. The formats only Windows' libarchive reads can't be changed.
+    pub(crate) fn change(
+        &self,
+        url: &RemoteUrl,
+        password: Option<&str>,
+        change: &Change,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        if sink.cancelled() {
+            return Err(RemoteError::Cancelled);
+        }
+        let contents = self.contents(url, password)?;
+        if !contents.kind().is_some_and(edit::changes) {
+            return Err(RemoteError::ArchiveReadOnly);
+        }
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let opts = arke_core::archive::CompressOptions {
+            cancel: &cancel,
+            progress: &|_| {},
+            local_time: &local_parts,
+        };
+        let file = file_of(url);
+        let result = edit::change(&file, &contents, change, password, &opts);
+        self.forget(url);
+        let summary = result.map_err(remote_error)?;
+        sink.add_bytes(summary.files);
+        Ok(())
     }
 
     /// The total size of the files at and under `url`, for a progress bar.

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use arke_core::archive::edit::Change;
 use arke_core::remote::{RemoteUrl, Scheme};
 use arke_core::{Entry, EntryKind};
 use parking_lot::Mutex;
@@ -346,6 +347,53 @@ impl Remotes {
         self.archives.extract(urls, password.as_deref(), dest, sink)
     }
 
+    /// Makes `change` to the archive `url` is in, with the password typed for it this session.
+    fn change_archive(
+        &self,
+        url: &RemoteUrl,
+        change: &Change,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        let password = self.archive_password(url);
+        self.archives.change(url, password.as_deref(), change, sink)
+    }
+
+    /// Adds files and folders of this computer to an archive opened as a folder, each to its own
+    /// path in it, in one writing of the archive.
+    pub fn add_to_archive(
+        &self,
+        items: &[(PathBuf, RemoteUrl)],
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        let Some((_, first)) = items.first() else {
+            return Ok(());
+        };
+        let change = Change::Add(
+            items
+                .iter()
+                .map(|(from, to)| (from.clone(), to.path.trim_matches('/').to_owned()))
+                .collect(),
+        );
+        self.change_archive(first, &change, sink)
+    }
+
+    /// Takes items out of one archive opened as a folder, in one writing of it.
+    pub fn delete_in_archive(
+        &self,
+        urls: &[RemoteUrl],
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        let Some(first) = urls.first() else {
+            return Ok(());
+        };
+        let change = Change::Delete(
+            urls.iter()
+                .map(|u| u.path.trim_matches('/').to_owned())
+                .collect(),
+        );
+        self.change_archive(first, &change, sink)
+    }
+
     /// The size of the files at and under an archive's item, for a progress bar.
     pub fn archive_size_under(&self, url: &RemoteUrl) -> RemoteResult<u64> {
         let password = self.archive_password(url);
@@ -428,7 +476,8 @@ impl Remotes {
     /// Creates a folder.
     pub fn mkdir(&self, url: &RemoteUrl) -> RemoteResult<()> {
         if url.scheme.is_archive() {
-            return Err(RemoteError::ArchiveReadOnly);
+            let change = Change::NewFolder(url.path.trim_matches('/').to_owned());
+            return self.change_archive(url, &change, &NoProgress);
         }
         if url.scheme.is_mtp() {
             return self.portable.mkdir(&url.host, &url.path);
@@ -448,13 +497,29 @@ impl Remotes {
         if self.stat(url).is_ok() {
             return Err(RemoteError::Exists);
         }
+        if url.scheme.is_archive() {
+            let change = Change::NewFile(url.path.trim_matches('/').to_owned());
+            return self.change_archive(url, &change, &NoProgress);
+        }
         self.upload_file(Path::new(""), url, &mut std::io::empty(), 0, &NoProgress)
     }
 
     /// Renames or moves on the same server; never replaces an existing item.
     pub fn rename(&self, from: &RemoteUrl, to: &RemoteUrl) -> RemoteResult<()> {
         if from.scheme.is_archive() || to.scheme.is_archive() {
-            return Err(RemoteError::ArchiveReadOnly);
+            // Within one archive: its items get new paths. Between archives it is a copy (the
+            // caller's way through a local folder).
+            if !from.same_origin(to) {
+                return Err(RemoteError::ArchiveReadOnly);
+            }
+            if self.stat(to).is_ok() {
+                return Err(RemoteError::Exists);
+            }
+            let change = Change::Rename {
+                from: from.path.trim_matches('/').to_owned(),
+                to: to.path.trim_matches('/').to_owned(),
+            };
+            return self.change_archive(from, &change, &NoProgress);
         }
         if from.scheme.is_mtp() {
             // One phone to another is a copy, not a rename.
@@ -478,7 +543,11 @@ impl Remotes {
     /// server: the caller must have confirmed.
     pub fn delete(&self, url: &RemoteUrl, sink: &dyn TransferSink) -> RemoteResult<()> {
         if url.scheme.is_archive() {
-            return Err(RemoteError::ArchiveReadOnly);
+            if url.is_root() {
+                return Err(RemoteError::ArchiveReadOnly);
+            }
+            let change = Change::Delete(vec![url.path.trim_matches('/').to_owned()]);
+            return self.change_archive(url, &change, sink);
         }
         if url.scheme.is_mtp() {
             return self.portable.delete(&url.host, &url.path);
@@ -619,10 +688,16 @@ impl Remotes {
         len: u64,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
-        let _ = source;
         if url.scheme.is_archive() {
-            return Err(RemoteError::ArchiveReadOnly);
+            // An archive adds the file from where it is: `source` (the local file read).
+            let _ = (reader, len);
+            let change = Change::Add(vec![(
+                source.to_path_buf(),
+                url.path.trim_matches('/').to_owned(),
+            )]);
+            return self.change_archive(url, &change, sink);
         }
+        let _ = source;
         if url.scheme.is_mtp() {
             return self.portable.write(&url.host, &url.path, reader, len, sink);
         }

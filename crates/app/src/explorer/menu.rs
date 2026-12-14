@@ -162,6 +162,10 @@ pub(crate) enum MenuCommand {
     OpenTerminal,
     /// Compress the selection into one zip.
     Compress,
+    /// Compress the selection into one 7z.
+    Compress7z,
+    /// Compress the selection with chosen settings ("Compress…").
+    CompressWith,
     /// Move the selection into a new folder.
     MoveToNewFolder,
     /// Split view: copy the selection to the other pane's folder (Alt+C).
@@ -298,7 +302,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::Undo => Icon::Undo,
         C::Redo => Icon::Redo,
         C::OpenTerminal => Icon::Terminal,
-        C::Compress => Icon::Zip,
+        C::Compress | C::Compress7z | C::CompressWith => Icon::Zip,
         C::Refresh => Icon::Refresh,
         C::ViewDetails => Icon::ViewList,
         C::ViewIcons => Icon::ViewGrid,

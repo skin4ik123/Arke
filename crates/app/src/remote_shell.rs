@@ -943,9 +943,25 @@ impl RemoteShell {
                 self.transfer(&SettledOp::unchecked(op.clone()), owner, progress)
             }
             FileOp::Delete { paths, .. } => {
+                // Items of one archive go in one writing of it.
+                let mut archives: Vec<Vec<RemoteUrl>> = Vec::new();
                 for path in paths {
-                    remotes.delete(&Self::need(path)?, &sink)?;
+                    let url = Self::need(path)?;
+                    if url.scheme.is_archive() {
+                        match archives.iter_mut().find(|a| a[0].same_origin(&url)) {
+                            Some(group) => group.push(url),
+                            None => archives.push(vec![url]),
+                        }
+                        continue;
+                    }
+                    remotes.delete(&url, &sink)?;
                     sink.item_done();
+                }
+                for group in archives {
+                    remotes.delete_in_archive(&group, &sink)?;
+                    for _ in &group {
+                        sink.item_done();
+                    }
                 }
                 Ok(())
             }
@@ -1040,6 +1056,8 @@ impl RemoteShell {
         }
         let mut failed: Vec<ItemFailure> = Vec::new();
         let mut moved_local = Vec::new();
+        // Local items going into archives opened as folders, by archive.
+        let mut into_archives: Vec<(RemoteUrl, Vec<(PathBuf, RemoteUrl)>)> = Vec::new();
         // Names in the folders copies beside themselves go into, read once.
         let mut names: HashMap<String, HashSet<String>> = HashMap::new();
         for item in &items {
@@ -1086,6 +1104,20 @@ impl RemoteShell {
                 continue;
             }
             match (remote(&item.source), to_server, entry) {
+                // Into an archive: each archive is written once, after the loop.
+                (None, Some(folder), _) if folder.scheme.is_archive() => {
+                    let url = folder.join(&name);
+                    match into_archives
+                        .iter_mut()
+                        .find(|(f, _)| f.same_origin(&folder))
+                    {
+                        Some((_, items)) => items.push((item.source.clone(), url)),
+                        None => into_archives.push((folder, vec![(item.source.clone(), url)])),
+                    }
+                    if is_move {
+                        moved_local.push(item.source.clone());
+                    }
+                }
                 (None, Some(folder), _) => {
                     let url = folder.join(&name);
                     let whole = put_remote(remotes, &url, replacing && found.is_some(), |to| {
@@ -1140,6 +1172,12 @@ impl RemoteShell {
                 // From here to here goes through the shell (`local`); a remote item that
                 // couldn't be read has failed above.
                 _ => {}
+            }
+        }
+        for (_, items) in &into_archives {
+            remotes.add_to_archive(items, &sink)?;
+            for _ in items {
+                sink.item_done();
             }
         }
         if !local.is_empty() {

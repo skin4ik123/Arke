@@ -28,6 +28,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub mod browse;
 #[cfg(windows)]
 mod bsdtar;
+pub mod create;
+pub mod edit;
 #[cfg(windows)]
 mod libarchive;
 mod sevenz;
@@ -1734,6 +1736,8 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     mod browse;
+    mod create;
+    mod edit;
     mod flatten;
     mod formats;
     mod parallel;

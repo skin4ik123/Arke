@@ -26,7 +26,10 @@ zip.workspace = true
 lopdf.workspace = true
 tar.workspace = true
 flate2.workspace = true
-sevenz-rust2.workspace = true
+sevenz-rust2 = { workspace = true, features = ["compress"] }
+# Making .tar.xz and .tar.bz2 (archive/create.rs); both already read through zip and 7z
+lzma-rust2 = "0.25"
+bzip2 = "0.6"
 ruzstd.workspace = true
 crc32fast.workspace = true
 aho-corasick.workspace = true

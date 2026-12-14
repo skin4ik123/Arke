@@ -10,6 +10,7 @@ use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use super::Workspace;
 use super::events::reopen_path_after_sign_in;
 use crate::archive_password::{ArchivePasswordDialog, ArchivePasswordEvent, PasswordAsk};
+use crate::compress_dialog::{CompressDialog, CompressEvent};
 use crate::explorer::Explorer;
 use crate::motion::Leaving;
 use crate::net_dialog::{NetDialog, NetDialogEvent, NetDialogKind};
@@ -31,6 +32,18 @@ pub(super) struct Dialogs {
     net_closing: Option<Leaving<Entity<NetDialog>>>,
     /// A cancelled archive password dialog fading out.
     password_closing: Option<Leaving<Entity<ArchivePasswordDialog>>>,
+    /// "Compress…" while it is open.
+    compress: Option<CompressSlot>,
+    /// A cancelled "Compress…" fading out.
+    compress_closing: Option<Leaving<Entity<CompressDialog>>>,
+}
+
+/// "Compress…" open, with the tab and the items it makes the archive of.
+struct CompressSlot {
+    dialog: Entity<CompressDialog>,
+    view: Entity<Explorer>,
+    targets: Vec<(PathBuf, bool)>,
+    _events: Subscription,
 }
 
 impl Dialogs {
@@ -38,6 +51,18 @@ impl Dialogs {
     pub(super) fn net(&self) -> Option<Entity<NetDialog>> {
         self.net.as_ref().map_or_else(
             || self.net_closing.as_ref().map(|ghost| ghost.value.clone()),
+            |slot| Some(slot.dialog.clone()),
+        )
+    }
+
+    /// "Compress…" to draw: the open one, or a cancelled one fading out.
+    pub(super) fn compress(&self) -> Option<Entity<CompressDialog>> {
+        self.compress.as_ref().map_or_else(
+            || {
+                self.compress_closing
+                    .as_ref()
+                    .map(|ghost| ghost.value.clone())
+            },
             |slot| Some(slot.dialog.clone()),
         )
     }
@@ -160,6 +185,59 @@ impl Workspace {
         if !self.dialogs.password_waiting.is_empty() {
             let (view, ask) = self.dialogs.password_waiting.remove(0);
             self.ask_password(&view, &ask, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// "Compress…" for `targets` of `view`'s folder, the archive named `stem` to start with.
+    pub(super) fn ask_compress(
+        &mut self,
+        view: &Entity<Explorer>,
+        targets: Vec<(PathBuf, bool)>,
+        stem: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialogs.compress.is_some() {
+            return;
+        }
+        let dialog = cx.new(|cx| CompressDialog::new(stem, window, cx));
+        let events = cx.subscribe_in(&dialog, window, Self::on_compress);
+        self.dialogs.compress = Some(CompressSlot {
+            dialog,
+            view: view.clone(),
+            targets,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn on_compress(
+        &mut self,
+        _: &Entity<CompressDialog>,
+        event: &CompressEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(slot) = self.dialogs.compress.take() else {
+            return;
+        };
+        self.focus_active(window, cx);
+        match event {
+            CompressEvent::Submit { name, settings } => {
+                let (name, settings) = (name.clone(), settings.clone());
+                slot.view.update(cx, |v, cx| {
+                    v.start_compress_as(&slot.targets, settings, Some(name), cx);
+                });
+            }
+            CompressEvent::Closed => {
+                Leaving::start(
+                    self,
+                    slot.dialog,
+                    |this| &mut this.dialogs.compress_closing,
+                    cx,
+                );
+            }
         }
         cx.notify();
     }

@@ -145,7 +145,15 @@ impl Explorer {
         let (Some(kind), Some(model)) = (archive_kind(&name), self.model.as_ref()) else {
             return;
         };
-        let parent = model.path.clone();
+        // From inside the archive (opened as a folder): beside it, in the folder it is in.
+        let parent = if self.archive_shown().is_some() {
+            let Some(parent) = archive_path.parent() else {
+                return;
+            };
+            parent.to_path_buf()
+        } else {
+            model.path.clone()
+        };
         // Extracting into a new folder picks a unique name, among the items listed and the folders
         // the jobs before it will make. On a collision existing files still aren't overwritten.
         let (dest, folder) = if here {
@@ -261,15 +269,102 @@ impl Explorer {
         );
     }
 
+    /// Makes an archive of `targets` in this folder with `settings` ("Compress to 7z",
+    /// "Compress…"), named `name` (made unique) or as the zip would be. In this tab's line, as
+    /// [`Self::start_compress`].
+    pub(crate) fn start_compress_as(
+        &mut self,
+        targets: &[(PathBuf, bool)],
+        settings: arke_core::archive::create::Settings,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some((first, _)), Some(model)) = (targets.first(), self.model.as_ref()) else {
+            return;
+        };
+        let stem = name.unwrap_or_else(|| zip_stem_for_targets(Some(&model.path), targets));
+        let parent = model.path.clone();
+        let taken = self.taken_names(&parent);
+        let extension = settings.format.extension().trim_start_matches('.');
+        let split = settings.volume.is_some() && settings.format.splits();
+        let name = arke_core::path::unique_file_name(&stem, extension, |n| {
+            taken.contains(n) || (split && taken.contains(&format!("{n}.001")))
+        });
+        let archive = parent.join(&name);
+        // A split archive shows as its first volume.
+        let dest = if split {
+            arke_core::archive::create::volume_path(&archive, 1)
+        } else {
+            archive.clone()
+        };
+        let sources: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
+        let first_name = first.file_name().map_or_else(
+            || first.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let (job, ops) =
+            crate::op_center::OpCenter::begin(cx, "op.compress", Some((first_name, sources.len())));
+        let claim = Some((parent, name.to_lowercase()));
+        self.queue_archive_job(
+            ExtractJob {
+                name: name.clone(),
+                archive: None,
+                compress: true,
+                job,
+                ops,
+                progress: ExtractProgress::default(),
+                claim,
+            },
+            "compress",
+            move |shell, progress, ops| {
+                let local_time = |t: std::time::SystemTime| shell.local_parts(t);
+                let result = arke_core::archive::create::create(
+                    &sources,
+                    &archive,
+                    &settings,
+                    &archive::CompressOptions {
+                        cancel: &ops.cancel,
+                        progress,
+                        local_time: &local_time,
+                    },
+                );
+                AppEvent::CompressDone {
+                    job,
+                    result,
+                    name,
+                    dest,
+                }
+            },
+            cx,
+        );
+    }
+
+    /// The archive this tab shows the inside of (opened as a folder), when it does.
+    pub(crate) fn archive_shown(&self) -> Option<PathBuf> {
+        let path = self.current_path()?;
+        let url = arke_core::remote::RemoteUrl::from_path(path)?;
+        url.scheme.is_archive().then(|| PathBuf::from(&url.host))
+    }
+
     /// Names in `folder` (lowercase) that a new folder or zip can't take: the items listed, and
-    /// what this tab's queued and running jobs will make there before it shows up.
+    /// what this tab's queued and running jobs will make there before it shows up. A folder not
+    /// shown (the one an archive opened as a folder is in) is read.
     fn taken_names(&self, folder: &Path) -> std::collections::HashSet<String> {
-        let listed = self
-            .model
-            .as_ref()
-            .filter(|model| model.path == folder)
+        let shown = self.model.as_ref().filter(|model| model.path == folder);
+        let read: Vec<String> = if shown.is_none() {
+            std::fs::read_dir(folder).map_or_default(|items| {
+                items
+                    .flatten()
+                    .map(|i| i.file_name().to_string_lossy().to_lowercase())
+                    .collect()
+            })
+        } else {
+            Vec::new()
+        };
+        let listed = shown
             .into_iter()
-            .flat_map(|model| model.entries.iter().map(|e| e.name.to_lowercase()));
+            .flat_map(|model| model.entries.iter().map(|e| e.name.to_lowercase()))
+            .chain(read);
         let claimed = self
             .archives
             .jobs
@@ -392,7 +487,7 @@ impl Explorer {
                 crate::explorer::ops::UndoHistory::push(
                     cx,
                     "op.compress",
-                    crate::shell::Undo::Remove(vec![dest.clone()]),
+                    crate::shell::Undo::Remove(arke_core::archive::create::made_files(&dest)),
                     None,
                     true,
                 );
@@ -498,11 +593,23 @@ impl Explorer {
                 if s.cancelled || s.skipped_existing > 0 || s.skipped_unsafe > 0 {
                     self.notice.text = Some(msg);
                 }
-                if let Some(folder) = folder {
-                    // Selected as soon as the new folder shows up in the list.
-                    self.selection.select_name(Arc::from(folder.as_str()));
-                    self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
-                    self.resolve_cursor();
+                let beside = archive
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .filter(|_| self.archive_shown().is_some() && !s.cancelled);
+                match (folder, beside) {
+                    // "Extract all" from inside the archive: the files extracted show, as
+                    // Windows shows them.
+                    (Some(folder), Some(beside)) => {
+                        self.navigate(beside.join(folder), arke_core::NavKind::New, cx);
+                    }
+                    (Some(folder), None) => {
+                        // Selected as soon as the new folder shows up in the list.
+                        self.selection.select_name(Arc::from(folder.as_str()));
+                        self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
+                        self.resolve_cursor();
+                    }
+                    (None, _) => {}
                 }
             }
         }

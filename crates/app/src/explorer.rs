@@ -637,6 +637,11 @@ pub(crate) enum ExplorerEvent {
     NetLogin(PathBuf),
     /// Extracting an archive needs its password (Workspace asks, then calls `extract_archive`).
     ArchivePassword(crate::archive_password::PasswordAsk),
+    /// "Compress…": Workspace asks for the settings, then calls `start_compress_as`.
+    CompressAsk {
+        targets: Vec<(PathBuf, bool)>,
+        stem: String,
+    },
     /// Moved to another folder (recorded in Recent).
     /// Arrived at a folder; `stepped` when the history recorded a step back to where it was.
     /// `kind` is how it got there (a history menu jump moves the timeline only once it lands).
