@@ -72,6 +72,15 @@ pub(super) struct TitleFold {
     pub(super) new_tab: bool,
 }
 
+impl TitleFold {
+    /// Both buttons keep their place: the "All tabs" list has the tabs alone (the strip on a
+    /// row of its own, the stack in the sidebar).
+    pub(super) const KEPT: Self = Self {
+        workspaces: true,
+        new_tab: true,
+    };
+}
+
 /// What the title row keeps (`row` wide; `fixed`: its controls that always stay, the navigation
 /// group and the operations and window buttons, with the spaces between). The tabs give way
 /// first, down to nothing beside the "All tabs" button (`list`); then the Workspaces button

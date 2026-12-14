@@ -106,6 +106,7 @@ pub mod entry;
 pub mod failure;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
+pub mod file_look;
 pub mod filetype;
 pub mod filter;
 pub mod folder_handler;
@@ -127,6 +128,7 @@ pub mod loader;
 pub mod media_info;
 pub mod model;
 pub mod net;
+pub mod once;
 pub mod path;
 pub mod pdf_text;
 pub mod photo_meta;
@@ -145,11 +147,15 @@ pub mod thumbs;
 pub mod time;
 pub mod timeline;
 pub mod tree;
+#[cfg(target_os = "linux")]
+mod tree_watch;
 pub mod typeahead;
+pub mod url_shortcut;
 pub mod verify;
 pub mod watches;
 #[cfg(windows)]
 mod wide;
+pub mod wildcard;
 pub mod win11_icons;
 #[cfg(windows)]
 mod winfs;
@@ -162,8 +168,8 @@ pub use search::{RootListing, SearchHit, SearchResults, SearchService};
 pub use selection::Selection;
 pub use service::{DirService, Gen, IoEvent, ListOptions, ListTiming};
 pub use sort::{
-    DateSection, DayBuckets, SearchColumn, SearchSort, SortColumn, SortKey, SortSpec,
-    sort_search_hits,
+    DateSection, DayBuckets, GroupKey, SearchColumn, SearchSort, SortColumn, SortKey, SortSpec,
+    name_bucket, size_bucket, sort_search_hits,
 };
 pub use typeahead::TypeAhead;
 #[cfg(windows)]

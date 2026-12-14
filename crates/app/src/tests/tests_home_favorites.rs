@@ -133,6 +133,7 @@ fn home_favorites_reorder_by_drag(cx: &mut TestAppContext) {
 /// A click on a Home card follows "Single click to open" like the recent files: with it off, one
 /// click only picks the card and a double click opens it; with it on, one click opens (#426).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn home_cards_follow_the_single_click_setting(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
     let fs = FakeFs::new();
@@ -297,6 +298,7 @@ fn home_cards_reorder_like_the_tiles(cx: &mut TestAppContext) {
 /// A favorite that has a custom folder icon (#274) shows it on its Home card, as its sidebar tile
 /// does: the icon is asked for at the size the card draws it, not left to the plain folder glyph.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "desktop.ini folder icons")]
 fn home_cards_show_a_favorites_custom_icon(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -351,6 +353,7 @@ fn home_cards_show_a_favorites_custom_icon(cx: &mut TestAppContext) {
 /// #808: with the sidebar collapsed, a favorite with a custom folder icon (#274) shows it in the
 /// column of icons too, asked for at the size drawn there, as on its tile.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "desktop.ini folder icons")]
 fn the_collapsed_sidebar_shows_a_favorites_custom_icon(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(

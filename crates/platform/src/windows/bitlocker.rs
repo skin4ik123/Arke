@@ -86,3 +86,12 @@ pub fn unlock(root: &Path) -> std::io::Result<()> {
     // SAFETY: `info` is filled for this call and the strings it points to outlive it.
     unsafe { ShellExecuteExW(&raw mut info) }.map_err(std::io::Error::other)
 }
+
+/// The verb File Explorer's "Unlock Drive..." runs (`HKEY_CLASSES_ROOT\Drive\shell\unlock-bde`),
+/// for callers that hand it to the shell; [`unlock`] starts its program instead.
+pub const UNLOCK_VERB: &str = "unlock-bde";
+
+/// Arke's name for [`drive_locked`].
+pub fn is_locked(root: &Path) -> bool {
+    drive_locked(root)
+}

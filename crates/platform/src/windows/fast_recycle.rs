@@ -121,6 +121,50 @@ fn kept_back(attributes: u32, in_sync_root: impl FnOnce() -> bool) -> Option<Kep
     }
 }
 
+/// Whether the item at `path` (its `attributes`) stays with the engine ([`kept_back`]): logged,
+/// and counted in `cloud` when a sync client's. `sync_roots` remembers per folder whether it is
+/// in a sync root.
+fn keeps_back(
+    sync_roots: &mut std::collections::HashMap<PathBuf, bool>,
+    cloud: &mut usize,
+    path: &Path,
+    attributes: u32,
+) -> bool {
+    let in_sync_root = || {
+        path.parent().is_some_and(|dir| {
+            *sync_roots
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| crate::windows::cloud::in_sync_root(dir))
+        })
+    };
+    let Some(why) = kept_back(attributes, in_sync_root) else {
+        return false;
+    };
+    declined(|| format!("{}: {why:?}", path.display()));
+    if why != Kept::Link {
+        *cloud += 1;
+    }
+    true
+}
+
+/// The bytes an item takes in the bin: a folder's whole tree. `None` (logged) for a folder that
+/// can't be listed through, or that holds a cloud item (a sync root inside it).
+fn item_size(path: &Path, meta: &fs::Metadata) -> Option<u64> {
+    if !meta.is_dir() {
+        return Some(meta.len());
+    }
+    let size = tree_size(path);
+    if size.is_none() {
+        declined(|| {
+            format!(
+                "{}: a folder inside can't be listed, or a cloud item is inside",
+                path.display()
+            )
+        });
+    }
+    size
+}
+
 /// `$I` layout version written and accepted.
 pub(crate) const VERSION: i64 = 2;
 /// `$I` records looked at to check the bin's layout.
@@ -225,10 +269,6 @@ impl Batch {
     }
 
     /// One item of the batch: in the bin, too big for it, or for the engine.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one item's way into the bin, step by step, each way out said where it is"
-    )]
     pub(crate) fn recycle(&mut self, path: &Path) -> Outcome {
         let Some(sid) = self
             .user
@@ -262,37 +302,16 @@ impl Batch {
             declined(|| format!("{}: metadata unreadable", path.display()));
             return Outcome::UNMEASURED;
         };
-        // Links, junctions and whatever a sync client manages stay with the engine, which knows
-        // what each of them needs ([`kept_back`], #1213).
-        let sync_roots = &mut self.sync_roots;
-        let in_sync_root = || {
-            path.parent().is_some_and(|dir| {
-                *sync_roots
-                    .entry(dir.to_path_buf())
-                    .or_insert_with(|| crate::windows::cloud::in_sync_root(dir))
-            })
-        };
-        if let Some(why) = kept_back(meta.file_attributes(), in_sync_root) {
-            declined(|| format!("{}: {why:?}", path.display()));
-            if why != Kept::Link {
-                self.cloud += 1;
-            }
+        if keeps_back(
+            &mut self.sync_roots,
+            &mut self.cloud,
+            path,
+            meta.file_attributes(),
+        ) {
             return Outcome::UNMEASURED;
         }
-        let size = if meta.is_dir() {
-            // Also `None` for a folder holding a cloud item (a sync root inside it).
-            let Some(size) = tree_size(path) else {
-                declined(|| {
-                    format!(
-                        "{}: a folder inside can't be listed, or a cloud item is inside",
-                        path.display()
-                    )
-                });
-                return Outcome::MEASURED;
-            };
-            size
-        } else {
-            meta.len()
+        let Some(size) = item_size(path, &meta) else {
+            return Outcome::MEASURED;
         };
         match drive.room_for(size) {
             Room::Fits => {}
@@ -2322,6 +2341,25 @@ mod tests {
             declines.iter().any(|d| d.contains("cloud.bin")),
             "{declines:?}"
         );
+    }
+
+    /// Against this PC's own OneDrive (`ARKE_LIVE_ONEDRIVE_FILE`, an online-only file in it):
+    /// fast recycle leaves it where it is, still online-only, for the engine (#1213).
+    #[test]
+    #[ignore = "needs a signed-in OneDrive and ARKE_LIVE_ONEDRIVE_FILE"]
+    fn a_real_online_only_file_is_left_to_the_engine() {
+        use std::os::windows::fs::MetadataExt as _;
+        const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+        // CI runs this module's ignored tests too, with no OneDrive.
+        let Some(file) = std::env::var_os("ARKE_LIVE_ONEDRIVE_FILE").map(PathBuf::from) else {
+            return;
+        };
+        let online_only =
+            || std::fs::metadata(&file).unwrap().file_attributes() & RECALL_ON_DATA_ACCESS != 0;
+        assert!(online_only(), "not online-only to begin with");
+        assert_eq!(recycle(&file), None);
+        assert!(file.exists());
+        assert!(online_only(), "downloaded");
     }
 
     #[test]

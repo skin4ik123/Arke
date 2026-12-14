@@ -11,6 +11,7 @@
 //! | `dm:today`, `dm:yesterday`, `dm:thisweek`, `dm:thismonth`, `dm:thisyear` | modified date (local time; UI-language words also work, see `locales/core.yml`) |
 //! | `dm:7d`, `dm:24h`, `dm:2w` | last N days / hours / weeks |
 //! | `dm:2026`, `dm:2026-11`, `dm:2026-11-08`, `dm:>2026-01-01`, `dm:2026-01..2026-03` | date range |
+//! | `*.*`, `report*`, `a*b`, `??.txt` | name patterns as in File Explorer: `*` any run of characters, `?` one character, the whole name ([`Wildcard`]) |
 //! | `file:`, `folder:` | files only / folders only |
 //! | `type:image`, `type:document;video` | file type ([`TypeFilter`]; `type:folder` is folders only) |
 //! | `content:invoice`, `content:"due date"` | text inside files (this folder and subfolders only) |
@@ -24,6 +25,7 @@
 
 use crate::filetype::{EXT_MAX, FileKind, ext_lowercase, kind_for_extension};
 use crate::time::{civil_from_days, days_from_civil};
+use crate::wildcard::{Wildcard, has_wildcard};
 
 /// Clock for date parsing: current time and time zone (from the system in the app, fixed in tests).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -145,8 +147,6 @@ pub struct Query {
     pub text: String,
     /// Extensions, lowercase without the dot.
     pub ext: Vec<String>,
-    /// Name patterns with `*` and `?` (lowercase); a name must match them all.
-    pub globs: Vec<String>,
     /// Size range in bytes, inclusive.
     pub size: Option<(u64, u64)>,
     /// Modified time [start, end) in Unix seconds.
@@ -157,6 +157,9 @@ pub struct Query {
     pub types: Vec<TypeFilter>,
     /// Text to find inside files (`content:`); may be empty while still being typed.
     pub content: Option<String>,
+    /// Explorer-style name patterns (`*.*`, `a*b`, `x?`), compiled once by [`Self::parse`]; a
+    /// name must match all of them. Filters like the rest: a walk applies them as it goes.
+    pub globs: Vec<Wildcard>,
     /// How the name text matches (not part of the typed text; [`Self::parse`] gives
     /// [`NameMatch::Any`]).
     pub names: NameMatch,
@@ -197,8 +200,8 @@ impl Query {
         q
     }
 
-    /// Whether any filter (extension, size, date, kind, type) is set. Content search
-    /// (`content:`) is not one of them; see [`Self::content_needle`].
+    /// Whether any filter (extension, size, date, kind, type, wildcard name) is set. Content
+    /// search (`content:`) is not one of them; see [`Self::content_needle`].
     pub const fn has_filters(&self) -> bool {
         !self.ext.is_empty()
             || !self.globs.is_empty()
@@ -237,20 +240,15 @@ impl Query {
             Some(Kind::Folder) if !is_dir => return false,
             _ => {}
         }
+        if !self.globs.iter().all(|g| g.is_match(name)) {
+            return false;
+        }
         if !self.ext.is_empty() {
             let ext = match name.rfind('.') {
                 Some(at) if at > 0 && !is_dir => &name[at + 1..],
                 _ => return false,
             };
             if !self.ext.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-                return false;
-            }
-        }
-        if !self.globs.is_empty() {
-            // Case and Ё as Е as in the name text (`filter.rs`).
-            let name = name.to_lowercase();
-            let name = crate::filter::plain_yo(&name);
-            if !self.globs.iter().all(|glob| wildcard_match(glob, &name)) {
                 return false;
             }
         }
@@ -280,10 +278,10 @@ impl Query {
             self.ext.push(ext.to_lowercase());
             return true;
         }
-        // report*, ?.txt, *.*: a name by wildcards (not a path, not a filter's value).
-        if token.contains(['*', '?']) && !token.contains([':', '\\', '/']) {
-            self.globs
-                .push(crate::filter::plain_yo(&token.to_lowercase()).into_owned());
+        // Other wildcard names as File Explorer has them (`*.*`, `report*`, `a*b`, `??.txt`),
+        // not paths, quoted terms or `key:value` terms.
+        if has_wildcard(token) && !token.contains([':', '\\', '/', '"']) {
+            self.globs.push(Wildcard::new(token));
             return true;
         }
         let Some((key, value)) = token.split_once(':') else {
@@ -385,7 +383,8 @@ pub enum Facet {
 /// The facet of one term, `None` for name text (anything not recognized as a filter).
 fn facet_of(token: &str) -> Option<Facet> {
     let mut q = Query::default();
-    if !q.apply_filter(token, Clock::default()) {
+    if !q.apply_filter(token, Clock::default()) || !q.globs.is_empty() {
+        // A wildcard name has no chip: it stays in the text, where it is typed.
         return None;
     }
     Some(if q.size.is_some() {
@@ -968,27 +967,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn wildcard_terms_filter_names_and_star_dot_star_lists_everything() {
-        let q = Query::parse("*.*", Clock::default());
-        assert_eq!(
-            (q.text.as_str(), q.globs.as_slice()),
-            ("", ["*.*".to_owned()].as_slice())
-        );
-        assert!(q.has_filters() && !q.is_empty());
-        assert!(q.accepts("README", false, 1, 1) && q.accepts("src", true, 0, 0));
-        let q = Query::parse("Report* notes", Clock::default());
-        assert_eq!(q.text, "notes");
-        assert!(q.accepts("report-may.txt", false, 1, 1));
-        assert!(!q.accepts("may report.txt", false, 1, 1));
-        // *.pdf stays the extension filter; a filter's value keeps its own syntax.
-        let q = Query::parse("*.pdf", Clock::default());
-        assert_eq!(
-            (q.ext.as_slice(), q.globs.len()),
-            (["pdf".to_owned()].as_slice(), 0)
-        );
-    }
-
     const OFFSET: i64 = 8 * 3600;
 
     /// 2026-11-08 (Sunday) 20:00, UTC+8.
@@ -1050,6 +1028,45 @@ mod tests {
         assert_eq!(
             civil_from_days((tw().now + tw().utc_offset).div_euclid(DAY)),
             (2026, 11, 8)
+        );
+    }
+
+    /// #1254: File Explorer wildcards are name filters, not fuzzy text.
+    #[test]
+    fn wildcard_names_are_filters() {
+        let q = Query::parse("*.*", tw());
+        assert!(q.text.is_empty() && q.ext.is_empty());
+        assert!(q.has_filters() && !q.is_empty());
+        assert!(q.accepts("README", false, 1, 0));
+        assert!(q.accepts("src", true, 0, 0));
+
+        // `*.png` stays an extension match.
+        let q = Query::parse("*.png", tw());
+        assert_eq!(q.ext, ["png"]);
+        assert!(q.globs.is_empty());
+
+        let q = Query::parse("a* ??.txt", tw());
+        assert_eq!(q.globs.len(), 2);
+        assert!(q.accepts("ab.txt", false, 1, 0));
+        assert!(!q.accepts("axb", false, 1, 0), "the second pattern fails");
+        assert!(!q.accepts("xb.txt", false, 1, 0), "the first fails");
+        assert!(!q.accepts("a.txt", false, 1, 0), "`??` is two characters");
+        let q = Query::parse("report* ext:docx foo", tw());
+        assert_eq!(q.text, "foo");
+        assert!(q.accepts("Report_1.docx", false, 1, 0));
+        assert!(!q.accepts("my report.docx", false, 1, 0));
+        assert!(!q.accepts("Report_1.txt", false, 1, 0));
+
+        // Paths, quoted terms and `key:value` terms are left alone.
+        assert_eq!(Query::parse(r"docs\a*", tw()).text, r"docs\a*");
+        assert_eq!(Query::parse("foo:b*", tw()).text, "foo:b*");
+        assert!(Query::parse(r#""a*b""#, tw()).globs.is_empty());
+        // Changing the pattern changes the filters (a walk restarts).
+        assert!(!Query::parse("a*", tw()).same_filters(&Query::parse("b*", tw())));
+        // No chip for a pattern: it stays in the text.
+        assert_eq!(
+            take_conditions("*.* foo", false),
+            (vec![], "*.* foo".into())
         );
     }
 

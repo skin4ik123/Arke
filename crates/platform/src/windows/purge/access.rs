@@ -40,8 +40,9 @@ pub(super) fn lacks_permission(path: &Path) -> bool {
         && refused(path, FILE_LIST_DIRECTORY.0)
 }
 
-/// Whether opening `path` for `access` is refused by its permissions.
-fn refused(path: &Path, access: u32) -> bool {
+/// Whether opening `path` for `access` is refused by its permissions (its real path, `\\?\`
+/// form); a reparse point is opened itself, not what it leads to.
+pub(crate) fn refused(path: &Path, access: u32) -> bool {
     // The standard library's open: on failure it only reads the last error, where the `windows`
     // crate's wrapper also asks COM for error details, which replaces the thread's NT status.
     let opened = std::fs::OpenOptions::new()

@@ -111,11 +111,13 @@ impl Workspace {
         let active = tab.view().read(cx);
         let shared = if split && active.display.preview_pane && !active.columns_active() {
             let mins = [0, 1].map(|i| tab.panes[i].view.read(cx).bare_list_width());
+            let wants = [0, 1].map(|i| tab.panes[i].view.read(cx).comfy_list_width());
             crate::explorer::shared_preview(
                 self.last_viewport_width,
                 self.panes_width_hint(),
                 tab.ratio,
                 mins,
+                wants,
                 crate::prefs::preview_width(),
             )
         } else {

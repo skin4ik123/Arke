@@ -715,6 +715,7 @@ impl<'a> Writer<'a> {
     /// Writes item `n`, with its contents from the source's thread; `false` once cancelled. A
     /// failure is noted and the next item tried.
     fn write(&mut self, link: &Link, n: usize, item: &Item) -> bool {
+        self.progress.wait_if_paused();
         if self.progress.cancel.load(Ordering::Relaxed) {
             self.out.cancelled = true;
             return false;
@@ -876,7 +877,9 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Between two pieces of a file: waits while paused, then stops if cancelled.
     fn check_cancel(&self) -> Result<(), Stop> {
+        self.progress.wait_if_paused();
         if self.progress.cancel.load(Ordering::Relaxed) {
             Err(Stop::Cancelled)
         } else {

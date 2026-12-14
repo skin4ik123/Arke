@@ -1222,6 +1222,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn walks_subfolders_and_ranks_by_fuzzy_score() {
         let fs = FakeFs::new();
         fs.insert_dir(r"C:\p", vec![dir("src"), dir("docs"), file("Cargo.toml")]);
@@ -1260,10 +1261,30 @@ mod tests {
         assert!(settle(&rx, g).hits.is_empty());
     }
 
+    /// #1254: Explorer wildcards in subfolders; they filter during the walk, like `ext:`.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn wildcards_search_subfolders() {
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\p", vec![dir("src"), file("Cargo.toml")]);
+        fs.insert_dir(r"C:\p\src", vec![file("main.rs"), file("explorer.rs")]);
+        let (sink, rx) = collect();
+        let svc = SearchService::new(fs, sink);
+        let g = svc.start(PathBuf::from(r"C:\p"), false, "*.*", Clock::default());
+        assert_eq!(settle(&rx, g).matched, 4);
+        let g = svc.set_query("ex*.RS", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), [r"src\explorer.rs"]);
+        let g = svc.set_query("m?in.rs", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), [r"src\main.rs"]);
+        let g = svc.set_query("s*c", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), ["src"]);
+    }
+
     /// #1216: what appears below the root after the walk (here and in a subfolder) is found by
     /// the next search started in the box; with nothing changed, or while one search is typed,
     /// the walk is reused.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_new_search_walks_again_once_the_folder_changed() {
         let fs = FakeFs::new();
         fs.insert_dir(r"C:\p", vec![dir("sub"), file("a.png")]);
@@ -1306,6 +1327,7 @@ mod tests {
     /// #217: Chinese names are found by their pinyin, full or initials, Simplified and
     /// Traditional; a hit matched through several spellings is listed and counted once.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn chinese_names_are_found_by_pinyin() {
         let fs = FakeFs::new();
         fs.insert_dir(
@@ -1396,6 +1418,7 @@ mod tests {
     /// #396: an exact search lists the names as typed; a similar one lists them first and the
     /// fuzzy matches after them, counted in `similar`. Switching only reparses, no rewalk.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn exact_search_then_similar_ones_after_it() {
         let fs = FakeFs::new();
         fs.insert_dir(r"C:\v", vec![dir("tools"), file("vacation_list_drive.txt")]);
@@ -1485,6 +1508,7 @@ mod tests {
     /// A NAS keeps a whole copy of the share for every snapshot: searching the share finds the
     /// snapshot folder itself, but walks and reads nothing inside one.
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn snapshots_on_a_share_are_not_walked() {
         let fs = FakeFs::new();
         let snapshot = "GMT+08-2026.10.13-08.00.02";
@@ -1525,6 +1549,7 @@ mod tests {
     /// listed, and a content search opens only the files that qualify, on a network folder as on
     /// a local one. Folders no index covers are walked.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn indexed_folders_are_not_walked() {
         let fs = FakeFs::new();
         fs.insert_dir(r"\\nas\s", vec![dir("docs")]);
@@ -1587,6 +1612,7 @@ mod tests {
     /// An index that can't stand in (not current, its children table not built, not covering the
     /// folder) answers `None` without handing anything over, and the search walks it all.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn without_a_current_index_the_folder_is_walked() {
         let fs = FakeFs::new();
         fs.insert_dir(r"C:\big", vec![dir("a"), file("plan.txt")]);
@@ -1605,6 +1631,7 @@ mod tests {
     /// Folders the index doesn't enter (build folders, exclusions) are walked on top of what the
     /// index has, so a search there still finds what's inside them.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn folders_the_index_skips_are_walked() {
         let fs = FakeFs::new();
         fs.insert_dir(r"\\nas\s\node_modules", vec![file("plan-lib.js")]);
@@ -1671,6 +1698,7 @@ mod tests {
     /// Without an index the walk starts in the listing's folders instead of listing the root
     /// again; hidden items stay out unless shown.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_walk_given_the_panes_listing_does_not_list_the_root() {
         let fs = FakeFs::new();
         // What the disk holds is older than the pane's list.
@@ -1700,6 +1728,7 @@ mod tests {
     /// #1216 stays: a search started after the folder changed walks again, and takes the root's
     /// items from the listing handed with that query.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_new_search_after_a_change_takes_the_current_listing() {
         let fs = FakeFs::new();
         fs.insert_dir(r"C:\p", vec![dir("sub"), file("a.png")]);
@@ -1738,6 +1767,7 @@ mod tests {
     /// search never reads them: it reads the same files either way.
     #[test]
     #[expect(clippy::too_many_lines, reason = "one tree, every query compared")]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn the_index_finds_what_the_walk_finds() {
         let fs = FakeFs::new();
         let attrs = |e: Entry, attributes: u32| Entry { attributes, ..e };
@@ -1897,6 +1927,7 @@ mod tests {
 
     /// Searching inside a snapshot folder on purpose finds what's in it.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_search_inside_a_snapshot_folder_walks_it() {
         let fs = FakeFs::new();
         let snapshot = "GMT+08-2026.10.13-08.00.02";
@@ -1957,6 +1988,7 @@ mod tests {
 
     /// On a file server several folders are listed at once: a slow one doesn't hold up the rest.
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn network_folders_are_listed_several_at_once() {
         let fs = FakeFs::new();
         fs.insert_dir(r"\\nas\s", vec![dir("slow"), dir("a"), dir("b")]);
@@ -1982,6 +2014,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn filters_apply_while_walking_and_rewalk_when_changed() {
         let fs = FakeFs::new();
         fs.insert_dir(
@@ -2009,6 +2042,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn content_search_reads_files_and_keeps_the_line() {
         let fs = FakeFs::new();
         let mut big = file("big.log");
@@ -2055,6 +2089,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn content_search_finds_text_inside_documents_only_when_asked() {
         let fs = FakeFs::new();
         fs.insert_dir(
@@ -2111,6 +2146,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn skips_hidden_and_links() {
         let fs = FakeFs::new();
         let hidden = Entry::new("secret", EntryKind::Dir, 0, None, 0x2);

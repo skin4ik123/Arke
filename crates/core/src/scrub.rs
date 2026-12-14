@@ -306,6 +306,18 @@ fn masked(name: &str) -> String {
     ext.map_or_else(|| HIDDEN.to_owned(), |ext| format!("{HIDDEN}.{ext}"))
 }
 
+/// A file or folder name as `mask_names` shows it: a well-known folder or one of Arke's own files
+/// stays, any other name becomes `***` (a file keeps its extension, `***.pdf`). For a path the
+/// report builds itself, which it masks name by name instead of leaving it to [`scrub`].
+#[must_use]
+pub fn mask_name(name: &str) -> String {
+    if known(name) {
+        name.to_owned()
+    } else {
+        masked(name)
+    }
+}
+
 /// Whether a name stays when names are masked.
 fn known(name: &str) -> bool {
     name.is_empty()
@@ -315,15 +327,49 @@ fn known(name: &str) -> bool {
         || KNOWN.iter().any(|k| k.eq_ignore_ascii_case(name))
 }
 
+/// Folders of Windows' own, kept below the Windows folder besides [`KNOWN`].
+const WINDOWS_KNOWN: &[&str] = &[
+    "Fonts",
+    "Framework",
+    "Framework64",
+    "Microsoft.NET",
+    "SystemApps",
+    "SystemResources",
+    "WinSxS",
+    "assembly",
+    "drivers",
+];
+
+/// Whether `name` is a program file below the Windows folder, kept so a crash line still names
+/// its module (`ntdll.dll+0x1A2B`): a name with an executable's extension, an offset after it
+/// allowed.
+fn windows_module(name: &str) -> bool {
+    let file = name.split_once('+').map_or(name, |(file, _)| file);
+    file.rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty()
+            && ["dll", "exe", "sys", "drv", "ocx", "cpl", "mui", "winmd"]
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(ext))
+    })
+}
+
 /// Masks the path segments at the start of `text` (each after a separator), writing to `out`.
 /// Returns the bytes consumed.
 fn mask_segments(text: &str, out: &mut String) -> usize {
+    mask_segments_in(text, out, false)
+}
+
+/// [`mask_segments`]; `windows`: the path is in the Windows folder, where Windows' own folders
+/// ([`WINDOWS_KNOWN`]) and program files ([`windows_module`]) stay too.
+fn mask_segments_in(text: &str, out: &mut String, windows: bool) -> usize {
     let mut i = 0;
     while let Some(sep) = text[i..].chars().next().filter(|c| matches!(c, '\\' | '/')) {
         out.push(sep);
         i += 1;
         let (name, len) = segment(&text[i..]);
-        if known(name) {
+        let windows_own = windows
+            && (windows_module(name) || WINDOWS_KNOWN.iter().any(|k| k.eq_ignore_ascii_case(name)));
+        if known(name) || windows_own {
             out.push_str(name);
         } else {
             out.push_str(&masked(name));
@@ -348,8 +394,9 @@ fn mask_below(text: &str, root: &str) -> String {
 }
 
 /// Masks the names below every drive root that starts a path (`D:\`, `d:/`, after `\\?\` too),
-/// as [`mask_below`] does below the profile. `C:\` alone stays, and so does what is in the
-/// Windows folder: Windows' own files, never personal, and the module a crash line names.
+/// as [`mask_below`] does below the profile. `C:\` alone stays. In the Windows folder Windows'
+/// own folders and program files stay too (the module a crash line names), but not other names:
+/// a path that doesn't exist can end up there (a relative one taken from System32, #1409).
 fn mask_drives(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -358,9 +405,8 @@ fn mask_drives(text: &str) -> String {
         if drive_at(rest) && drive_can_start(&out) {
             out.push_str(&rest[..2]);
             i += 2;
-            if !segment(&rest[3..]).0.eq_ignore_ascii_case("Windows") {
-                i += mask_segments(&rest[2..], &mut out);
-            }
+            let windows = segment(&rest[3..]).0.eq_ignore_ascii_case("Windows");
+            i += mask_segments_in(&rest[2..], &mut out, windows);
             continue;
         }
         let c = rest.chars().next().unwrap_or_default();
@@ -617,6 +663,23 @@ mod tests {
             ),
             r"crashed at c:\windows\System32\ntdll.dll+0x1A2B"
         );
+        // Other names in the Windows folder don't: a relative path taken from System32 (#1409).
+        assert_eq!(
+            scrub(
+                r"shell window for C:\Windows\system32\2025\private: not found",
+                &who,
+                true
+            ),
+            r"shell window for C:\Windows\system32\***\***: not found"
+        );
+        assert_eq!(
+            scrub(
+                r"C:\Windows\WinSxS\amd64_x_31bf\comctl32.dll, C:\Windows\Fonts\Mine.ttf",
+                &who,
+                true
+            ),
+            r"C:\Windows\WinSxS\***\comctl32.dll, C:\Windows\Fonts\***.ttf"
+        );
         // Two paths in a line: the second is masked too, not taken as part of the first.
         assert_eq!(
             scrub(r"copied D:\a\x.txt to E:\b\y.txt", &who, true),
@@ -683,6 +746,16 @@ mod tests {
             r"\\.\pipe\arke.1.x"
         );
         assert_eq!(scrub(r"\\?\C:\x", &who, false), r"\\?\C:\x");
+    }
+
+    /// One name at a time: well-known folders and Arke's files stay, the rest is hidden.
+    #[test]
+    fn masks_a_single_name() {
+        assert_eq!(mask_name("Programs"), "Programs");
+        assert_eq!(mask_name("arke.exe"), "arke.exe");
+        assert_eq!(mask_name("My Tools"), HIDDEN);
+        assert_eq!(mask_name("arke-0.13.0.exe"), "***.exe");
+        assert_eq!(mask_name(""), "");
     }
 
     #[test]

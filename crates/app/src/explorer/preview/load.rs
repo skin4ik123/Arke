@@ -477,7 +477,7 @@ fn photo_data(photo: arke_core::thumbs::Photo) -> PreviewData {
 pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
     !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && entry.extension() != "svg"
-        && !arke_core::filetype::can_shell_image_thumbnail(entry)
+        && !arke_core::filetype::is_shell_image_extension(entry.extension())
         && arke_core::filetype::design_file(entry.extension()).is_none()
 }
 
@@ -530,6 +530,43 @@ fn previewed_archive(name: &str) -> Option<arke_core::archive::ArchiveKind> {
     archive_kind(name).filter(|k| *k != arke_core::archive::ArchiveKind::Gz)
 }
 
+/// The listing of the archive at `path`, for [`load`].
+fn load_archive(
+    fs: &dyn Fs,
+    shell: &dyn Shell,
+    path: &Path,
+    entry: &Entry,
+    archive: arke_core::archive::ArchiveKind,
+) -> PreviewData {
+    let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
+    let remote = arke_core::remote::is_remote(path);
+    if archive.needs_path() || entry.name.ends_with(".001") {
+        // RAR and compressed tars are read by Windows' libarchive, which opens the file (and any
+        // further volumes) itself rather than through `Fs`, and a split set (`x.7z.001`) is
+        // several files, so neither can be read from a server.
+        if remote {
+            return PreviewData::Nothing;
+        }
+        return archive_preview(arke_core::archive::list_path(
+            archive,
+            path,
+            ARCHIVE_ITEMS,
+            &decode,
+        ));
+    }
+    let Ok(reader) = fs.open(path) else {
+        return PreviewData::Nothing;
+    };
+    let listing = arke_core::archive::list(archive, reader, ARCHIVE_ITEMS, &decode);
+    // A zip that spans disks isn't readable from this one file: read it from the disk.
+    archive_preview(match listing {
+        Err(arke_core::archive::ArchiveError::NotZip { .. }) if !remote => {
+            arke_core::archive::list_path(archive, path, ARCHIVE_ITEMS, &decode)
+        }
+        listing => listing,
+    })
+}
+
 /// Read and decode on a background thread.
 pub(super) fn load(
     fs: &dyn Fs,
@@ -551,33 +588,7 @@ pub(super) fn load(
         return load_office(fs, path, size, office, 0);
     }
     if let Some(archive) = previewed_archive(&entry.name) {
-        let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
-        let remote = arke_core::remote::is_remote(path);
-        if archive.needs_path() || entry.name.ends_with(".001") {
-            // RAR and compressed tars are read by Windows' libarchive, which opens the file (and
-            // any further volumes) itself rather than through `Fs`, and a split set (`x.7z.001`)
-            // is several files, so neither can be read from a server.
-            if remote {
-                return PreviewData::Nothing;
-            }
-            return archive_preview(arke_core::archive::list_path(
-                archive,
-                path,
-                ARCHIVE_ITEMS,
-                &decode,
-            ));
-        }
-        let Ok(reader) = fs.open(path) else {
-            return PreviewData::Nothing;
-        };
-        let listing = arke_core::archive::list(archive, reader, ARCHIVE_ITEMS, &decode);
-        // A zip that spans disks isn't readable from this one file: read it from the disk.
-        return archive_preview(match listing {
-            Err(arke_core::archive::ArchiveError::NotZip { .. }) if !remote => {
-                arke_core::archive::list_path(archive, path, ARCHIVE_ITEMS, &decode)
-            }
-            listing => listing,
-        });
+        return load_archive(fs, shell, path, entry, archive);
     }
     // A plain gzip file: `.tar.gz` was listed above as an archive.
     if entry.extension() == "gz" {
@@ -600,9 +611,9 @@ pub(super) fn load(
     }
     match kind {
         FileKind::Image if entry.extension() == "svg" => load_svg(fs, svg, path, size),
-        // A picture Arke has no decoder for (HEIC): the picture Windows' provider for it makes, at
-        // the preview's size, in the thumbnail host. It has no pixel size of its own to show
-        // ([`shows_pixel_size`]); with no provider there is none and the preview is empty.
+        // A picture Arke has no decoder for (HEIC): the picture Windows' provider for it makes
+        // (#1392), at the preview's size, in the thumbnail host. It has no pixel size of its own to
+        // show ([`shows_pixel_size`]); with no provider there is none and the preview is empty.
         FileKind::Image if arke_core::filetype::can_shell_image_thumbnail(entry) => shell
             .video_thumbnail(path, IMAGE_SIDE)
             .ok()
@@ -631,7 +642,13 @@ pub(super) fn load(
             // Detect the encoding (legacy code pages like Big5 go to the system decoder); skip
             // binary-looking files.
             let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
-            let Some((text, encoding)) = decode_text(&bytes, &decode) else {
+            let decoded = decode_text(&bytes, &decode);
+            note_decoding(
+                path,
+                &bytes,
+                decoded.as_ref().map(|(_, encoding)| *encoding),
+            );
+            let Some((text, encoding)) = decoded else {
                 return PreviewData::Nothing;
             };
             if is_markdown(path) {
@@ -660,6 +677,47 @@ pub(super) fn load(
             })
         }
         _ => PreviewData::Nothing,
+    }
+}
+
+/// Cases of [`note_decoding`] already logged in this run.
+static DECODINGS_LOGGED: arke_core::once::Seen = arke_core::once::Seen::new();
+
+/// The case and the log line for how a text preview was decoded, when it is worth a line: the
+/// encoding isn't UTF-8 (which way it was found, or that the system's decoder was the fallback),
+/// or no text came out of the file. `None` for UTF-8, the usual case.
+fn decoding_note(
+    path: &Path,
+    bytes: &[u8],
+    found: Option<arke_core::text::TextEncoding>,
+) -> Option<(String, String)> {
+    use arke_core::text::{TextEncoding, decode_route};
+    match found {
+        Some(TextEncoding::Utf8) => None,
+        Some(encoding) => {
+            let (label, route) = (encoding.label(), decode_route(bytes, encoding));
+            Some((
+                format!("{label}: {route}"),
+                format!("preview: {} decoded as {label} ({route})", path.display()),
+            ))
+        }
+        None => Some((
+            "undecodable".to_owned(),
+            format!(
+                "preview: {} not decoded as text (it looks binary); no text shown",
+                path.display()
+            ),
+        )),
+    }
+}
+
+/// Logs how a text or Markdown preview was decoded ([`decoding_note`]), once per run for each
+/// case: previews come as fast as the selection moves.
+fn note_decoding(path: &Path, bytes: &[u8], found: Option<arke_core::text::TextEncoding>) {
+    if let Some((case, line)) = decoding_note(path, bytes, found)
+        && DECODINGS_LOGGED.first(&case)
+    {
+        log::info!("{line}");
     }
 }
 
@@ -1385,6 +1443,20 @@ mod svg_guard_tests {
         ));
         assert!(!ok(b"<svg><svg:feImage href=\"x.png\"/></svg>"));
         assert!(ok(b"<svg><imageset/><s:images href=\"x\"/></svg>"));
+    }
+
+    #[test]
+    fn only_odd_decodings_are_noted() {
+        use arke_core::text::TextEncoding;
+        let path = std::path::Path::new(r"C:\a\b.txt");
+        assert!(super::decoding_note(path, b"abc", Some(TextEncoding::Utf8)).is_none());
+        let (case, line) =
+            super::decoding_note(path, &[b'a', 0xA4, 0xA4], Some(TextEncoding::Legacy)).unwrap();
+        assert_eq!(case, "ANSI: fallback: system code page decoder");
+        assert!(line.contains("decoded as ANSI"));
+        assert!(line.contains(r"C:\a\b.txt"));
+        let (case, _) = super::decoding_note(path, &[0, 1, 2], None).unwrap();
+        assert_eq!(case, "undecodable");
     }
 
     #[test]

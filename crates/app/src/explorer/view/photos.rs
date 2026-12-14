@@ -30,7 +30,7 @@ use super::super::layout;
 use super::super::photos::Laid;
 use super::super::photos::dates::{Period, Timeline, short_month};
 use super::super::{DropPlace, Explorer, Look};
-use super::cells::{RenamePlace, copy_flash, kind_icon, name_cell};
+use super::cells::{RenamePlace, copy_flash, entry_icon, name_cell};
 use super::list::{flash_at, sideways_is_not_down};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -359,7 +359,7 @@ impl Explorer {
                 .into_any_element(),
             (None, Some(image)) => icon_body(img(Arc::clone(image)).size(icon).into_any_element()),
             (None, None) if pictured => div().into_any_element(),
-            (None, None) => icon_body(kind_icon(file_kind(entry), icon)),
+            (None, None) => icon_body(entry_icon(entry, icon)),
         };
         let name = self.shown_name_of(entry);
         // A picture's name shows when hovered (or always while it is renamed); anything else's
@@ -736,7 +736,10 @@ fn is_picture(image: &RenderImage, icon: Pixels, scale: f32) -> bool {
     let size = image.size(0);
     let icon_px = crate::media::icon_source_px(f32::from(icon), scale);
     let pixels = |v: i32| u32::try_from(v).unwrap_or(0);
-    pixels(size.width.0) > icon_px || pixels(size.height.0) > icon_px
+    // A photo's preview standing in for its thumbnail is one however small it is.
+    pixels(size.width.0) > icon_px
+        || pixels(size.height.0) > icon_px
+        || crate::media::is_preview(image)
 }
 
 /// An icon in the middle of its tile.

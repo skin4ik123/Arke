@@ -1239,6 +1239,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn requests_parse() {
         assert_eq!(
             parse(br#"{"v":1,"cmd":"state","extra":[1,2]}"#),
@@ -1287,6 +1288,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn every_error_code() {
         for request in [
             "not json",
@@ -1330,6 +1332,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn open_queues_the_folder_and_what_to_select() {
         let (value, action) = reply(
             r#"{"v":1,"cmd":"open","path":"C:\\work","new_tab":true,"select":["a.txt"]}"#,

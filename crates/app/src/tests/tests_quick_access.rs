@@ -79,7 +79,9 @@ fn pins_from_windows_become_favorites(cx: &mut TestAppContext) {
     refresh(cx, &shell);
     settle(cx, |st| st.quick_access_seen.is_some());
     let st = current(cx);
-    assert!(st.tiles(&[]).contains(&p("a")));
+    // Into the list under the tiles (#486).
+    assert_eq!(st.pinned, vec![p("a")]);
+    assert!(!st.tiles(&[]).contains(&p("a")));
     assert_eq!(st.quick_access_seen, Some(vec![p("a")]));
 }
 
@@ -107,5 +109,5 @@ fn reads_are_not_repeated_within_the_pause(cx: &mut TestAppContext) {
     refresh(cx, &shell);
     std::thread::sleep(Duration::from_millis(200));
     cx.run_until_parked();
-    assert!(!current(cx).tiles(&[]).contains(&p("b")), "too soon");
+    assert!(!current(cx).is_pinned(&p("b"), &[]), "too soon");
 }

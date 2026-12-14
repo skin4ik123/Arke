@@ -48,7 +48,7 @@ use super::drop_policy::{
     Folders, Highlight, Insert, Keys, Label, Offers, Op, Payload, Source, SpringAction, Target,
     Transfer, Zone,
 };
-use super::{Explorer, kind_icon, spawn_thread};
+use super::{Explorer, spawn_thread, typed_icon};
 
 mod hold;
 mod writable;
@@ -429,6 +429,8 @@ pub(crate) struct DragPreview {
     label: SharedString,
     count: usize,
     kind: FileKind,
+    /// The first item's extension, in lowercase, for its icon.
+    ext: String,
     /// Offset of the press from the row's top-left. GPUI draws the drag view at cursor minus this
     /// offset, so without compensating, grabbing a wide row in the middle puts the card far away.
     grab: gpui::Point<gpui::Pixels>,
@@ -688,10 +690,15 @@ impl DragPreview {
                 .map_or_default(|n| n.to_string_lossy().into_owned()),
             many => tn!("dnd.items", many.len()).into_owned(),
         };
+        let ext = paths
+            .first()
+            .and_then(|path| path.extension())
+            .map_or_default(|ext| ext.to_string_lossy().to_lowercase());
         Self {
             label: label.into(),
             count: paths.len(),
             kind,
+            ext,
             grab: gpui::Point::default(),
         }
     }
@@ -931,14 +938,11 @@ impl Render for DragPreview {
                     .flex()
                     .items_center()
                     .gap(theme::s_8())
-                    .child(kind_icon(
-                        if self.count > 1 {
-                            FileKind::Other
-                        } else {
-                            self.kind
-                        },
-                        theme::icon(),
-                    ))
+                    .child(if self.count > 1 {
+                        typed_icon(FileKind::Other, "", theme::icon())
+                    } else {
+                        typed_icon(self.kind, &self.ext, theme::icon())
+                    })
                     .child(self.label.clone()),
             )
             .child(action)
@@ -951,13 +955,16 @@ impl Render for DragPreview {
 }
 
 /// Volume or share root: the first path component, lowercased. Each server and each phone is a
-/// volume of its own (its origin).
+/// volume of its own (its origin). Without drive letters, the mount point the path is on.
 pub(crate) fn volume(path: &Path) -> Option<String> {
     if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
         return Some(url.origin());
     }
     match path.components().next()? {
         Component::Prefix(p) => Some(p.as_os_str().to_string_lossy().to_ascii_lowercase()),
+        #[cfg(not(windows))]
+        Component::RootDir => crate::platform::sys::mount_point_of(path)
+            .map(|point| point.to_string_lossy().into_owned()),
         _ => None,
     }
 }
@@ -2571,6 +2578,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_volume_is_a_drive_a_share_or_a_server() {
         assert_eq!(volume(Path::new(r"C:\a\x.txt")).as_deref(), Some("c:"));
         assert_eq!(
@@ -2590,6 +2598,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn items_on_several_volumes_have_none_in_common() {
         let one = [PathBuf::from(r"C:\a\x"), PathBuf::from(r"c:\b\y")];
         assert_eq!(common_volume(&one).as_deref(), Some("c:"));
@@ -2598,7 +2607,28 @@ mod tests {
         assert_eq!(common_volume(&[]), None);
     }
 
+    /// Without drive letters a volume is the mount point: folders on one file system share it, so
+    /// a drag between them moves, and `/proc` is a file system of its own on every Linux.
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_volume_is_the_mount_point_on_linux() {
+        assert_eq!(
+            volume(Path::new("/proc/self/status")).as_deref(),
+            Some("/proc")
+        );
+        let one = [PathBuf::from("/proc/self"), PathBuf::from("/proc/1")];
+        assert_eq!(common_volume(&one).as_deref(), Some("/proc"));
+        assert!(volume(Path::new("/etc")).is_some());
+        assert_ne!(volume(Path::new("/etc")), volume(Path::new("/proc")));
+        assert_eq!(volume(Path::new("relative/name")), None);
+        assert_eq!(
+            volume(Path::new("sftp://u@h/a/x.txt")),
+            volume(Path::new("sftp://u@h/b"))
+        );
+    }
+
+    #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn the_kind_of_a_folder_comes_from_its_path() {
         assert_eq!(dest_kind(Path::new(r"C:\a")), DestKind::Local);
         assert_eq!(dest_kind(Path::new(r"\\nas\share\a")), DestKind::Unc);
@@ -2610,6 +2640,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn programs_scripts_and_shortcuts_open_dropped_files() {
         for name in [
             "app.exe",
@@ -2653,17 +2684,19 @@ mod tests {
 
     #[test]
     fn a_useless_drop_is_into_the_same_folder_or_into_itself() {
-        let src = [PathBuf::from(r"C:\d\a.txt")];
-        assert!(!useful_drop(&src, Path::new(r"C:\d")));
-        assert!(useful_drop(&src, Path::new(r"C:\d\target")));
-        let folder = [PathBuf::from(r"C:\d\target")];
-        assert!(!useful_drop(&folder, Path::new(r"C:\d\target\sub")));
-        assert!(!useful_drop(&[], Path::new(r"C:\e")));
+        let d = Path::new("d");
+        let target = d.join("target");
+        let src = [d.join("a.txt")];
+        assert!(!useful_drop(&src, d));
+        assert!(useful_drop(&src, &target));
+        let folder = [target.clone()];
+        assert!(!useful_drop(&folder, &target.join("sub")));
+        assert!(!useful_drop(&[], Path::new("e")));
         // Where they are already, a copy or shortcuts still do something (#667).
-        assert!(already_in(&src, Path::new(r"C:\d")));
-        assert!(!already_in(&src, Path::new(r"C:\d\target")));
-        assert!(!already_in(&folder, Path::new(r"C:\d\target\sub")));
-        assert!(!already_in(&[], Path::new(r"C:\e")));
+        assert!(already_in(&src, d));
+        assert!(!already_in(&src, &target));
+        assert!(!already_in(&folder, &target.join("sub")));
+        assert!(!already_in(&[], Path::new("e")));
     }
 
     #[test]

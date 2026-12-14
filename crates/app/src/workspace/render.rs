@@ -348,6 +348,8 @@ impl Render for Workspace {
                     }),
             )
             .children(crate::frame_probe::marker())
+            // Over everything else: the edges that resize the window where the system doesn't.
+            .children(crate::chrome::resize_frame(window))
             // Last, so it is what a screen reader finds at the window's bottom edge.
             .children(self.render_status_line(cx))
     }
@@ -533,10 +535,6 @@ impl Workspace {
         )
     }
 
-    /// The tabs on top: in a row of their own under the title row, with "+", the drag area, the
-    /// Workspaces button and the tab layout button; or (`in_title`) just the tabs, for the title
-    /// row that has the rest (`title_bar.rs`), where they shrink further before the "All tabs"
-    /// list takes over from the scroll buttons.
     /// Tab `ix` on the strip, at its width (`in_title`: in the title bar); `growing` (0 to 1): just
     /// opened, it grows out of nothing to that width as it fades in.
     fn strip_tab(
@@ -583,6 +581,10 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The tabs on top: in a row of their own under the title row, with "+", the drag area, the
+    /// Workspaces button and the tab layout button; or (`in_title`) just the tabs, for the title
+    /// row that has the rest (`title_bar.rs`), where they shrink further before the "All tabs"
+    /// list takes over from the scroll buttons.
     pub(super) fn render_tab_strip(
         &self,
         in_title: bool,
@@ -673,6 +675,8 @@ impl Workspace {
             )
             .when(edges.overflow && !in_title, |d| {
                 d.child(Self::strip_scroll_button(true, edges.forward, cx))
+                    // Every tab, to pick one without scrolling to it: as in the title bar.
+                    .child(Self::all_tabs_list(tabstrip::TitleFold::KEPT, cx))
             })
             // After the tabs, so it reads their layout of this frame.
             .when(in_title, |d| d.child(self.strip_watch(edges)))

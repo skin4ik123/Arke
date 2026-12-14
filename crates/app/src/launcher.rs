@@ -682,7 +682,7 @@ impl Launcher {
             rows.push(Row::Item {
                 title: app.name.clone().into(),
                 detail: None,
-                picture: picture_of(catalog, &target, Icon::FtApp),
+                picture: picture_of(catalog, &target, Icon::Window),
                 highlights: Vec::new(),
                 action: Action::Open(target),
             });
@@ -773,7 +773,7 @@ impl Launcher {
                 Row::Item {
                     title: app.name.clone().into(),
                     detail: None,
-                    picture: picture_of(catalog, &target, Icon::FtApp),
+                    picture: picture_of(catalog, &target, Icon::Window),
                     highlights: m.highlights,
                     action: Action::Open(target),
                 }
@@ -842,7 +842,7 @@ impl Launcher {
             return Some(Row::Item {
                 title: app.name.clone().into(),
                 detail: None,
-                picture: picture_of(catalog, target, Icon::FtApp),
+                picture: picture_of(catalog, target, Icon::Window),
                 highlights: Vec::new(),
                 action: Action::Open(target.to_owned()),
             });
@@ -1153,6 +1153,7 @@ impl Launcher {
                 launched_unix_ms: 0,
                 page: None,
                 new_window: false,
+                from_handler: false,
             };
             crate::open_request::handle_open(cx, &services, open, std::time::Instant::now());
         });
@@ -1569,7 +1570,7 @@ impl Launcher {
         let tiles: Vec<(String, String, Picture)> = picked
             .into_iter()
             .map(|(name, target)| {
-                let picture = picture_of(catalog, &target, Icon::FtApp);
+                let picture = picture_of(catalog, &target, Icon::Window);
                 (name, target, picture)
             })
             .collect();

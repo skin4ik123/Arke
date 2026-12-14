@@ -1,10 +1,11 @@
 //! Marquee selection: drag from empty list space (below or right of the rows, gaps in the grid) to
 //! select everything inside the box, in a folder's list or in search results. Ctrl adds to the
 //! selection; dragging past the edge auto-scrolls.
-//! Pressing on an item still starts a file drag, like Explorer. In the Details view and the column
-//! view's current column the blank space of a row that isn't selected counts as empty space, as in
-//! File Explorer (#917): only its icon and the text of its cells drag the item. A selected row
-//! drags from anywhere on it (#973).
+//! Pressing on an item still starts a file drag, like Explorer. In the Details view, the column
+//! view's current column and the List view the blank space of a row that isn't selected counts as
+//! empty space, as in File Explorer (#917): only its icon and the text of its cells drag the item.
+//! A selected row drags from anywhere on it (#973). The List view scrolls sideways, so a box
+//! dragged past its left or right edge scrolls it that way.
 //!
 //! The start point is kept in content coordinates (window minus scroll) so the box grows while
 //! scrolling. Drag events are registered with the window during paint so they arrive outside the
@@ -174,7 +175,8 @@ impl Explorer {
     ) -> bool {
         let columns = self.columns_active();
         let details = self.view_mode == ViewMode::Details && !self.search.mode;
-        if on_name || !(columns || details) {
+        let flow = self.list_flow.laid().filter(|_| self.flow_active());
+        if on_name || !(columns || details || flow.is_some()) {
             return false;
         }
         let Some(view) = self.view() else {
@@ -184,12 +186,17 @@ impl Explorer {
             return false;
         };
         // Rows start after the list's left inset, moved by its sideways scroll; their content
-        // after the row's padding, which is blank.
-        let x = position.x
-            - self.marquee_origin().x
-            - theme::list_inset()
-            - self.scroll_offset().x
-            - layout::row_pad_l();
+        // after the row's padding, which is blank. In the List view each column's rows start
+        // their own cell; the gap between two columns is blank.
+        let in_list = position.x - self.marquee_origin().x - self.scroll_offset().x;
+        let row_x = match flow {
+            Some(flow) => match flow.in_cell(in_list) {
+                Some(x) => x,
+                None => return true,
+            },
+            None => in_list - theme::list_inset(),
+        };
+        let x = row_x - layout::row_pad_l();
         if x < px(0.) {
             return true;
         }
@@ -216,7 +223,7 @@ impl Explorer {
             if x < start {
                 return true;
             }
-            let width = crate::prefs::width(col);
+            let width = self.col_width(col);
             if x < start + width {
                 let text = self.cell_text_width(col, entry, &text_w).min(width);
                 let at = x - start;
@@ -244,6 +251,7 @@ impl Explorer {
         let handle = self.marquee_list().0.borrow().base_handle.clone();
         let offset = handle.offset();
         let view = self.list_bounds.get();
+        let sideways = self.flow_active();
         let Some(marquee) = self.marquee.as_mut() else {
             return;
         };
@@ -254,18 +262,30 @@ impl Explorer {
             return;
         }
         marquee.dragging = true;
-        // Dragged outside the list: scroll that way.
-        let over = if position.y > view.bottom() {
-            position.y - view.bottom()
-        } else if position.y < view.top() {
-            position.y - view.top()
+        // Dragged outside the list: scroll that way (sideways in the List view, which scrolls
+        // only that way).
+        let (at, start, end) = if sideways {
+            (position.x, view.left(), view.right())
+        } else {
+            (position.y, view.top(), view.bottom())
+        };
+        let over = if at > end {
+            at - end
+        } else if at < start {
+            at - start
         } else {
             px(0.)
         };
         if over != px(0.) {
-            let max = handle.max_offset().y;
-            let y = (offset.y - over * EDGE_SCROLL).min(px(0.)).max(-max);
-            handle.set_offset(point(offset.x, y));
+            if sideways {
+                let max = handle.max_offset().x;
+                let x = (offset.x - over * EDGE_SCROLL).min(px(0.)).max(-max);
+                handle.set_offset(point(x, offset.y));
+            } else {
+                let max = handle.max_offset().y;
+                let y = (offset.y - over * EDGE_SCROLL).min(px(0.)).max(-max);
+                handle.set_offset(point(offset.x, y));
+            }
         }
         self.apply_marquee();
         cx.notify();
@@ -311,6 +331,8 @@ impl Explorer {
         let len = view.len();
         let hits = if self.photos_active() {
             self.photo_marquee(area)
+        } else if self.flow_active() {
+            self.flow_marquee(area, len)
         } else if self.view_mode == ViewMode::Icons {
             self.marquee_tiles(area, len)
         } else {
@@ -338,8 +360,19 @@ impl Explorer {
         let top = theme::s_4();
         let left = self.measured.grid_left;
         let tile = self.tile();
-        let col = |x: Pixels| ((x - left) / tile.w).floor();
-        let (c0, c1) = (col(x0).max(0.), col(x1).min((cols - 1) as f32));
+        let pitch = tile.w + self.measured.grid_gap;
+        // The column a point is over or after; a box starting in the space after a tile reaches
+        // the next one, and one ending there reaches back only to that tile.
+        let col = |x: Pixels| ((x - left) / pitch).floor();
+        let first = |x: Pixels| {
+            let c = col(x);
+            if x - left - pitch * c >= tile.w {
+                c + 1.
+            } else {
+                c
+            }
+        };
+        let (c0, c1) = (first(x0).max(0.), col(x1).min((cols - 1) as f32));
         let mut hits: Vec<usize> = Vec::new();
         // Grouped grid works per cell: find the cell rows that overlap the box.
         if let Some(groups) = self.grid_groups() {
@@ -373,14 +406,20 @@ impl Explorer {
         hits
     }
 
-    /// The pitch the icon grid's list really draws its items at: the height it laid out (whole
-    /// device pixels, so at 125% or 150% not what the tile sizes add up to) over its item count.
+    /// The height of a row as the list shown really draws it ([`Self::laid_out_item_height`]):
+    /// what turns a place in the list into a row, and back.
+    pub(super) fn laid_out_row_height(&self) -> Pixels {
+        self.laid_out_item_height(self.row_height())
+    }
+
+    /// The pitch the list shown really draws its items at: the height it laid out (whole device
+    /// pixels, so at 125% or 150% not what the row or tile sizes add up to) over its item count.
     /// A computed height drifts from it by a fraction a row, a row and more far down a long folder
-    /// (#1270). `fallback` is used before the first layout.
+    /// (#1270, #1449). `fallback` is used before the first layout.
     fn laid_out_item_height(&self, fallback: Pixels) -> Pixels {
-        let items = self.measured.grid_items;
+        let items = self.measured.laid_items;
         let contents = self
-            .scroll
+            .marquee_list()
             .0
             .borrow()
             .last_item_size
@@ -399,7 +438,7 @@ impl Explorer {
         len: usize,
         item: impl Fn(usize) -> Option<usize>,
     ) -> Vec<usize> {
-        let height = self.row_height();
+        let height = self.laid_out_row_height();
         let (r0, r1) = (
             (area.top() / height).floor().max(0.),
             (area.bottom() / height).floor(),

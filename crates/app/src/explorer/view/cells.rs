@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::Entry;
+use arke_core::file_look::Look;
 use arke_core::filetype::{FileKind, file_kind};
-use arke_core::format::format_size;
+use arke_core::format::format_size_column;
 use arke_core::path::NameError;
 use arke_core::win11_icons::Art;
 use gpui::{
@@ -33,9 +34,11 @@ fn rename_balloon_w() -> gpui::Pixels {
 /// Display name: with extensions hidden, files show only the stem (folders and dot-names
 /// unchanged).
 /// Name as displayed: the file name only (nested tree rows are named by their relative path),
-/// without the extension unless `show_ext`.
+/// without the extension unless `show_ext`. Shortcuts never show theirs, as in File Explorer
+/// (#889).
 pub(crate) fn shown_name(entry: &Entry, show_ext: bool) -> SharedString {
     let name = arke_core::tree::leaf(&entry.name);
+    let show_ext = show_ext && !arke_core::filetype::never_shows_extension(entry);
     if show_ext || entry.is_dir_like() {
         return SharedString::from(name.to_owned());
     }
@@ -575,6 +578,58 @@ pub(super) fn video_badge(
     )
 }
 
+/// The default app's badge on Arke's own type icons (#280): its side as a share of the icon's,
+/// the corner the icons' letters keep clear of.
+const APP_BADGE_SHARE: f32 = 0.42;
+/// Icons drawn smaller than this (at 100% interface scale) get no badge: in a list it would hide
+/// the picture, which says there what the file is.
+const APP_BADGE_MIN_ICON: f32 = 32.;
+/// The badge's largest side up to large icons (at 100% interface scale): their icons grew from 64
+/// to 80 (#1301) and the badge stayed as it was. Extra large icons keep their share.
+const APP_BADGE_LARGE_MAX: f32 = 32.;
+
+/// How big the default app's badge is on a type icon drawn `icon` wide (#280); `None` for an
+/// icon too small to carry one. Sizes: [`APP_BADGE_SHARE`], [`APP_BADGE_MIN_ICON`],
+/// [`APP_BADGE_LARGE_MAX`].
+pub(crate) fn app_badge_side(icon: Pixels) -> Option<Pixels> {
+    (icon >= theme::scaled_px(APP_BADGE_MIN_ICON)).then(|| {
+        let side = icon * APP_BADGE_SHARE;
+        if icon <= theme::scaled_px(f32::from(theme::TILE_LARGE.icon)) {
+            side.min(theme::scaled_px(APP_BADGE_LARGE_MAX))
+        } else {
+            side
+        }
+    })
+}
+
+/// `visual`, an item's icon `icon` wide, with the icon of the app that opens it (`badge`, see
+/// [`crate::media::MediaKey::app_badge`]) in its bottom-right corner, as File Explorer's type
+/// icons carry the app's (#280). `visual` as it is without a badge.
+pub(crate) fn with_app_badge(
+    visual: AnyElement,
+    badge: Option<Arc<RenderImage>>,
+    icon: Pixels,
+) -> AnyElement {
+    let (Some(badge), Some(side)) = (badge, app_badge_side(icon)) else {
+        return visual;
+    };
+    div()
+        .relative()
+        .size(icon)
+        .flex_none()
+        .child(visual)
+        .child(
+            div()
+                .debug_selector(|| "app-badge".to_owned())
+                .absolute()
+                .right_0()
+                .bottom_0()
+                .size(side)
+                .child(img(badge).size(side).object_fit(ObjectFit::Contain)),
+        )
+        .into_any_element()
+}
+
 /// Whether `dir` is a server whose items are its shares (see [`listed_visual`]).
 pub(crate) fn lists_shares(dir: Option<&Path>) -> bool {
     dir.and_then(arke_core::net::share_server).is_some()
@@ -602,9 +657,11 @@ fn plain_visual(
     if let Some(image) = image {
         // System icons are squares asked for at the size they are drawn at (the icon size on a
         // display scaled by `scale`) and keep icon size; thumbnails are decoded bigger and fill
-        // the image area.
+        // the image area, and so does a photo's preview standing in for one, however small.
         let frame = image.size(0);
-        let size = if is_system_icon_image(frame.width.0, frame.height.0, icon_size, scale) {
+        let size = if is_system_icon_image(frame.width.0, frame.height.0, icon_size, scale)
+            && !crate::media::is_preview(&image)
+        {
             icon_size
         } else {
             image_size
@@ -616,7 +673,7 @@ fn plain_visual(
             .object_fit(ObjectFit::Contain)
             .into_any_element();
     }
-    kind_icon(file_kind(entry), icon_size)
+    entry_icon(entry, icon_size)
 }
 
 /// A folder holding pictures in the icons view (#324): the large folder icon with its pictures,
@@ -693,59 +750,39 @@ thread_local! {
     static WIN11_ART: std::cell::RefCell<ArtMade> = std::cell::RefCell::default();
 }
 
-/// Kind icon: a folder is Windows 11's, a text file and one of no kind Prostor knows its
-/// document ([`win11_art`]); other files are white paper, outline and a colored glyph.
+/// A kind's icon: a folder is Windows 11's, a text file and one of no kind Prostor knows its
+/// document ([`win11_art`]); other files a picture of their kind (`crate::file_icons`). Where the
+/// file is known, [`entry_icon`] or [`typed_icon`] tell more.
 pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
-    let layer = |icon: Icon, color: gpui::Rgba| {
-        svg()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size(size)
-            .path(icon.path())
-            .text_color(color)
-    };
-    let base = div().relative().size(size).flex_none();
-    let small = size <= small_icon();
     match kind {
-        FileKind::Folder => return win11_folder(size).into_any_element(),
-        FileKind::Text => return win11_art(Art::TextPage, size).into_any_element(),
-        FileKind::Other => return win11_art(Art::Page, size).into_any_element(),
-        _ => {}
+        FileKind::Folder => win11_folder(size).into_any_element(),
+        FileKind::Text => win11_art(Art::TextPage, size).into_any_element(),
+        FileKind::Other => win11_art(Art::Page, size).into_any_element(),
+        _ => crate::file_icons::icon(Look::of(kind, ""), size),
     }
-    let glyph = theme::file_glyph(kind);
-    // Small icons: tint the paper with the kind color and enlarge the glyph around its center,
-    // staying within the paper.
-    let (fill, line) = match glyph {
-        Some((_, color)) if small => theme::small_page_colors(color),
-        _ => theme::page_colors(),
-    };
-    base.child(layer(Icon::PageFill, fill))
-        .child(layer(Icon::PageLine, line))
-        .children(glyph.map(|(icon, color)| {
-            if !small {
-                return layer(icon, color);
-            }
-            // The glyph is centered at roughly (8, 9.8) on the 16-unit canvas; scale by GLYPH_ZOOM
-            // around that center.
-            let big = size * GLYPH_ZOOM;
-            svg()
-                .absolute()
-                .left(size * (-(GLYPH_ZOOM - 1.) * 0.5))
-                .top(size * (-(GLYPH_ZOOM - 1.) * (9.8 / 16.)))
-                .size(big)
-                .path(icon.path())
-                .text_color(color)
-        }))
-        .into_any_element()
 }
 
-/// Icons at or below this size count as small (list, Ctrl+T, menus)
-fn small_icon() -> gpui::Pixels {
-    crate::theme::scaled_px(20.)
+/// The icon of a file of `kind` with the lowercase extension `ext`, which tells formats sharing a
+/// kind apart ([`Look`]); a folder's for a folder.
+pub(crate) fn typed_icon(kind: FileKind, ext: &str, size: Pixels) -> AnyElement {
+    if matches!(kind, FileKind::Folder | FileKind::Text | FileKind::Other) {
+        return kind_icon(kind, size);
+    }
+    crate::file_icons::icon(Look::of(kind, ext), size)
 }
-/// Glyph scale for small icons
-const GLYPH_ZOOM: f32 = 1.25;
+
+/// [`typed_icon`] for an item of a listing.
+pub(crate) fn entry_icon(entry: &Entry, size: Pixels) -> AnyElement {
+    typed_icon(file_kind(entry), entry.extension(), size)
+}
+
+/// [`typed_icon`] for a file known by its path alone.
+pub(crate) fn path_icon(path: &Path, size: Pixels) -> AnyElement {
+    let ext = path
+        .extension()
+        .map_or_default(|e| e.to_string_lossy().to_lowercase());
+    typed_icon(arke_core::filetype::kind_for_extension(&ext), &ext, size)
+}
 
 /// Size column: files show their own size; folders use the background result (a dim "…" or the last
 /// value while computing).
@@ -774,13 +811,15 @@ pub(in crate::explorer) fn hit_location(base: Option<&Path>, hit: &arke_core::Se
     }
 }
 
+/// The Size column's cell, `width` wide (the folder's own column, or the app-wide one).
 pub(in crate::explorer) fn size_cell(
     entry: &Entry,
     folder: super::super::sizes::FolderSize,
+    width: gpui::Pixels,
 ) -> impl IntoElement {
     let (text, subtle) = size_text(entry, folder);
     div()
-        .w(crate::prefs::size_width())
+        .w(width)
         .flex_none()
         .flex()
         .justify_end()
@@ -800,12 +839,12 @@ pub(in crate::explorer) fn size_text(
     use super::super::sizes::FolderSize;
     if entry.is_dir_like() {
         match folder {
-            FolderSize::Known { bytes, fresh } => (format_size(bytes), !fresh),
+            FolderSize::Known { bytes, fresh } => (format_size_column(bytes), !fresh),
             FolderSize::Computing => ("…".to_owned(), true),
             FolderSize::Unknown => (String::new(), false),
         }
     } else {
-        (format_size(entry.size), false)
+        (format_size_column(entry.size), false)
     }
 }
 

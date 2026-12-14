@@ -357,6 +357,20 @@ pub fn exif_preview(head: &[u8], max_side: u32) -> Option<Thumbnail> {
     })
 }
 
+/// [`exif_preview`] at the preview's own size (less its bars, when it has any), neither shrunk nor
+/// enlarged: what can stand in, drawn bigger, for a thumbnail bigger than the preview while the
+/// photo is read whole. `None` when `head` holds no preview [`exif_preview`] would use.
+pub fn exif_preview_unscaled(head: &[u8]) -> Option<Thumbnail> {
+    let found = preview_of(head, 1)?;
+    let side = if let Some((_, _, width, height)) = found.letterboxed {
+        width.max(height)
+    } else {
+        let frame = frame_of(found.jpeg)?;
+        frame.width.max(frame.height)
+    };
+    exif_preview(head, side)
+}
+
 /// An EXIF preview [`exif_preview`] can make the thumbnail from.
 struct Preview<'a> {
     /// The preview's JPEG.
@@ -1355,6 +1369,53 @@ mod tests {
             true,
         );
         assert_eq!(exif_preview(&grey, 96), None);
+    }
+
+    /// At its own size the preview is neither shrunk nor enlarged; it is still turned upright and
+    /// cut out of its black bars, and there is none where [`exif_preview`] would use none.
+    #[test]
+    fn the_preview_at_its_own_size_is_as_big_as_it_is() {
+        let photo = solid_jpeg(400, 300, [0, 0, 255]);
+        let preview = solid_jpeg(160, 120, [255, 0, 0]);
+        let file = with_exif_preview(&photo, &preview, None, None, true);
+        let t = exif_preview_unscaled(&file).expect("the preview");
+        assert_eq!((t.width, t.height), (160, 120));
+        assert!(first_pixel_is(&t, 0), "red: {:?}", &t.rgba[..4]);
+        let turned = with_exif_preview(&photo, &preview, Some(6), None, false);
+        let t = exif_preview_unscaled(&turned).expect("turned");
+        assert_eq!((t.width, t.height), (120, 160), "upright");
+
+        let mut boxed = image::RgbImage::new(160, 120);
+        for y in 15..105 {
+            for x in 0..160 {
+                boxed.put_pixel(x, y, image::Rgb([255, 0, 0]));
+            }
+        }
+        let mut boxed_jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut boxed_jpeg, 95)
+            .encode_image(&boxed)
+            .unwrap();
+        let wide = with_exif_preview(
+            &solid_jpeg(640, 360, [0, 0, 255]),
+            &boxed_jpeg,
+            None,
+            None,
+            true,
+        );
+        let t = exif_preview_unscaled(&wide).expect("the picture between the bars");
+        assert_eq!((t.width, t.height), (160, 90));
+
+        assert_eq!(exif_preview_unscaled(&photo), None, "no EXIF block");
+        let off = with_exif_preview(
+            &solid_jpeg(410, 300, [0, 0, 255]),
+            &preview,
+            None,
+            None,
+            true,
+        );
+        assert_eq!(exif_preview_unscaled(&off), None, "another shape");
+        assert_eq!(exif_preview_unscaled(&png_bytes(400, 300)), None);
+        assert_eq!(exif_preview_unscaled(b""), None);
     }
 
     #[test]

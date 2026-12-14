@@ -92,6 +92,12 @@ pub(crate) enum ShellMenuEvent {
         menu: u64,
         apps: Vec<crate::shell::TypeApp>,
     },
+    /// The programs' own icons of the apps added in Settings, for the rows of the context menu
+    /// `menu` (its serial; `explorer/menu/open_with.rs`).
+    AddedAppIcons {
+        menu: u64,
+        icons: Vec<(std::path::PathBuf, arke_core::thumbs::Thumbnail)>,
+    },
     /// One drag-and-drop handler's menu for a drop menu (`explorer/menu/drop_parts.rs`), the
     /// handler `order`th in its folder's list.
     DropPart {
@@ -496,6 +502,9 @@ impl Explorer {
             } => self.handle_packaged(request, clsid, result, cx),
             ShellMenuEvent::NewTypes(read) => self.new_types_read(*read, cx),
             ShellMenuEvent::TypeApps { menu, apps } => self.handle_type_apps(menu, apps, cx),
+            ShellMenuEvent::AddedAppIcons { menu, icons } => {
+                self.handle_added_app_icons(menu, icons, cx);
+            }
             ShellMenuEvent::DropPart {
                 request,
                 order,

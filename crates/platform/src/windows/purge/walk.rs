@@ -229,8 +229,10 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether the operation was cancelled; the walk then ends.
+    /// Whether the operation was cancelled; the walk then ends. A paused one waits here first, so
+    /// nothing more is listed or removed until it is resumed.
     fn cancelled(&self) -> bool {
+        self.progress.wait_if_paused();
         let cancelled = self.progress.cancel.load(Ordering::Relaxed);
         if cancelled {
             self.queue.lock().cancelled = true;

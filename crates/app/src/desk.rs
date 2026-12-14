@@ -732,6 +732,7 @@ fn open_in_prostor(target: Target) -> bool {
         // older versions' Win+E.
         new_window: page.is_some(),
         page,
+        from_handler: false,
     });
     let outcome = send(&request, CLIENT_TIMEOUT);
     if outcome != SendOutcome::Delivered {

@@ -328,6 +328,7 @@ mod tests {
     /// #1218: the items refused, themselves or inside, wait for permission; one that failed for
     /// another reason, or didn't fail, doesn't.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn the_items_refused_wait_for_permission() {
         let asked = [
             item("AAAAAA", "S-1-5-18"),
@@ -353,6 +354,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn an_items_record_is_beside_its_data() {
         assert_eq!(
             record_of(r"C:\$Recycle.Bin\S-1\$RAB12CD.txt"),

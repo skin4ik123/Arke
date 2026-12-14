@@ -33,6 +33,8 @@ pub mod edit;
 pub mod external;
 #[cfg(windows)]
 mod libarchive;
+#[cfg(windows)]
+mod rar_sums;
 mod sevenz;
 mod single;
 mod split;
@@ -427,6 +429,10 @@ fn rar_part(stem: &str) -> Option<RarPart> {
 }
 
 /// Byte range of the last run of ASCII digits in `stem` (at most 9 digits, so it fits a `u64`).
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(dead_code, reason = "RAR sets open through libarchive, Windows only")
+)]
 fn last_digit_run(stem: &str) -> Option<(usize, usize)> {
     let bytes = stem.as_bytes();
     let end = bytes.iter().rposition(u8::is_ascii_digit)? + 1;
@@ -440,6 +446,10 @@ fn last_digit_run(stem: &str) -> Option<(usize, usize)> {
 /// Every volume of the RAR set starting at `first` (`x.part1.rar`, `x.part2.rar`... or the older
 /// `x.rar`, `x.r00`, `x.r01`...), in order and stopping at the first missing one. Just `first` for a
 /// single-volume archive.
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(dead_code, reason = "RAR sets open through libarchive, Windows only")
+)]
 fn rar_volumes(first: &Path) -> Vec<PathBuf> {
     let mut out = vec![first.to_path_buf()];
     let Some(name) = first.file_name().and_then(|n| n.to_str()) else {
@@ -569,7 +579,8 @@ pub fn extract(
             let counting = CountingReader::new(file);
             let read = counting.read_counter();
             let gz = flate2::read::GzDecoder::new(counting);
-            extract_tar_with_counter(gz, &|| read.load(Ordering::Relaxed), total, dest, opts)
+            let read = || read.load(Ordering::Relaxed);
+            extract_tar_with_counter(gz, &read, total, None, dest, opts)
         }
         ArchiveKind::SevenZip => sevenz::extract(Source::open(file, archive, kind)?, dest, opts),
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
@@ -1681,8 +1692,52 @@ fn extract_tar(
         reader,
         &|| counter.load(Ordering::Relaxed),
         total,
+        None,
         dest,
         opts,
+    )
+}
+
+/// Says whether a file of this size and CRC-32 is one the archive has.
+type KnownFile<'a> = &'a dyn Fn(u64, u32) -> bool;
+
+/// Reads an entry through, and fails at its end if what came isn't a file the archive has. The
+/// writer then takes the file away again, as for any other entry that can't be read.
+struct Verified<'a, R> {
+    inner: R,
+    size: u64,
+    crc: crc32fast::Hasher,
+    known: KnownFile<'a>,
+}
+
+impl<'a, R> Verified<'a, R> {
+    fn new(inner: R, known: KnownFile<'a>) -> Self {
+        Self {
+            inner,
+            size: 0,
+            crc: crc32fast::Hasher::new(),
+            known,
+        }
+    }
+}
+
+impl<R: Read> Read for Verified<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.size += n as u64;
+        self.crc.update(&buf[..n]);
+        if n == 0 && !buf.is_empty() && !(self.known)(self.size, self.crc.clone().finalize()) {
+            return Err(damaged());
+        }
+        Ok(n)
+    }
+}
+
+/// A file came out of an archive other than the archive says it is.
+fn damaged() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "it doesn't match the archive's checksum",
     )
 }
 
@@ -1691,6 +1746,8 @@ fn extract_tar_with_counter(
     // Compressed position so far, the progress unit for tar streams.
     read: &dyn Fn() -> u64,
     total: u64,
+    // Every file is held against this, where the archive behind the stream states its sums.
+    known: Option<KnownFile<'_>>,
     dest: &Path,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
@@ -1729,9 +1786,15 @@ fn extract_tar_with_counter(
                     progress.done = read();
                     (opts.progress)(progress);
                 };
-                let size = entry.size();
-                write_new_file(&target, &mut entry, Some(size), &mut on_bytes, opts)?
-                    .count(&mut summary);
+                let size = Some(entry.size());
+                match known {
+                    Some(known) => {
+                        let entry = Verified::new(&mut entry, known);
+                        write_new_file(&target, entry, size, &mut on_bytes, opts)
+                    }
+                    None => write_new_file(&target, &mut entry, size, &mut on_bytes, opts),
+                }?
+                .count(&mut summary);
                 progress.files = summary.files;
             }
             // pax / GNU long names are handled by the tar crate; links and device files are
@@ -2632,6 +2695,7 @@ mod tests {
     }
 
     /// One pax record (`LEN key=value\n`, where LEN counts the whole record).
+    #[cfg(windows)]
     fn pax_record(key: &str, value: &str) -> Vec<u8> {
         let body = format!(" {key}={value}\n");
         let mut len = body.len() + 1;
@@ -2644,6 +2708,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     enum Item<'a> {
         Dir(&'a str),
         File(&'a str, &'a [u8]),
@@ -2651,6 +2716,7 @@ mod tests {
     }
 
     /// A pax tar whose names are UTF-8 pax records (what tar.exe and libarchive read as Unicode).
+    #[cfg(windows)]
     fn write_pax_tar(path: &Path, items: &[Item<'_>]) {
         let mut builder = tar::Builder::new(File::create(path).unwrap());
         for item in items {
@@ -2686,6 +2752,7 @@ mod tests {
         builder.into_inner().unwrap().flush().unwrap();
     }
 
+    #[cfg(windows)]
     fn sample_pax_tar(path: &Path, extra_files: usize) {
         let bodies: Vec<(String, Vec<u8>)> = (0..extra_files)
             .map(|i| (format!("bulk/file_{i}.txt"), vec![b'x'; 10_000]))
@@ -2955,21 +3022,22 @@ mod tests {
         );
         let dest = sb.0.join("out");
         fs::create_dir_all(dest.join("dir")).unwrap();
-        // Written by the stream pass already (same size), and the user's own file (other size).
-        fs::write(dest.join("dir").join("a.txt"), "hello").unwrap();
+        // The user's own files, one of them as big as the archive's.
+        fs::write(dest.join("dir").join("a.txt"), "mine!").unwrap();
         fs::write(dest.join("b.txt"), "user data").unwrap();
         let cancel = AtomicBool::new(false);
         let summary = bsdtar::extract_staged(
             &tar,
             ArchiveKind::Rar,
             &path,
+            None,
             &dest,
             &opts(&cancel, &|_| {}),
         )
         .unwrap();
         assert_eq!(
             (summary.files, summary.skipped_existing),
-            (2, 1),
+            (1, 2),
             "{summary:?}"
         );
         assert_eq!(fs::read_to_string(dest.join("b.txt")).unwrap(), "user data");

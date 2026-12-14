@@ -709,7 +709,7 @@ impl Desk {
         if !types.iter().any(|(kind, _)| kind.ext == ".txt") {
             rows.push(Row::item(
                 t!("menu.new_text_file").into(),
-                Icon::FtText,
+                Icon::FileExt,
                 Act::NewText,
             ));
         }

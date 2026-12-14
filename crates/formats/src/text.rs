@@ -68,6 +68,17 @@ pub fn decode_text(
     }
 }
 
+/// Which way [`decode_text`] reached `encoding` for `bytes`, in words for the log: what told the
+/// encoding apart, or that the system's decoder was the fallback.
+pub fn decode_route(bytes: &[u8], encoding: TextEncoding) -> &'static str {
+    match encoding {
+        _ if bom_len(bytes) > 0 => "byte order mark",
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => "UTF-16 guessed from its zero bytes",
+        TextEncoding::Legacy => "fallback: system code page decoder",
+        TextEncoding::Utf8 => "valid UTF-8",
+    }
+}
+
 /// Whether `bytes`, which are not entirely valid UTF-8, are UTF-8 with a few broken bytes: they
 /// hold multi-byte characters, and at most one invalid sequence in twenty of those. A legacy
 /// double-byte text (GBK, Big5, Shift-JIS) is nearly all invalid UTF-8, with at most the odd pair
@@ -167,6 +178,22 @@ mod tests {
 
     fn le(text: &str) -> Vec<u8> {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn names_the_route_to_the_encoding() {
+        let mut bom = vec![0xFF, 0xFE];
+        bom.extend(le("hi"));
+        assert_eq!(decode_route(&bom, TextEncoding::Utf16Le), "byte order mark");
+        assert_eq!(
+            decode_route(&le("plain ascii text"), TextEncoding::Utf16Le),
+            "UTF-16 guessed from its zero bytes"
+        );
+        assert_eq!(
+            decode_route(&[b'a', 0xA4, 0xA4], TextEncoding::Legacy),
+            "fallback: system code page decoder"
+        );
+        assert_eq!(decode_route(b"abc", TextEncoding::Utf8), "valid UTF-8");
     }
 
     #[test]

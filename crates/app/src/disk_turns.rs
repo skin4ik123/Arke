@@ -6,7 +6,9 @@
 //!
 //! A volume is what the media store goes by: the drive root on Windows, the mount point elsewhere
 //! (`media::{drive_root, mount_root}`). Whether its disk seeks (`platform::sys::drive_seeks`) is
-//! asked once a minute at most per volume, on the loaders' threads.
+//! asked once a minute at most per volume, on background threads: first when the media store sees
+//! the volume, so it knows before the first thumbnail is asked for whether photos' EXIF previews
+//! should stand in for their thumbnails there (`media::MediaKind::Preview`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -87,6 +89,14 @@ impl DiskTurns {
         drop(state);
         turn
     }
+
+    /// Whether the disk of the volume `path` is on seeks, as [`Self::turn`] last found out; `None`
+    /// before it was asked about there. Never asks the system, so the UI thread may call it.
+    pub(crate) fn seeks(&self, path: &Path) -> Option<bool> {
+        let state = self.state.lock();
+        let root = state.root_of(path)?;
+        state.volumes.get(&root).map(|volume| volume.turn.is_some())
+    }
 }
 
 impl State {
@@ -151,5 +161,31 @@ mod tests {
         // A path on no volume has none, and nothing is asked.
         assert!(turns.turn(Path::new("relative.jpg")).is_none());
         assert_eq!(ASKED.load(Ordering::SeqCst), 2);
+    }
+
+    /// Only the spinning disk's volume seeks; nothing counted.
+    fn hdd_seeks(root: &Path) -> bool {
+        root == Path::new(if cfg!(windows) { r"D:\" } else { "/mnt/hdd" })
+    }
+
+    /// What a volume's disk is, as far as a turn asked, without asking the system again.
+    #[test]
+    fn whether_a_disk_seeks_is_known_once_a_turn_asked() {
+        let turns = DiskTurns::new(hdd_seeks);
+        #[cfg(not(windows))]
+        turns.set_mount_points(vec![PathBuf::from("/"), PathBuf::from("/mnt/hdd")]);
+        let (hdd, ssd, hdd_root, ssd_root) = if cfg!(windows) {
+            (r"D:\photos\a.jpg", r"C:\photos\c.jpg", r"D:\", r"C:\")
+        } else {
+            ("/mnt/hdd/photos/a.jpg", "/home/me/c.jpg", "/mnt/hdd", "/")
+        };
+        assert_eq!(turns.seeks(Path::new(hdd)), None, "not asked yet");
+        assert_eq!(turns.seeks(Path::new(ssd)), None);
+        // Asked by the volume's root, as the media store does when it first sees it.
+        assert!(turns.turn(Path::new(hdd_root)).is_some());
+        assert!(turns.turn(Path::new(ssd_root)).is_none());
+        assert_eq!(turns.seeks(Path::new(hdd)), Some(true));
+        assert_eq!(turns.seeks(Path::new(ssd)), Some(false));
+        assert_eq!(turns.seeks(Path::new("relative.jpg")), None);
     }
 }

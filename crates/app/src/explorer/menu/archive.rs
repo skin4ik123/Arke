@@ -466,6 +466,9 @@ impl Explorer {
             let counters = Arc::clone(&ops);
             let progress = move |p: ExtractProgress| {
                 report(&counters, p);
+                // Reported on the threads doing the work, between entries and pieces of one: a
+                // paused job waits here.
+                counters.wait_if_paused();
                 let mut last = last.lock();
                 if last.elapsed() >= Duration::from_millis(100) {
                     *last = Instant::now();
@@ -689,7 +692,7 @@ impl Explorer {
     /// Cancels the job the banner shows: the first in line, the one running.
     pub(crate) fn cancel_extract(&mut self) {
         if let Some(job) = self.archives.jobs.first() {
-            job.ops.cancel.store(true, Ordering::Relaxed);
+            job.ops.request_cancel();
         }
     }
 }
@@ -736,9 +739,10 @@ mod compress_name_tests {
 
     #[test]
     fn several_items_take_the_folder_name() {
-        let targets = items(&[r"C:\Work\Report\a.txt", r"C:\Work\Report\b.txt"]);
+        let dir = Path::new("Work").join("Report");
+        let targets = vec![(dir.join("a.txt"), false), (dir.join("b.txt"), false)];
         assert_eq!(
-            zip_stem_for_selection(Path::new(r"C:\Work\Report"), &targets).as_deref(),
+            zip_stem_for_selection(&dir, &targets).as_deref(),
             Some("Report")
         );
     }

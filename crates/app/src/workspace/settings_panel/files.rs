@@ -75,7 +75,7 @@ on_off_row!(
 );
 on_off_row!(
     windows_icons,
-    Icon::FtDoc,
+    Icon::WindowStart,
     t!("settings.windows_icons"),
     Some(t!("settings.windows_icons_desc")),
     "windows-icons",
@@ -301,9 +301,17 @@ on_off_row!(
 // Integration › Other programs.
 
 /// What the external copy program's empty field shows: its syntax by example (`external.rs`).
-pub(super) const COPY_PLACEHOLDER: &str = "program.exe {op} {sources} {dest}";
+pub(super) const COPY_PLACEHOLDER: &str = if cfg!(windows) {
+    "program.exe {op} {sources} {dest}"
+} else {
+    "program {op} {sources} {dest}"
+};
 /// The same for the external preview program.
-pub(super) const PREVIEW_PLACEHOLDER: &str = "program.exe {file}";
+pub(super) const PREVIEW_PLACEHOLDER: &str = if cfg!(windows) {
+    "program.exe {file}"
+} else {
+    "program {file}"
+};
 
 /// The program Space hands an item to instead of Arke's own Quick Look.
 pub(super) fn external_preview(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
@@ -312,7 +320,8 @@ pub(super) fn external_preview(p: &Page<'_>, cx: &mut Context<SettingsPanel>) ->
     card(
         Icon::Preview,
         t!("settings.external_preview"),
-        Some(t!("settings.external_preview_desc")),
+        // The pipe form is a Windows named pipe; elsewhere only the command line is taken.
+        cfg!(windows).then(|| t!("settings.external_preview_desc")),
         command_field((input, focused)),
     )
 }

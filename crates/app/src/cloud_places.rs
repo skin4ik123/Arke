@@ -133,6 +133,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn one_provider_one_root_is_unchanged() {
         let roots = [root("OneDrive", "OneDrive", r"C:\Users\me\OneDrive")];
         let pinned = [pin("OneDrive", r"c:\users\me\onedrive\")];
@@ -156,6 +157,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn roots_inside_a_pinned_folder_show_as_that_folder_once() {
         let roots = [
             root("Nutstore", "Nutstore", r"C:\Users\me\Nutstore\Nutstore"),

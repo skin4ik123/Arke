@@ -31,8 +31,14 @@ use crate::types::{ItemFailure, OpOutcome, OpProgress};
 
 use crate::error::PlatformError;
 
-mod access;
+// Also "Get access permanently"'s test of whether a folder's permissions refuse listing it
+// (`folder_access.rs`).
+pub(crate) mod access;
 mod walk;
+
+/// Failures of emptying a bin that get a line of their own in the log; the rest are counted in
+/// the operation's summary.
+const LOGGED_FAILURES: usize = 5;
 
 const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -126,6 +132,7 @@ fn millis(d: std::time::Duration) -> u64 {
 /// ([`shell_notify`](crate::windows::shell_notify)).
 pub(crate) fn purge(paths: &[PathBuf], progress: &OpProgress) -> Result<OpOutcome, PlatformError> {
     use crate::windows::shell_notify::{Change, Pending};
+    progress.log.ran("purge");
     let mut failed: Vec<(PathBuf, io::Error)> = Vec::new();
     // Told once the walk is over, or cancelled.
     let mut gone = Pending::default();
@@ -191,6 +198,7 @@ pub(crate) fn purge_bin(
             name: stray.data.display().to_string(),
         });
     }
+    progress.log.ran("purge");
     progress
         .work_total
         .store(items.len() as u64, Ordering::Relaxed);
@@ -238,21 +246,25 @@ pub(crate) fn purge_bin(
     // Programs holding files are looked up once for the whole batch (capped), by real path.
     let (owners, mut failed): (Vec<usize>, Vec<ItemFailure>) = failed.into_iter().unzip();
     crate::windows::fileops::explain(&mut failed);
-    for (failure, ix) in failed.iter_mut().zip(owners) {
+    for (n, (failure, ix)) in failed.iter_mut().zip(owners).enumerate() {
         // Denied where the user has no permission to delete (#1218): it stays "access denied",
         // which an administrator can do something about.
         let refused = failure.reason == arke_core::failure::FailReason::AccessDenied
             && access::lacks_permission(&arke_core::path::verbatim(&failure.path));
-        log::info!(
-            "purge: {} failed: {:?}{}",
-            failure.path.display(),
-            failure.reason,
-            if refused {
-                ", refused by its permissions"
-            } else {
-                ""
-            }
-        );
+        // The first few only: a bin full of locked items would fill the log, and the
+        // operation's summary line counts them all.
+        if n < LOGGED_FAILURES {
+            log::info!(
+                "purge: {} failed: {:?}{}",
+                failure.path.display(),
+                failure.reason,
+                if refused {
+                    ", refused by its permissions"
+                } else {
+                    ""
+                }
+            );
+        }
         failure.path = shown_path(&failure.path, &items[ix]);
         // Still denied after waiting: something holds it for the moment, not a missing permission.
         if !refused {
@@ -465,6 +477,7 @@ fn remove_tree(
 ) -> Walked {
     const FILE: Walked = Walked::Done { is_dir: false };
     const FOLDER: Walked = Walked::Done { is_dir: true };
+    progress.wait_if_paused();
     if progress.cancel.load(Ordering::Relaxed) {
         return Walked::Cancelled;
     }

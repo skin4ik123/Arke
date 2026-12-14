@@ -22,62 +22,6 @@ const LOADING_DELAY: Duration = Duration::from_millis(150);
 /// in a new tab anyway.
 const LOCKED_PROBE_WAIT: Duration = Duration::from_millis(500);
 
-/// How often, and how many times, a drive being unlocked is looked at: every second for five
-/// minutes.
-const UNLOCK_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
-const UNLOCK_LOOKS: u32 = 300;
-
-/// Windows' window to unlock the drive at `root` (`Shell::unlock_drive`), then a look every
-/// second, for a few minutes, until it answers. Whether it was unlocked; it opens as any other
-/// drive from then on (`shell::forget_locked_drive`).
-pub(crate) async fn unlock_and_wait(
-    shell: Arc<dyn crate::shell::Shell>,
-    root: PathBuf,
-    executor: gpui::BackgroundExecutor,
-) -> bool {
-    let asked = {
-        let (shell, root) = (Arc::clone(&shell), root.clone());
-        executor
-            .spawn(async move { shell.unlock_drive(&root) })
-            .await
-    };
-    if let Err(e) = asked {
-        log::warn!("unlock {}: {e}", root.display());
-        return false;
-    }
-    for _ in 0..UNLOCK_LOOKS {
-        executor.timer(UNLOCK_LOOK).await;
-        let (shell, looked) = (Arc::clone(&shell), root.clone());
-        if !executor
-            .spawn(async move { shell.drive_locked(&looked) })
-            .await
-        {
-            crate::shell::forget_locked_drive(&root);
-            log::info!("{} unlocked", root.display());
-            return true;
-        }
-    }
-    false
-}
-
-/// Whether `path` is on a drive BitLocker keeps locked (as the places were last read): its root.
-pub(crate) fn on_locked_drive(path: &Path) -> Option<PathBuf> {
-    drive_root(path).filter(|root| crate::shell::drive_shown_locked(root))
-}
-
-/// The root of the local drive `path` is on (`E:\`); `None` for a network or remote path.
-pub(crate) fn drive_root(path: &Path) -> Option<PathBuf> {
-    match path.components().next()? {
-        std::path::Component::Prefix(prefix) => match prefix.kind() {
-            std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => {
-                Some(PathBuf::from(format!("{}:\\", char::from(letter))))
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 impl Explorer {
     /// Path to show right now: the target while navigating, so feedback is immediate.
     pub(crate) fn display_path(&self) -> Option<&Path> {
@@ -163,10 +107,6 @@ impl Explorer {
         let path = arke_core::remote::canonical(path);
         // A drive BitLocker keeps locked: Windows' window to unlock it first, as File Explorer
         // asks, and the drive opens once it is; nothing fails meanwhile.
-        if kind != NavKind::Refresh && on_locked_drive(&path).is_some() {
-            self.unlock_and_open(path, cx);
-            return;
-        }
         // A pinned tab keeps its folder (QTTabBar's locked tabs): somewhere else opens beside it.
         if kind != NavKind::Refresh && self.locked_elsewhere(&path) {
             cx.emit(ExplorerEvent::LockedNav { path, select });
@@ -387,7 +327,6 @@ impl Explorer {
             ErrorAction::Retry(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_in_default_app(path),
-            ErrorAction::Unlock(path) => self.unlock_and_open(path, cx),
             ErrorAction::Login(path) => {
                 // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
                 // on success. The message and button stay as they are, to be used again after a
@@ -399,24 +338,43 @@ impl Explorer {
                 self.error_action = Some(ErrorAction::Login(path.clone()));
                 cx.emit(ExplorerEvent::NetLogin(path));
             }
+            ErrorAction::Unlock(path) => {
+                // Kept, as for a login: the dialog may be closed without unlocking.
+                self.error = shown;
+                self.error_action = Some(ErrorAction::Unlock(path.clone()));
+                self.unlock_drive(path);
+            }
+            ErrorAction::GetAccess { path, asking } => {
+                // Kept, as for Unlock: the prompt may be answered no. Pressed again while it is
+                // up, nothing more is asked.
+                self.error = shown;
+                self.error_action = Some(ErrorAction::GetAccess {
+                    path: path.clone(),
+                    asking: true,
+                });
+                if !asking {
+                    self.get_access(path);
+                }
+            }
         }
         cx.notify();
     }
 
-    /// Windows' window to unlock the BitLocker drive `path` is on, then, once the drive is open
-    /// (looked at every second, for a few minutes: the password may take a while), `path` again.
-    pub(crate) fn unlock_and_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(root) = drive_root(&path) else {
-            return;
-        };
+    /// Shows Windows' own unlock dialog for the BitLocker drive at `root` and, once it can be
+    /// listed, opens it (#623). Shown by the system: nothing of it is drawn here.
+    pub(super) fn unlock_drive(&self, root: PathBuf) {
         let shell = Arc::clone(&self.services.shell);
-        cx.spawn(async move |this, cx| {
-            let executor = cx.background_executor().clone();
-            if unlock_and_wait(shell, root, executor).await {
-                let _ = this.update(cx, |this, cx| this.retry(path, cx));
+        let tx = self.events_tx.clone();
+        spawn_thread("unlock-drive", move || match shell.unlock_drive(&root) {
+            Ok(true) => {
+                let _ = tx.send(AppEvent::DriveUnlocked(root));
             }
-        })
-        .detach();
+            // Closed without unlocking, or still open: Unlock stays there to be pressed again.
+            Ok(false) => {}
+            Err(e) => {
+                let _ = tx.send(AppEvent::Notice(Err(e.to_string())));
+            }
+        });
     }
 
     /// Opens again (refreshes if it's the same location, without adding a history entry).
@@ -505,10 +463,10 @@ impl Explorer {
     }
 
     /// Refreshes sidebar disk capacity (after delete or copy, on returning to Arke, after emptying
-    /// the
-    /// recycle bin). Only drives with capacity bars (local fixed and removable); never network
-    /// drives.
+    /// the recycle bin): the local drives with capacity bars (fixed and removable), and the
+    /// network drives on threads of their own with a time limit (`net_space.rs`).
     pub(crate) fn refresh_disk_space(&self) {
+        self.refresh_network_space();
         let roots: Vec<PathBuf> = self
             .places
             .iter()
@@ -530,6 +488,53 @@ impl Explorer {
         let tx = self.events_tx.clone();
         spawn_thread("disk-space", move || {
             let _ = tx.send(AppEvent::DiskSpace(shell.disk_spaces(&roots)));
+        });
+    }
+
+    /// Reads the network drives' free space for their usage bars (#939, #863), on a background
+    /// thread that waits at most [`crate::net_space::WAIT`] for them: a server that doesn't
+    /// answer leaves its drive without a bar and holds up nothing else.
+    pub(crate) fn refresh_network_space(&self) {
+        let roots = crate::net_space::network_drives(&self.places);
+        if roots.is_empty() {
+            return;
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let read: crate::net_space::ReadSpace = Arc::new(move |root: &std::path::Path| {
+            shell
+                .disk_spaces(std::slice::from_ref(&root.to_path_buf()))
+                .into_iter()
+                .next()
+                .map(|(_, space)| space)
+        });
+        let tx = self.events_tx.clone();
+        spawn_thread("net-space-wait", move || {
+            let spaces = crate::net_space::read_all(&roots, &read, crate::net_space::WAIT);
+            if !spaces.is_empty() {
+                let _ = tx.send(AppEvent::DiskSpace(spaces));
+            }
+        });
+    }
+
+    /// Asks, on a thread of its own, which of the drives that gave no free space are locked
+    /// BitLocker drives, for the lock on their icons ([`crate::locked_drives`], #623). The drive
+    /// list itself never waits for it.
+    pub(crate) fn refresh_locked_drives(&self) {
+        let roots = crate::locked_drives::candidates(&self.places);
+        if roots.is_empty() {
+            return;
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("locked-drives", move || {
+            let mut changed = false;
+            for root in roots {
+                let locked = shell.is_drive_locked(&root);
+                changed |= crate::locked_drives::set(&root, locked);
+            }
+            if changed {
+                let _ = tx.send(AppEvent::LockedDrivesChanged);
+            }
         });
     }
 
@@ -589,6 +594,19 @@ impl Explorer {
 
     /// The drive this pane was on is gone: opens `home` with nothing of the old folder left, no
     /// way back to it in the history.
+    /// An operation took `gone` away (deleted, or moved elsewhere): if this pane shows one of them
+    /// or a folder inside one, it lists its folder again, which finds it gone and goes up to the
+    /// nearest folder still there (`Self::ask_if_gone`). Its own watcher can't say: on Windows it
+    /// stops with an error when the folder it watches is deleted.
+    pub(crate) fn relist_if_gone(&mut self, gone: &[PathBuf], cx: &mut Context<Self>) {
+        let inside = self
+            .current_path()
+            .is_some_and(|here| gone.iter().any(|g| arke_core::path::is_within(here, g)));
+        if inside && self.pending.is_none() {
+            self.reload(cx);
+        }
+    }
+
     pub(crate) fn leave_removed_drive(&mut self, home: PathBuf, cx: &mut Context<Self>) {
         self.navigate_unlocked(home, NavKind::New, cx);
         if let Some(pending) = self.pending.as_mut() {
@@ -819,6 +837,7 @@ impl Explorer {
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
         self.folder_sizes.invalidate();
+        self.refresh_asked_sizes(cx);
         self.revisit_cloud_folder();
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).
@@ -961,6 +980,7 @@ mod tab_title_tests {
     use std::path::Path;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn tab_titles_name_the_folder_share_or_drive() {
         assert_eq!(tab_title_for(Path::new(r"C:\Users\me")), "me");
         assert_eq!(tab_title_for(Path::new(r"C:\")), r"C:\");

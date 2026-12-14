@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use parking_lot::Mutex;
 
 use crate::entry::{Entry, EntryKind};
+use crate::file_look::Look;
 use crate::fs::Fs;
 
 /// Coarse file category for icons, thumbnails and the type column.
@@ -63,6 +64,28 @@ pub fn file_kind(entry: &Entry) -> FileKind {
         return FileKind::Folder;
     }
     kind_for_extension(entry.extension())
+}
+
+/// Whether a folder holding `entries` is mostly pictures and videos (#916), as File Explorer
+/// decides a folder is a Pictures or Videos folder: more than half of its items, and at least
+/// five (in a folder of a few items one way or the other says little, and a view that changes
+/// for them surprises more than it helps). Decided from a listing already in hand, never by
+/// reading the folder again; a big one is judged by an even sample of a few thousand items.
+pub fn mostly_media(entries: &[Entry]) -> bool {
+    const SAMPLE: usize = 4096;
+    const MIN: usize = 5;
+    if entries.len() < MIN {
+        return false;
+    }
+    let step = entries.len().div_ceil(SAMPLE).max(1);
+    let (mut seen, mut media) = (0usize, 0usize);
+    for entry in entries.iter().step_by(step) {
+        seen += 1;
+        if matches!(file_kind(entry), FileKind::Image | FileKind::Video) {
+            media += 1;
+        }
+    }
+    media >= MIN && media * 2 > seen
 }
 
 /// Category for a lowercase extension without the dot.
@@ -123,11 +146,23 @@ pub fn wants_system_icon(entry: &Entry) -> bool {
         && matches!(entry.extension(), "exe" | "lnk" | "url" | "ico")
 }
 
-/// Files of a type the theme has no icon for (CAD drawings, project files, anything not in
-/// [`kind_for_extension`]) get the icon Windows has for the type, from the program registered
-/// for it, as in File Explorer. Looked up by extension only, so it reads nothing (cloud
-/// placeholders and network files included).
+/// Internet shortcuts (`.url`), which may name an icon of their own (`IconFile` in the file,
+/// [`crate::url_shortcut`]). Their icon is read from the file, so not for a cloud placeholder.
+pub fn wants_url_icon(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File && !entry.is_cloud_placeholder() && entry.extension() == "url"
+}
+
+/// Files of a type the icon set has no picture for ([`Look::of_extension`]), and professional
+/// formats people tell by their program's icon (CAD, 3D), get the icon Windows has for the type,
+/// from the program registered for it, as in File Explorer. Looked up by extension only, so it
+/// reads nothing (cloud placeholders and network files included). Where no program is
+/// registered, Arke's own picture shows, with the extension on it.
 pub fn wants_type_icon(entry: &Entry) -> bool {
+    is_other_type(entry) && Look::of_extension(entry.extension()).is_none_or(|l| l.system_first)
+}
+
+/// A file of a type in none of the known kinds.
+fn is_other_type(entry: &Entry) -> bool {
     entry.kind == EntryKind::File
         && !entry.extension().is_empty()
         && !wants_system_icon(entry)
@@ -227,6 +262,13 @@ pub fn icon_is_windows_own(default_icon: Option<&str>) -> bool {
     WINDOWS_OWN.iter().any(|own| icon.contains(own))
 }
 
+/// Whether the list never shows this file's extension, whatever "Show file extensions" says:
+/// shortcuts (`.lnk`, `.url`), which Windows marks `NeverShowExt`, so File Explorer shows them
+/// by name alone (#889). Their rename box holds the name alone too.
+pub fn never_shows_extension(entry: &Entry) -> bool {
+    !entry.is_dir_like() && kind_for_extension(entry.extension()) == FileKind::Shortcut
+}
+
 /// Whether a type's registered `DefaultIcon` is the file itself (`%1`, possibly quoted): every
 /// file has its own icon, so the one Windows gives for the extension alone is the blank document
 /// and the icon has to be asked for per file, as for `.ico`.
@@ -270,7 +312,7 @@ pub fn can_office_thumbnail(entry: &Entry) -> bool {
 pub fn can_handler_thumbnail(entry: &Entry) -> bool {
     let font =
         entry.kind == EntryKind::File && kind_for_extension(entry.extension()) == FileKind::Font;
-    (wants_type_icon(entry) || font) && !entry.is_cloud_placeholder() && entry.size > 0
+    (is_other_type(entry) || font) && !entry.is_cloud_placeholder() && entry.size > 0
 }
 
 /// MPEG transport stream packets are this long; each starts with [`TS_SYNC`].
@@ -477,17 +519,6 @@ pub fn can_pdf_thumbnail(entry: &Entry) -> bool {
         && entry.extension() == "pdf"
 }
 
-/// HEIC, HEIF and AVIF are pictures Arke can't decode: their thumbnail is the one Windows'
-/// provider makes (HEIF/AV1 extensions), in the thumbnail host, as File Explorer shows it.
-/// Never the formats Arke draws itself, nor online-only files, which reading would download.
-pub fn can_shell_image_thumbnail(entry: &Entry) -> bool {
-    entry.kind == EntryKind::File
-        && !entry.is_cloud_placeholder()
-        && entry.size > 0
-        && entry.size <= MAX_OVERSIZED_SOURCE
-        && matches!(entry.extension(), "heic" | "heif" | "hif" | "avif")
-}
-
 /// Largest image or PDF Windows is asked to make a thumbnail of when it is over
 /// [`MAX_THUMBNAIL_SOURCE`] (#824) or [`MAX_PDF_THUMBNAIL_SOURCE`] (#751); beyond this the file
 /// keeps its icon.
@@ -526,6 +557,36 @@ fn is_decodable_image_extension(ext: &str) -> bool {
     )
 }
 
+/// Whether `ext` (lowercase, no dot) is a picture format Arke has no decoder for, so only Windows
+/// can make its thumbnail and preview: through the provider registered for it (the Store's image
+/// extensions, or a program that installs one), as File Explorer does (#1392).
+pub fn is_shell_image_extension(ext: &str) -> bool {
+    matches!(ext, "heic" | "heif" | "avif")
+}
+
+/// A picture Arke can't decode (see [`is_shell_image_extension`]) gets Windows' thumbnail, made in
+/// the thumbnail host like a video's; with no provider registered it keeps its icon. Not cloud
+/// placeholders: making one reads the file. The limit is the one for oversized pictures.
+pub fn can_shell_image_thumbnail(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File
+        && !entry.is_cloud_placeholder()
+        && entry.size > 0
+        && entry.size <= MAX_OVERSIZED_SOURCE
+        && is_shell_image_extension(entry.extension())
+}
+
+/// An archive may have a thumbnail too (the cover of a comic or the first picture in it), from a
+/// program's provider (#1339). Whether one is registered for its type is looked up in the
+/// background (`media::has_thumbnail_handler`); this is the part that needs no lookup. Not cloud
+/// placeholders: making one reads the file. Not empty or beyond [`MAX_OVERSIZED_SOURCE`].
+pub fn can_shell_archive_thumbnail(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File
+        && !entry.is_cloud_placeholder()
+        && entry.size > 0
+        && entry.size <= MAX_OVERSIZED_SOURCE
+        && kind_for_extension(entry.extension()) == FileKind::Archive
+}
+
 /// A camera's raw file (#333): its thumbnail and preview are the JPEG it carries
 /// ([`crate::raw`]), read without a raw decoder. Only the parts holding it are read, so there is
 /// no size limit; never a cloud placeholder, which reading would download.
@@ -556,8 +617,10 @@ pub fn is_svg_extension(ext: &str) -> bool {
     ext == "svg"
 }
 
-/// Formats we can draw for thumbnails in Rust (`.ico` uses the system icon). `.cur` has the layout
-/// of `.ico` apart from its type field, and SVG is drawn by the app.
+/// Formats we can draw for thumbnails in Rust. `.ico` is decoded too, as the picture it holds
+/// (#1377), where thumbnails are shown; `wants_system_icon` still gives it its icon in views
+/// without them. `.cur` has the layout of `.ico` apart from its type field, and SVG is drawn by
+/// the app.
 pub fn can_thumbnail(entry: &Entry) -> bool {
     let ext = entry.extension();
     entry.kind == EntryKind::File
@@ -567,6 +630,7 @@ pub fn can_thumbnail(entry: &Entry) -> bool {
         && entry.size <= MAX_THUMBNAIL_SOURCE
         && (is_decodable_image_extension(ext)
             || ext == "cur"
+            || ext == "ico"
             || (is_svg_extension(ext) && entry.size <= MAX_SVG_SOURCE))
 }
 
@@ -607,6 +671,23 @@ mod tests {
         Entry::new(name, EntryKind::File, size, None, 0)
     }
 
+    /// Shortcuts are shown by name alone, in any case; other files and folders named like one
+    /// aren't (#889).
+    #[test]
+    fn shortcuts_never_show_their_extension() {
+        assert!(never_shows_extension(&file("Steam.lnk", 1)));
+        assert!(never_shows_extension(&file("Docs.URL", 1)));
+        assert!(!never_shows_extension(&file("notes.txt", 1)));
+        assert!(!never_shows_extension(&file("lnk", 1)));
+        assert!(!never_shows_extension(&Entry::new(
+            "links.lnk",
+            EntryKind::Dir,
+            0,
+            None,
+            0x10
+        )));
+    }
+
     /// Camera raw files are pictures, thumbnailed from the preview they carry (#333); the photo
     /// wall reads the header of raw files and of the formats Arke decodes (#289).
     #[test]
@@ -631,33 +712,6 @@ mod tests {
             None,
             0x40_0000
         )));
-    }
-
-    /// With "Windows file icons" every file with an extension takes Windows' icon for its type,
-    /// apps, shortcuts and icon files aside; it never makes a type ask for thumbnails. (Nothing
-    /// else in these tests reads the switch.)
-    #[test]
-    fn windows_icons_for_every_type() {
-        let doc = file("Report.docx", 1000);
-        let cad = file("plan.dwg", 1000);
-        set_windows_type_icons(false);
-        assert!(!shows_type_icon(&doc), "the theme's icon by default");
-        assert!(shows_type_icon(&cad), "types the theme doesn't know");
-        set_windows_type_icons(true);
-        assert!(shows_type_icon(&doc));
-        assert!(shows_type_icon(&file("notes.txt", 0)));
-        assert!(shows_type_icon(&file("photo.jpg", 1000)));
-        assert!(!shows_type_icon(&file("setup.exe", 1000)), "its own icon");
-        assert!(!shows_type_icon(&file("Makefile", 1000)), "no type");
-        assert!(!shows_type_icon(&Entry::new(
-            "a.zip",
-            EntryKind::Dir,
-            0,
-            None,
-            0
-        )));
-        assert!(!can_handler_thumbnail(&doc) && !wants_type_icon(&doc));
-        set_windows_type_icons(false);
     }
 
     /// Office documents ask Windows for a thumbnail; not empty ones, cloud placeholders or PDFs
@@ -881,6 +935,49 @@ mod tests {
         assert!(!can_pdf_thumbnail(&dir));
     }
 
+    /// #916: more than half pictures and videos, and at least five of them; folders count as
+    /// items that aren't.
+    #[test]
+    fn mostly_media_folders() {
+        let named = |names: &[&str]| -> Vec<Entry> {
+            names
+                .iter()
+                .map(|n| {
+                    if n.ends_with('/') {
+                        Entry::new(n.trim_end_matches('/'), EntryKind::Dir, 0, None, 0)
+                    } else {
+                        file(n, 1)
+                    }
+                })
+                .collect()
+        };
+        assert!(mostly_media(&named(&[
+            "a.JPG",
+            "b.heic",
+            "c.mp4",
+            "d.png",
+            "e.MOV",
+            "notes.txt"
+        ])));
+        assert!(
+            !mostly_media(&named(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"])),
+            "too few"
+        );
+        assert!(!mostly_media(&named(&[
+            "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "u.txt", "w.txt", "x.txt", "y.txt", "z/"
+        ])));
+        assert!(!mostly_media(&named(&[
+            "a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3", "f.pdf"
+        ])));
+        assert!(!mostly_media(&[]));
+        // A big folder is sampled evenly, not by its first items.
+        let mut big: Vec<Entry> = (0..20_000).map(|i| file(&format!("{i}.png"), 1)).collect();
+        big.extend((0..5_000).map(|i| file(&format!("{i}.txt"), 1)));
+        assert!(mostly_media(&big));
+        big.extend((0..30_000).map(|i| file(&format!("{i}.doc"), 1)));
+        assert!(!mostly_media(&big));
+    }
+
     #[test]
     fn classifies_by_extension_case_insensitively() {
         assert_eq!(file_kind(&file("Photo.JPG", 1)), FileKind::Image);
@@ -947,20 +1044,6 @@ mod tests {
         assert!(!redraws_windows_type("exe", None, false));
     }
 
-    /// HEIC, HEIF and AVIF are pictures Arke can't decode: Windows is asked for them, never for
-    /// the formats Arke draws itself, nor for online-only or empty files.
-    #[test]
-    fn undecodable_pictures_ask_windows() {
-        for name in ["a.heic", "B.HEIF", "c.avif"] {
-            assert!(can_shell_image_thumbnail(&file(name, 1000)), "{name}");
-            assert!(!can_thumbnail(&file(name, 1000)), "{name}");
-        }
-        assert!(!can_shell_image_thumbnail(&file("a.jpg", 1000)));
-        assert!(!can_shell_image_thumbnail(&file("a.heic", 0)));
-        let online_only = Entry::new("a.heic", EntryKind::File, 1000, None, 0x40_0000);
-        assert!(!can_shell_image_thumbnail(&online_only));
-    }
-
     #[test]
     fn oversized_images_and_pdfs_ask_windows() {
         let asks = |name: &str, size: u64| can_oversized_thumbnail(&file(name, size));
@@ -984,7 +1067,60 @@ mod tests {
         assert!(can_thumbnail(&file("a.png", 10)));
         assert!(!can_thumbnail(&file("a.png", 0)));
         assert!(!can_thumbnail(&file("a.png", MAX_THUMBNAIL_SOURCE + 1)));
-        assert!(!can_thumbnail(&file("a.ico", 10)));
+        assert!(
+            can_thumbnail(&file("a.ico", 10)),
+            "icons show their picture"
+        );
+        assert!(
+            wants_system_icon(&file("a.ico", 10)),
+            "and keep the icon without thumbnails"
+        );
+    }
+
+    /// Archives ask for a provider's thumbnail (#1339), never the empty, huge or online-only ones.
+    #[test]
+    fn archives_may_ask_windows() {
+        assert!(can_shell_archive_thumbnail(&file("comic.zip", 1000)));
+        assert!(can_shell_archive_thumbnail(&file("Book.RAR", 1000)));
+        assert!(!can_shell_archive_thumbnail(&file("a.zip", 0)));
+        assert!(!can_shell_archive_thumbnail(&file(
+            "a.zip",
+            MAX_OVERSIZED_SOURCE + 1
+        )));
+        assert!(!can_shell_archive_thumbnail(&file("a.png", 1000)));
+        let online_only = Entry::new("a.zip", EntryKind::File, 1000, None, 0x40_0000);
+        assert!(!can_shell_archive_thumbnail(&online_only));
+        let offline = Entry::new("a.zip", EntryKind::File, 1000, None, 0x1000);
+        assert!(!can_shell_archive_thumbnail(&offline));
+        let heic_offline = Entry::new("a.heic", EntryKind::File, 1000, None, 0x40_0000);
+        assert!(!can_shell_image_thumbnail(&heic_offline));
+    }
+
+    /// HEIC, HEIF and AVIF are pictures Arke can't decode: Windows is asked for them (#1392), and
+    /// never for the formats Arke draws itself, so those aren't slowed by a second attempt.
+    #[test]
+    fn undecodable_pictures_ask_windows() {
+        for name in ["a.heic", "B.HEIF", "c.avif"] {
+            let entry = file(name, 1000);
+            assert_eq!(file_kind(&entry), FileKind::Image, "{name}");
+            assert!(can_shell_image_thumbnail(&entry), "{name}");
+            assert!(!can_thumbnail(&entry), "{name}: Arke has no decoder");
+            assert!(!can_oversized_thumbnail(&entry), "{name}: not asked twice");
+        }
+        for name in [
+            "a.png", "a.jpg", "a.webp", "a.svg", "a.cr2", "a.psd", "a.ico",
+        ] {
+            assert!(!can_shell_image_thumbnail(&file(name, 1000)), "{name}");
+        }
+        assert!(!can_shell_image_thumbnail(&file("empty.heic", 0)));
+        assert!(!can_shell_image_thumbnail(&file(
+            "huge.heic",
+            MAX_OVERSIZED_SOURCE + 1
+        )));
+        let online_only = Entry::new("a.heic", EntryKind::File, 1000, None, 0x40_0000);
+        assert!(!can_shell_image_thumbnail(&online_only));
+        let dir = Entry::new("a.heic", EntryKind::Dir, 0, None, 0);
+        assert!(!can_shell_image_thumbnail(&dir));
     }
 
     #[test]

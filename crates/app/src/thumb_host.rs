@@ -64,6 +64,9 @@ enum Kind {
     DocProps,
     /// Writes [`Request::edit`] into the file, then reads its editable details again.
     SetDocProp,
+    /// What Windows' thumbnail cache holds of a file, running no thumbnail provider: an
+    /// online-only cloud file isn't downloaded for it (#1317).
+    Cached,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -92,6 +95,9 @@ struct Reply {
     /// Why a [`Kind::SetDocProp`] didn't write.
     #[serde(default)]
     error: Option<String>,
+    /// Why there is no picture, in the words of the system's error, for the log.
+    #[serde(default)]
+    why: Option<String>,
 }
 
 /// Why no answer came about the file itself.
@@ -131,6 +137,7 @@ pub(crate) fn run() {
             details: None,
             props: None,
             error: None,
+            why: None,
         };
         match request.kind {
             Kind::Details => reply.details = details_of(&request.path),
@@ -143,11 +150,13 @@ pub(crate) fn run() {
                 }
                 reply.props = doc_props_of(&request.path);
             }
-            kind => {
-                reply.picture = make(kind, &request.path, request.max_side)
-                    .and_then(|t| arke_core::thumb_cache::encode(&t))
-                    .map(|bytes| arke_core::format::hex(&bytes));
-            }
+            kind => match make(kind, &request.path, request.max_side) {
+                Ok(t) => match arke_core::thumb_cache::encode(&t) {
+                    Some(bytes) => reply.picture = Some(arke_core::format::hex(&bytes)),
+                    None => reply.why = Some("the picture could not be encoded".into()),
+                },
+                Err(why) => reply.why = Some(why),
+            },
         }
         let Ok(line) = serde_json::to_string(&reply) else {
             continue;
@@ -159,18 +168,21 @@ pub(crate) fn run() {
 }
 
 #[cfg(not(test))]
-fn make(kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
+fn make(kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
     match kind {
         Kind::Video => crate::platform::sys::make_video_thumbnail(path, max_side),
+        Kind::Cached => crate::platform::sys::make_cached_thumbnail(path, max_side),
         // A small page is drawn bigger and shrunk by averaging, as Windows' own thumbnails are:
         // drawn at the small size its text breaks into dots and looks blurred.
         Kind::Pdf => {
             let drawn = max_side.saturating_mul(pdf_oversample(max_side));
             crate::platform::sys::render_pdf_page(path, 0, (drawn, drawn))
-                .ok()
                 .map(|r| arke_core::thumbs::shrink(r.image, max_side))
+                .map_err(|e| format!("the PDF renderer failed: {e}"))
         }
-        Kind::Details | Kind::DocProps | Kind::SetDocProp => None,
+        Kind::Details | Kind::DocProps | Kind::SetDocProp => {
+            Err("not a picture request".to_owned())
+        }
     }
 }
 
@@ -248,13 +260,14 @@ fn details_of(path: &Path) -> Option<MediaDetails> {
             std::thread::sleep(Duration::from_secs(60));
         }
     }
-    (!name.starts_with("none")).then(|| MediaDetails::from_raw(1920, 1080, 600_000_000, 5_000_000))
+    (!name.starts_with("none"))
+        .then(|| MediaDetails::from_raw(1920, 1080, 600_000_000, 5_000_000, 29_970))
 }
 
 /// In tests the host is the test binary itself, and file names choose what happens: `hang*` never
 /// answers, `crash*` ends the process, `none*` has no thumbnail, `slow*` takes a moment.
 #[cfg(test)]
-fn make(_kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
+fn make(_kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
     let name = path
         .file_name()
         .map_or_default(|n| n.to_string_lossy().into_owned());
@@ -267,13 +280,13 @@ fn make(_kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
         std::process::exit(3);
     }
     if name.starts_with("none") {
-        return None;
+        return Err("no provider made a picture (test)".to_owned());
     }
     if name.starts_with("slow") {
         std::thread::sleep(Duration::from_millis(300));
     }
     let side = max_side.clamp(1, 32);
-    Some(Thumbnail {
+    Ok(Thumbnail {
         width: side,
         height: side,
         rgba: vec![200; (side * side * 4) as usize],
@@ -319,6 +332,18 @@ pub(crate) fn video_thumbnail(path: &Path, max_side: u32) -> Result<Option<Thumb
     ask(
         &mut STATE.get_or_init(Mutex::default).lock(),
         Kind::Video,
+        path,
+        max_side,
+    )
+}
+
+/// The thumbnail Windows' thumbnail cache holds for `path`, fitted within `max_side`, asked in the
+/// video host; no thumbnail provider runs, so an online-only cloud file stays in the cloud
+/// (#1317). `Ok(None)` when the cache has none.
+pub(crate) fn cached_thumbnail(path: &Path, max_side: u32) -> Result<Option<Thumbnail>, HostError> {
+    ask(
+        &mut STATE.get_or_init(Mutex::default).lock(),
+        Kind::Cached,
         path,
         max_side,
     )
@@ -392,10 +417,52 @@ fn ask(
     path: &Path,
     max_side: u32,
 ) -> Result<Option<Thumbnail>, HostError> {
-    Ok(exchange(state, kind, path, max_side, None)?
+    let reply = exchange(state, kind, path, max_side, None)?;
+    let why = reply.as_ref().and_then(|r| r.why.clone());
+    let picture = reply
         .and_then(|reply| reply.picture)
         .and_then(|hex| arke_core::format::from_hex(&hex))
-        .and_then(|bytes| arke_core::thumb_cache::decode(&bytes)))
+        .and_then(|bytes| arke_core::thumb_cache::decode(&bytes));
+    if picture.is_none() {
+        note_gave_up(kind, path, why.as_deref());
+    }
+    Ok(picture)
+}
+
+/// Cases of [`gave_up_note`] already logged in this run.
+static GAVE_UP_LOGGED: arke_core::once::Seen = arke_core::once::Seen::new();
+
+/// The case and the log line for a file Windows made no thumbnail of: which source was asked (the
+/// shell's thumbnail providers, or the PDF renderer), for which type, and why it gave up. The
+/// case is the source and the extension, so one type's files make one line.
+fn gave_up_note(kind: Kind, path: &Path, why: Option<&str>) -> (String, String) {
+    let ext = path
+        .extension()
+        .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
+    let source = match kind {
+        Kind::Pdf => "the PDF renderer",
+        Kind::Video | Kind::Details | Kind::DocProps | Kind::SetDocProp => {
+            "Windows' thumbnail providers"
+        }
+        Kind::Cached => "Windows' thumbnail cache",
+    };
+    let why = why.unwrap_or("it gave no answer (stalled or crashed)");
+    (
+        format!("{source}: .{ext}"),
+        format!(
+            "thumbnail: {source} made none for .{ext} files (first seen: {}); gave up: {why}",
+            path.display()
+        ),
+    )
+}
+
+/// Logs a file Windows made no thumbnail of ([`gave_up_note`]), once per run for each source and
+/// type: a folder of such files would otherwise fill the log.
+fn note_gave_up(kind: Kind, path: &Path, why: Option<&str>) {
+    let (case, line) = gave_up_note(kind, path, why);
+    if GAVE_UP_LOGGED.first(&case) {
+        log::info!("{line}");
+    }
 }
 
 /// Sends one request and waits for its reply; `Ok(None)` when the host stalled on it (and was
@@ -426,7 +493,10 @@ fn exchange(
                     state.host = Some(host);
                 }
                 Err(err) => {
-                    log::warn!("thumbnail host can't start: {err}");
+                    log::warn!(
+                        "thumbnail host can't start: {err} (code {})",
+                        crate::platform::os_code(&err)
+                    );
                     state.blocked_until = Some(Instant::now() + SPAWN_COOLDOWN);
                     return Err(HostError::Unavailable(err.to_string()));
                 }
@@ -584,6 +654,29 @@ pub(crate) mod tests {
             .and_then(|s| s.lock().host.as_ref().map(|h| h.child.id()))
     }
 
+    /// A file with no thumbnail is logged once per source and type, naming the source and the
+    /// reason; another type, or another source, is another line.
+    #[test]
+    fn a_gave_up_note_names_the_source_and_why() {
+        let seen = arke_core::once::Seen::new();
+        let note = |kind, name: &str, why| {
+            gave_up_note(kind, &PathBuf::from(format!(r"C:\pics\{name}")), why)
+        };
+        let (case, line) = note(Kind::Video, "IMG_1.HEIC", Some("no handler (0x80004005)"));
+        assert_eq!(case, "Windows' thumbnail providers: .heic");
+        assert!(line.contains("Windows' thumbnail providers"), "{line}");
+        assert!(line.contains(".heic"), "{line}");
+        assert!(line.contains("no handler (0x80004005)"), "{line}");
+        assert!(seen.first(&case));
+        let (again, _) = note(Kind::Video, "IMG_2.heic", None);
+        assert!(!seen.first(&again), "the same type is logged once");
+        let (other, line) = note(Kind::Video, "a.zip", None);
+        assert!(seen.first(&other), "another type is another line");
+        assert!(line.contains("stalled or crashed"), "{line}");
+        let (pdf, _) = note(Kind::Pdf, "a.pdf", Some("damaged"));
+        assert_eq!(pdf, "the PDF renderer: .pdf");
+    }
+
     /// A real host process answers; a file without a thumbnail is `Ok(None)`.
     #[test]
     fn a_host_process_answers() {
@@ -649,6 +742,7 @@ pub(crate) mod tests {
         let details = clip("trip.mp4").unwrap().expect("details");
         assert_eq!(details.resolution(), Some((1920, 1080)));
         assert_eq!(details.duration_ms, Some(60_000));
+        assert_eq!(details.frame_rate, Some(29_970), "read with the rest");
         assert!(
             ask_for("trip.mp4").unwrap().is_some(),
             "thumbnails still work"

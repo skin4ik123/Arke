@@ -272,6 +272,9 @@ pub(crate) struct RecycleBin {
     list_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// A row took the left press that is going to the list next: it starts no rectangle.
     row_pressed: bool,
+    /// A column divider being dragged: the column, where the pointer pressed and the column's
+    /// width then.
+    col_drag: Option<(crate::prefs::Col, Pixels, Pixels)>,
     ask: Option<Ask>,
     /// Empty or Restore all asked for from outside the page (the sidebar's row menu, #679) before
     /// the whole bin was listed: asked once it is, as the page's own buttons do.
@@ -533,6 +536,7 @@ impl RecycleBin {
             marquee: None,
             list_bounds: Rc::default(),
             row_pressed: false,
+            col_drag: None,
             ask: None,
             queued_ask: None,
             only_asks: false,
@@ -1832,7 +1836,7 @@ impl RecycleBin {
                 .absolute()
                 .right(theme::s_16())
                 .bottom(theme::s_16())
-                .w(crate::theme::scaled_px(360.))
+                .w(crate::explorer::toast_width())
                 .flex()
                 .flex_col()
                 .gap(theme::s_8())
@@ -1953,7 +1957,7 @@ impl RecycleBin {
                 d.child(self.header_cell(
                     t!("recycle.col_from"),
                     Column::From,
-                    Some(theme::col_location()),
+                    Some(crate::prefs::width(crate::prefs::Col::Location)),
                     cx,
                 ))
             })
@@ -1996,6 +2000,7 @@ impl RecycleBin {
         let label: SharedString = label.to_string().into();
         let cell = div()
             .id(SharedString::from(format!("recycle-header-{column:?}")))
+            .debug_selector(move || format!("recycle-header-{column:?}"))
             .a11y_column_header(label.clone(), active.then_some(self.sort.1))
             .flex()
             .h_full()
@@ -2013,10 +2018,80 @@ impl RecycleBin {
                 this.set_sort(column, cx);
             }));
         match width {
-            Some(w) if column == Column::Size => cell.w(w).flex_none().justify_end(),
-            Some(w) => cell.w(w).flex_none(),
-            None => cell.flex_1().min_w_0(),
+            Some(w) => {
+                let cell = if column == Column::Size {
+                    cell.w(w).flex_none().justify_end()
+                } else {
+                    cell.w(w).flex_none()
+                };
+                // The same widths the Details view and the search results keep.
+                let resize = match column {
+                    Column::From => crate::prefs::Col::Location,
+                    Column::Deleted => crate::prefs::Col::Modified,
+                    Column::Size => crate::prefs::Col::Size,
+                    Column::Name => return cell.into_any_element(),
+                };
+                cell.relative()
+                    .child(self.column_resize_handle(resize, cx))
+                    .into_any_element()
+            }
+            None => cell.flex_1().min_w_0().into_any_element(),
         }
+    }
+
+    /// Divider in the gap before a column, on its left edge: the name takes what is left, so the
+    /// columns sit against the right edge and dragging it left widens the column. Like the Details
+    /// view's dividers; a double-click gives the column its default width back.
+    fn column_resize_handle(
+        &self,
+        col: crate::prefs::Col,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use crate::splitter::{DragEnd, Look, Splitter};
+        // Columns are 12 px apart: the divider sits in the middle, 8 px wide for an easy grab.
+        let hit = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-10.))
+            .w(theme::scaled_px(8.))
+            .flex()
+            .justify_center();
+        let line = div()
+            .w(px(1.))
+            .h(theme::scaled_px(14.))
+            .my_auto()
+            .bg(theme::line());
+        let dragging = self.col_drag.is_some_and(|d| d.0 == col);
+        Splitter::new(
+            ("recycle-col-resize", col as usize),
+            gpui::CursorStyle::ResizeLeftRight,
+        )
+        .look(Look::Subtle)
+        .dragging(dragging)
+        .on_start(cx.listener(move |this, e: &MouseDownEvent, _, _| {
+            this.col_drag = Some((col, e.position.x, crate::prefs::width(col)));
+        }))
+        .on_double_click(cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+            crate::prefs::set_width(col, None, cx);
+            crate::prefs::save_widths(cx);
+        }))
+        // The column's right edge stays put, its left edge follows the pointer.
+        .on_drag(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+            if let Some((c, from, start)) = this.col_drag
+                && c == col
+            {
+                crate::prefs::set_width(col, Some(start + from - e.position.x), cx);
+                cx.notify();
+            }
+        }))
+        .on_end(cx.listener(|this, _: &DragEnd, _, cx| {
+            if this.col_drag.take().is_some() {
+                crate::prefs::save_widths(cx);
+                cx.notify();
+            }
+        }))
+        .render(hit, line)
     }
 
     #[expect(
@@ -2113,17 +2188,17 @@ impl RecycleBin {
                         d.child(
                             // A long path loses its middle, as search results' Location does
                             // (#625): the drive stays, and so does the folder it was in (#1218).
-                            crate::explorer::location_box(theme::col_location())
-                                .text_color(theme::text_muted())
-                                .child(SharedString::from(item.from.display().to_string())),
+                            crate::explorer::location_box(crate::prefs::width(
+                                crate::prefs::Col::Location,
+                            ))
+                            .text_color(theme::text_muted())
+                            .child(SharedString::from(item.from.display().to_string())),
                         )
                     })
                     .child(
-                        div()
-                            .w(crate::prefs::modified_width())
-                            .flex_none()
-                            .text_color(theme::text_muted())
-                            .child(deleted),
+                        // The file list's date cell: one line, ending in "…" when the column is
+                        // narrower than the date (#1304: it wrapped to two lines).
+                        crate::explorer::date_cell(deleted.into(), crate::prefs::modified_width()),
                     )
                     .child(
                         div()
@@ -2588,17 +2663,20 @@ mod tests {
             .iter()
             .map(|n| PathBuf::from(r"C:\o").join(n))
             .collect();
-        let failure = |path: &str| {
+        // Joined rather than spelled out, so the separator is the system's.
+        let failure = |names: &[&str]| {
             ItemFailure::new(
-                PathBuf::from(path),
+                names
+                    .iter()
+                    .fold(PathBuf::from(r"C:\o"), |path, name| path.join(name)),
                 arke_core::failure::FailReason::StillBusy,
                 String::new(),
             )
         };
         let failed = [
-            failure(r"C:\o\b.txt"),
-            failure(r"C:\o\dir\x.txt"),
-            failure(r"C:\o\dir\y.txt"),
+            failure(&["b.txt"]),
+            failure(&["dir", "x.txt"]),
+            failure(&["dir", "y.txt"]),
         ];
         assert_eq!(purge_tally(&origins, &failed), (2, 2));
         assert_eq!(purge_tally(&origins, &[]), (4, 0));
