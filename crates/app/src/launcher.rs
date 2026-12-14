@@ -1110,7 +1110,9 @@ impl Launcher {
     /// Esc: the text cleared first, then back to the start, then the launcher closed.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.query(cx).is_empty() {
+            // set_text reports no change: the rows go back to the page as typing would.
             self.input.update(cx, |input, cx| input.set_text("", cx));
+            self.typed(cx);
         } else if self.view != self.start {
             self.view = self.start;
             self.lit = None;
