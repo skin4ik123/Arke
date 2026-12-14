@@ -714,7 +714,7 @@ impl PhotoViewer {
                             if self.slides.is_some() {
                                 Icon::Pause
                             } else {
-                                Icon::FtSlides
+                                Icon::PlayBadge
                             },
                             t!("photos.slide_show").into(),
                         )

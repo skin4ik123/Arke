@@ -96,11 +96,14 @@ pub(super) fn toggle(shared: &Shared, cx: &mut App) {
         }
         return;
     }
-    open_overview(shared, cx);
+    open_overview(shared, true, cx);
 }
 
-/// Opens the overview on every screen, with that screen's windows.
-fn open_overview(shared: &Shared, cx: &mut App) {
+/// Opens the overview on every screen, with that screen's windows; with `take_keys`, the screen
+/// in front takes the keyboard (Win+Tab). Alt+Tab's leaves it where it is: the key hook hears its
+/// Tab, Esc and Alt, and taking the keys would make Windows see an Alt press of this process's
+/// (`take_foreground`) while the user holds Alt.
+fn open_overview(shared: &Shared, take_keys: bool, cx: &mut App) {
     let (tasks, bars) = {
         let shared = shared.borrow();
         let bars: Vec<_> = shared.bars.iter().map(|(_, bar)| *bar).collect();
@@ -154,8 +157,8 @@ fn open_overview(shared: &Shared, cx: &mut App) {
             .filter(|(.., place)| screen_of(place, &screens) == Some(screen.id))
             .cloned()
             .collect();
-        let keys = has_keys(screen);
-        let empty = keys && !any_windows;
+        let keys = take_keys && has_keys(screen);
+        let empty = has_keys(screen) && !any_windows;
         if let Some(view) = open_view(screen, &mine, picture.clone(), &session, keys, empty, cx) {
             session.borrow_mut().views.push(view);
         }
@@ -279,7 +282,7 @@ fn show_switcher(shared: &Shared, cx: &mut App) {
     };
     let open = shared.borrow().overview.clone();
     if open.is_none_or(|o| o.borrow().over()) {
-        open_overview(shared, cx);
+        open_overview(shared, false, cx);
     }
     light(shared, chosen, cx);
 }

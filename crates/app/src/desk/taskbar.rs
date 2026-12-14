@@ -168,6 +168,9 @@ pub(super) fn start(cx: &mut App) -> Shared {
     let for_keys = Rc::downgrade(&shared);
     cx.spawn(async move |cx| {
         while let Ok(key) = presses.recv_async().await {
+            if !matches!(key, StartKey::Launcher) {
+                log::info!("taskbar: {key:?}");
+            }
             cx.update(|cx| match key {
                 StartKey::Launcher => ask_for_launcher(cx),
                 StartKey::Overview => {
