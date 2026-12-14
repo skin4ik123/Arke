@@ -5,8 +5,10 @@
 //! the wheel zooms around the pointer (a zoom past the screen's size decodes the picture whole),
 //! a drag pans, a double click goes between fitting the window and 100 %, R and Shift+R turn the
 //! picture with Windows' own Rotate (lossless for a JPEG), Delete sends it to the Recycle Bin, F11
-//! fills the screen. HEIC, HEIF and AVIF are drawn by Windows' providers, a camera's raw file by
-//! the JPEG it carries. The window has Prostor's own title bar, as Properties has.
+//! fills the screen, F5 shows the folder as slides; the bar sets the picture as the desktop
+//! background or prints it with Windows' own commands. HEIC, HEIF and AVIF are drawn by Windows'
+//! providers, a camera's raw file by the JPEG it carries. The window has Prostor's own title bar,
+//! as Properties has.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,6 +42,9 @@ const ZOOM_STEP: f32 = 1.15;
 
 /// The furthest the picture zooms in, in screen pixels per picture pixel.
 const ZOOM_MAX: f32 = 16.;
+
+/// How long each picture shows in a slide show.
+const SLIDE_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// The biggest picture fetched out of an archive or off a server to be shown.
 pub(crate) const FETCH_MAX: u64 = 1 << 30;
@@ -121,6 +126,7 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
                 loading: None,
                 note: None,
                 info: false,
+                slides: None,
                 focus: cx.focus_handle(),
             };
             viewer.load(window, cx);
@@ -188,6 +194,9 @@ pub(crate) struct PhotoViewer {
     note: Option<SharedString>,
     /// The capture info shows over the picture (I).
     info: bool,
+    /// A slide show (F5): the task stepping on, and whether it filled the screen itself (it gives
+    /// the screen back when it stops).
+    slides: Option<(Task<()>, bool)>,
     focus: FocusHandle,
 }
 
@@ -442,6 +451,64 @@ impl PhotoViewer {
         .detach();
     }
 
+    /// Starts a slide show (full screen, the next picture every [`SLIDE_EVERY`], round to the
+    /// first after the last), or stops the one showing.
+    fn toggle_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, filled)) = self.slides.take() {
+            if filled && window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+            cx.notify();
+            return;
+        }
+        let filled = !window.is_fullscreen();
+        if filled {
+            window.toggle_fullscreen();
+        }
+        let task = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SLIDE_EVERY).await;
+                let stepped = this.update_in(cx, |this, window, cx| {
+                    // Round to the first after the last.
+                    let next = (this.index + 1) % this.files.len().max(1);
+                    this.step(next, window, cx);
+                });
+                if stepped.is_err() {
+                    return;
+                }
+            }
+        });
+        self.slides = Some((task, filled));
+        cx.notify();
+    }
+
+    /// Runs Windows' own command `verb` of the picture's menu on the picture shown ("Set as
+    /// desktop background", "Print"), off the UI thread; a word when it didn't run.
+    fn picture_verb(&mut self, verb: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.current().cloned() else {
+            return;
+        };
+        let shell = Arc::clone(&self.services.shell);
+        let owner = crate::shell::window_ref(window);
+        cx.spawn_in(window, async move |this, cx| {
+            let target = path.clone();
+            let ran = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::shell::run_menu_verb(&*shell, std::slice::from_ref(&target), verb, owner)
+                })
+                .await;
+            if !matches!(ran, Ok(true)) {
+                log::info!("photos: {verb} didn't run on {} ({ran:?})", path.display());
+                let _ = this.update(cx, |this, cx| {
+                    this.note = Some(t!("photos.cant_do").into_owned().into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Sends the picture shown to the Recycle Bin and shows the next one.
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.current().cloned() else {
@@ -500,10 +567,12 @@ impl PhotoViewer {
             "r" => self.turn(!shift, window, cx),
             "delete" => self.delete(window, cx),
             "f11" | "f" => window.toggle_fullscreen(),
+            "f5" => self.toggle_slides(window, cx),
             "i" => {
                 self.info = !self.info;
                 cx.notify();
             }
+            "escape" if self.slides.is_some() => self.toggle_slides(window, cx),
             "escape" => {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
@@ -638,6 +707,42 @@ impl PhotoViewer {
                             t!("photos.full_screen").into(),
                         )
                         .on_click(|_, window, _| window.toggle_fullscreen()),
+                    )
+                    .child(
+                        tool(
+                            "photo-slides",
+                            if self.slides.is_some() {
+                                Icon::Pause
+                            } else {
+                                Icon::FtSlides
+                            },
+                            t!("photos.slide_show").into(),
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, window, cx| {
+                                this.toggle_slides(window, cx);
+                            },
+                        )),
+                    )
+                    .child(div().w(px(1.)).h(theme::s_16()).bg(theme::line()))
+                    .child(
+                        tool(
+                            "photo-background",
+                            Icon::KfDesktop,
+                            t!("photos.set_background").into(),
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, window, cx| {
+                                this.picture_verb("setdesktopwallpaper", window, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        tool("photo-print", Icon::Printer, t!("photos.print").into()).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                this.picture_verb("print", window, cx);
+                            }),
+                        ),
                     )
                     .when_some(detail, |d, detail| {
                         d.child(
