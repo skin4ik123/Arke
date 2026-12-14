@@ -631,6 +631,10 @@ pub(crate) fn put_items_back(before: &[(String, (i32, i32))], watch: Duration) {
 /// the one before): once its strip is there, and once more for the shell's own moves after.
 const BAR_MOVE_READS: [Duration; 2] = [Duration::from_millis(1500), Duration::from_millis(2500)];
 
+/// When the layout is read again after the desktop started (each pause after the one before): a
+/// change made while it was starting told nothing, and the shell's view takes a moment to show it.
+const START_READS: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(7)];
+
 /// How long [`steady_work_areas`] waits at most, and how long the work areas must hold still.
 const WORK_AREA_WAIT: Duration = Duration::from_millis(2500);
 const WORK_AREA_STILL: Duration = Duration::from_millis(700);
@@ -1149,6 +1153,9 @@ impl Desk {
             own_folders: HashSet::new(),
         };
         this.reload(cx);
+        // A change made while it was starting (an update's installer ending, files coming in at
+        // logon) came before it listened: read again a little later.
+        Self::read_again_after(&START_READS, cx);
         Self::follow_taskbar_edge(cx);
         // The types under New, read ahead so the first menu lists them.
         this.read_new_types(cx);
@@ -1605,18 +1612,19 @@ impl Desk {
             let now = store.read(cx).settings.taskbar_edge;
             if now != edge {
                 edge = now;
-                Self::read_after_the_bar_moves(cx);
+                Self::read_again_after(&BAR_MOVE_READS, cx);
             }
         })
         .detach();
         if edge != TaskbarEdge::Bottom {
-            Self::read_after_the_bar_moves(cx);
+            Self::read_again_after(&BAR_MOVE_READS, cx);
         }
     }
 
-    fn read_after_the_bar_moves(cx: &mut Context<Self>) {
+    /// Reads the layout again after each of `pauses`, one after the other.
+    fn read_again_after(pauses: &'static [Duration], cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            for pause in BAR_MOVE_READS {
+            for &pause in pauses {
                 cx.background_executor().timer(pause).await;
                 if this.update(cx, Self::reload).is_err() {
                     return;
