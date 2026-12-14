@@ -286,6 +286,14 @@ impl Workspace {
         .detach();
     }
 
+    /// "Compress…" for a file of the active pane, as its menu opens it.
+    #[cfg(test)]
+    pub(crate) fn ask_compress_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.active_view().clone();
+        let targets = vec![(PathBuf::from(r"C:\w\a.txt"), false)];
+        self.ask_compress(&view, targets, "a", window, cx);
+    }
+
     /// Asks for the password of `archive` as the active pane's extraction would.
     #[cfg(test)]
     pub(crate) fn ask_password_for_test(

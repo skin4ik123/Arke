@@ -404,6 +404,16 @@ const SURFACES: &[Surface] = &[
         sources: &["dialog:archive-password"],
     },
     Surface {
+        name: "compress",
+        kind: Kind::Dialog,
+        open: |ws, cx| {
+            ws.update_in(cx, |ws, window, cx| {
+                ws.ask_compress_for_test(window, cx);
+            });
+        },
+        sources: &["dialog:compress"],
+    },
+    Surface {
         name: "empty the Recycle Bin",
         kind: Kind::Dialog,
         open: |ws, cx| {

@@ -1128,16 +1128,17 @@ fn a_pinned_tab_is_saved_when_last_tabs_is_off(cx: &mut TestAppContext) {
     );
 }
 
-/// The emailed log (#913's kind): `.7z` files set to open with Arke. Arke started with one shows it
-/// selected in its folder and says why it doesn't open it, instead of handing it back to Windows,
-/// which started Arke with it again every 130 ms, a window each time. A file of another type still
-/// opens with its program.
+/// The emailed log (#913's kind): files of a type set to open with Arke. Arke started with one
+/// shows it selected in its folder and says why it doesn't open it, instead of handing it back to
+/// Windows, which started Arke with it again every 130 ms, a window each time. A file of another
+/// type still opens with its program. (The log's `.7z` opens as a folder in Prostor now:
+/// `docs/fork/ARCHIVES.md`; an `.epub` stands for a type Prostor can't open.)
 #[gpui::test]
 fn a_file_that_opens_with_arke_is_shown_not_handed_back(cx: &mut TestAppContext) {
     let fs = fake_fs();
-    fs.insert_dir(r"C:\dl", vec![file("w.7z", 1), file("n.txt", 1)]);
+    fs.insert_dir(r"C:\dl", vec![file("w.epub", 1), file("n.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
-    shell.arke_types.lock().push("7z".to_owned());
+    shell.arke_types.lock().push("epub".to_owned());
     let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
     let first = ws.update(vcx, |ws, _| ws.active_view().clone());
     wait_until(vcx, &first, "a", loaded(r"C:\a"));
@@ -1154,12 +1155,12 @@ fn a_file_that_opens_with_arke_is_shown_not_handed_back(cx: &mut TestAppContext)
     };
 
     let before = window_ids(cx);
-    let window = opened_window(cx, &before, |cx| open(cx, r"C:\dl\w.7z"));
+    let window = opened_window(cx, &before, |cx| open(cx, r"C:\dl\w.epub"));
     let view = loaded_view(cx, window, r"C:\dl");
     until(cx, "the file selected, with a note", |cx| {
         cx.update(|cx| {
             let v = view.read(cx);
-            selected_names(v) == ["w.7z"] && v.error.is_some()
+            selected_names(v) == ["w.epub"] && v.error.is_some()
         })
     });
     assert!(shell.opened.lock().is_empty(), "not handed back to Windows");

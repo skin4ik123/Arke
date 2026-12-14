@@ -1724,6 +1724,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/workspace/dialogs.rs net_dialog_for_test", REACHES),
     // Asks as an extraction does, without a real encrypted archive to extract.
     ("app/workspace/dialogs.rs ask_password_for_test", REACHES),
+    // Opens Compress… as the files menu does, without a menu to click through.
+    ("app/workspace/dialogs.rs ask_compress_for_test", REACHES),
     ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),
     ("app/workspace/nav.rs run_menu_row_for_test", INSIDE),
     ("app/workspace/recycle_page.rs recycle_for_test", REACHES),

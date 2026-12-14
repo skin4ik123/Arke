@@ -531,6 +531,13 @@ impl Explorer {
         }
         self.show_loading = false;
         self.loading_task = None;
+        // An archive handed over (Prostor opens its type, a path given) opens as a folder.
+        if kind != NavKind::Refresh
+            && let Some(folder) = arke_core::archive::browse::folder_of(&path)
+        {
+            self.navigate(folder, kind, cx);
+            return;
+        }
         // A refresh of a folder that has since become a file only shows the folder around it.
         let kind = if kind == NavKind::Refresh {
             NavKind::New
