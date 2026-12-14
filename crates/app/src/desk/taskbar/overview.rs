@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Bounds, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, RenderImage, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, div, img, point, px, rgb, size,
+    KeyDownEvent, MouseButton, MouseMoveEvent, ParentElement as _, Render, RenderImage,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, point, px, rgb, size,
 };
 use rust_i18n::t;
 
@@ -311,9 +311,24 @@ pub(super) fn switch_end(shared: &Shared, cx: &mut App) {
     let chosen = switcher.order[switcher.at];
     let open = shared.borrow().overview.clone();
     match open.filter(|_| switcher.shown) {
-        Some(open) => close(&open, Some(chosen), cx),
+        // The picture lit is the one chosen: the pointer may have lit another than Tab did.
+        Some(open) => {
+            let lit = lit_window(&open, cx).unwrap_or(chosen);
+            close(&open, Some(lit), cx);
+        }
         None => shell_desk::bring_forward(chosen),
     }
+}
+
+/// The window whose picture is lit in the overview (by Tab or under the pointer), if any.
+fn lit_window(open: &Open, cx: &App) -> Option<WindowRef> {
+    let views = open.borrow().views.clone();
+    views.iter().find_map(|view| {
+        let this = view.read(cx).ok()?;
+        this.lit
+            .and_then(|ix| this.tiles.get(ix))
+            .map(|tile| tile.window)
+    })
 }
 
 /// Esc while Alt is held: the switcher closes, nothing chosen.
@@ -469,6 +484,10 @@ pub(super) struct Overview {
     flown: Option<Vec<Rect>>,
     /// The tile under the pointer or chosen with the arrows.
     lit: Option<usize>,
+    /// Where the pointer first was over the overview, and whether it has moved since: a pointer
+    /// resting where a picture lands doesn't light it (nor choose it with Alt+Tab's Alt).
+    pointer_from: Option<gpui::Point<gpui::Pixels>>,
+    pointer_moved: bool,
     /// No windows anywhere: says so.
     empty: bool,
     focus: FocusHandle,
@@ -528,6 +547,8 @@ impl Overview {
             opened: Instant::now(),
             flown: None,
             lit: None,
+            pointer_from: None,
+            pointer_moved: false,
             empty,
             focus: cx.focus_handle(),
         };
@@ -742,7 +763,7 @@ impl Overview {
                     .items_center()
                     .child(label.opacity(titles))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered {
+                        if *hovered && this.pointer_moved {
                             this.lit = Some(ix);
                         } else if this.lit == Some(ix) {
                             this.lit = None;
@@ -758,6 +779,39 @@ impl Overview {
                     )
             })
             .collect()
+    }
+
+    /// The pointer over the overview: once it has really moved, the picture under it is lit.
+    fn pointer_moved(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = *self.pointer_from.get_or_insert(event.position);
+        if !self.pointer_moved {
+            let (dx, dy) = (
+                f32::from(event.position.x - from.x),
+                f32::from(event.position.y - from.y),
+            );
+            if dx.hypot(dy) < 4. {
+                return;
+            }
+            self.pointer_moved = true;
+        }
+        let scale = window.scale_factor();
+        let (x, y) = (
+            f32::from(event.position.x) * scale,
+            f32::from(event.position.y) * scale,
+        );
+        let under = self.tiles.iter().position(|t| {
+            let (l, top, r, b) = t.spot;
+            (l as f32..r as f32).contains(&x) && (top as f32..b as f32).contains(&y)
+        });
+        if under.is_some() && under != self.lit {
+            self.lit = under;
+            cx.notify();
+        }
     }
 
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -864,6 +918,7 @@ impl Render for Overview {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.leave(cx)),
             )
+            .on_mouse_move(cx.listener(Self::pointer_moved))
             .size_full()
             .relative()
             .ui_font()
