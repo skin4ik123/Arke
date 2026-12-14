@@ -12,3 +12,8 @@ other software packages."
 
 `build.sh OUT_DIR` builds it from RARLAB's source (the version and its SHA-256 are pinned there)
 with mingw-w64; the installer takes it with `/DUnrarExe=<path>` and leaves it out without.
+
+Prostor runs only the very UnRAR it was built with: the build gets that file's SHA-256 as
+`PROSTOR_UNRAR_SHA256`, and a `unrar.exe` beside `prostor.exe` with another is never run (a build
+without the hash runs none). A password goes to UnRAR on its input when it is plain ASCII (UnRAR
+reads it there in the ANSI code page), off the command line; another only as an argument.

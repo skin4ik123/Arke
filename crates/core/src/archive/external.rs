@@ -60,11 +60,7 @@ pub fn find() -> Option<Tool> {
                 return Some(Tool::SevenZip(exe));
             }
         }
-        if let Some(exe) = std::env::current_exe()
-            .ok()
-            .and_then(|own| Some(own.parent()?.join(BUNDLED_UNRAR)))
-            .filter(|exe| exe.is_file())
-        {
+        if let Some(exe) = bundled_unrar() {
             return Some(Tool::UnRar(exe));
         }
         for dir in &candidates.rar {
@@ -79,6 +75,38 @@ pub fn find() -> Option<Tool> {
 
 /// The UnRAR the installer puts beside `prostor.exe` (`installer/unrar/`).
 pub const BUNDLED_UNRAR: &str = "unrar.exe";
+
+/// SHA-256 of the UnRAR built for this Prostor (`installer/unrar/build.sh`), given to its build
+/// as `PROSTOR_UNRAR_SHA256`; a build without one runs none.
+#[cfg(windows)]
+const BUNDLED_UNRAR_SHA256: Option<&str> = option_env!("PROSTOR_UNRAR_SHA256");
+
+/// The UnRAR beside `prostor.exe`, when it is the very one built with it ([`BUNDLED_UNRAR_SHA256`]):
+/// a program of that name put beside a copy of Prostor by anything else (in Downloads, say) is
+/// never run. Reads the file once (some 600 KB).
+#[cfg(windows)]
+fn bundled_unrar() -> Option<PathBuf> {
+    use sha2::{Digest as _, Sha256};
+    let want = BUNDLED_UNRAR_SHA256.filter(|hash| !hash.is_empty())?;
+    let exe = std::env::current_exe().ok()?.parent()?.join(BUNDLED_UNRAR);
+    let bytes = std::fs::read(&exe).ok()?;
+    let got = Sha256::digest(&bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{b:02x}");
+            hex
+        });
+    if got.eq_ignore_ascii_case(want.trim()) {
+        Some(exe)
+    } else {
+        log::warn!(
+            "archive: {} is not the UnRAR built with Prostor, not run",
+            exe.display()
+        );
+        None
+    }
+}
 
 #[cfg(windows)]
 struct Dirs {
@@ -204,7 +232,8 @@ fn judge(
     ))
 }
 
-/// Runs the tool, giving 7-Zip the password on its input, and returns what it wrote.
+/// Runs the tool, giving it the password on its input (7-Zip's always, UnRAR's when it can read
+/// it there), and returns what it wrote.
 fn run(
     tool: &Tool,
     args: &[&std::ffi::OsStr],
@@ -213,12 +242,15 @@ fn run(
 ) -> Result<Vec<u8>, ArchiveError> {
     let (exe, mut extra): (&Path, Vec<std::ffi::OsString>) = match tool {
         Tool::SevenZip(exe) => (exe, Vec::new()),
-        // UnRAR takes the password only as an argument (`-p-`: there is none to ask for), so it is
-        // used only where no 7-Zip is installed. Another user's programs can't read a process's
-        // command line on Windows; this user's could read Prostor's memory as well.
+        // UnRAR asks for the password (`-p`) and reads it from its input, in the ANSI code page:
+        // one in plain Latin letters, digits and signs goes there, off the command line. Another
+        // only as an argument, as UnRAR can't read it otherwise; another user's programs can't
+        // read a process's command line on Windows, and this user's could read Prostor's memory
+        // as well. `-p-`: there is none to ask for.
         Tool::UnRar(exe) => (
             exe,
             vec![match password {
+                Some(p) if unrar_reads(p) => "-p".into(),
                 Some(p) => format!("-p{p}").into(),
                 None => "-p-".into(),
             }],
@@ -233,10 +265,17 @@ fn run(
     }
     command.args(&all);
     let mut child = command.spawn().map_err(|e| failed(archive, e))?;
-    if let (Tool::SevenZip(_), Some(mut stdin)) = (tool, child.stdin.take()) {
-        // 7-Zip asks on its input when it needs the password; an empty line says there is none.
-        let line = format!("{}\n", password.unwrap_or(""));
-        let _ = stdin.write_all(line.as_bytes());
+    if let Some(mut stdin) = child.stdin.take() {
+        let line = match tool {
+            // 7-Zip asks on its input when it needs the password; an empty line says there is
+            // none.
+            Tool::SevenZip(_) => Some(password.unwrap_or("")),
+            // UnRAR asked to (`-p`, above).
+            Tool::UnRar(_) => password.filter(|p| unrar_reads(p)),
+        };
+        if let Some(line) = line {
+            let _ = stdin.write_all(format!("{line}\n").as_bytes());
+        }
     }
     let output = child.wait_with_output().map_err(|e| failed(archive, e))?;
     let errors = String::from_utf8_lossy(&output.stderr).into_owned()
@@ -247,6 +286,12 @@ fn run(
         Err(e) => Err(e),
         Ok(()) => Ok(output.stdout),
     }
+}
+
+/// Whether UnRAR reads `password` from its input as it is: printable ASCII (it reads in the ANSI
+/// code page, the same for these in every one), no line break.
+fn unrar_reads(password: &str) -> bool {
+    !password.is_empty() && password.bytes().all(|b| (0x20..0x7F).contains(&b))
 }
 
 /// Lists `archive`. A RAR whose names are hidden needs `password` for it.
@@ -541,6 +586,16 @@ mod tests {
         assert!(matches!(hidden, Err(ArchiveError::Encrypted)), "{hidden:?}");
         let listed = list(&tool, &seven, Some("secret")).unwrap();
         assert!(listed.iter().any(|i| i.path == "a.txt"), "{listed:?}");
+    }
+
+    /// A password goes to UnRAR on its input when it is plain ASCII, as UnRAR reads it there
+    /// (in the ANSI code page); another only as an argument.
+    #[test]
+    fn unrar_reads_plain_passwords_on_its_input() {
+        assert!(unrar_reads("Secret-2025!"));
+        assert!(!unrar_reads("пароль"));
+        assert!(!unrar_reads("two\nlines"));
+        assert!(!unrar_reads(""));
     }
 
     /// UnRAR's listing is read in the encoding its version wrote it in, no switch asked.
