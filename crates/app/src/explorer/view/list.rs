@@ -1032,6 +1032,12 @@ impl Explorer {
             .min_h_0()
             .min_w_0()
             .child(list)
+            // The wheel's notches glide (`scrollbar::wheel_glide`); over the list, under its
+            // scrollbar.
+            .child(crate::scrollbar::wheel_glide(
+                handle.0.borrow().base_handle.clone(),
+                Rc::clone(&self.scrollbar_drag),
+            ))
             .child(crate::scrollbar::scrollbar(
                 handle.0.borrow().base_handle.clone(),
                 Rc::clone(&self.scrollbar_drag),

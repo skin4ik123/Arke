@@ -11,12 +11,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    Along as _, Axis, Bounds, DispatchPhase, Div, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
-    ScrollEvent, ScrollHandle, Stateful, Styled, canvas, div, point, px,
+    Along as _, Axis, Bounds, DispatchPhase, Div, HitboxBehavior, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, ScrollEvent, ScrollHandle, Stateful, Styled, canvas, div, point, px,
 };
 
 use crate::theme;
@@ -66,6 +66,98 @@ pub struct ScrollbarState {
     grow: Cell<f32>,
     /// Last paint time (to advance the animation)
     painted: Cell<Option<Instant>>,
+    /// Where the mouse wheel's notches are taking the list ([`wheel_glide`]).
+    glide: Cell<Option<Glide>>,
+}
+
+/// A wheel's notches on their way: from the offset at the last notch to where they add up to.
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+    from: f32,
+    to: f32,
+    at: Instant,
+    /// The offset this glide set last: another one means something else moved the list.
+    last: f32,
+}
+
+/// How long a notch of the wheel glides, eased out: the list moves at once and settles softly, as
+/// macOS and Windows 11's own lists scroll.
+const GLIDE: Duration = Duration::from_millis(220);
+
+/// The offset `t` (0 to 1) of the way through a glide.
+fn glide_at(glide: &Glide, t: f32) -> f32 {
+    let eased = 1. - (1. - t.clamp(0., 1.)).powi(3);
+    glide.from + (glide.to - glide.from) * eased
+}
+
+/// Over a list (absolute, filling it, after the list): the mouse wheel's notches glide there
+/// over [`GLIDE`] instead of jumping a step at a time. A touchpad's moves are smooth already
+/// and pass on as they come, and so do sideways and Ctrl or Shift turns (zoom, sideways); with
+/// animation off every notch passes on too. A glide ends when something else moves the list (the
+/// scrollbar, the keys, a jump to an item).
+pub fn wheel_glide(handle: ScrollHandle, state: ScrollbarDrag) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            step_glide(&handle, &state, window);
+            let view = window.current_view();
+            let (handle, state) = (handle.clone(), Rc::clone(&state));
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture
+                    || event.delta.precise()
+                    || event.modifiers.control
+                    || event.modifiers.shift
+                    || !crate::motion::enabled()
+                    || !hitbox.should_handle_scroll(window)
+                {
+                    return;
+                }
+                let delta = event.delta.pixel_delta(window.line_height());
+                let max = f32::from(handle.max_offset().y);
+                if delta.y == px(0.) || delta.x != px(0.) || max <= 0. {
+                    return;
+                }
+                let now = f32::from(handle.offset().y);
+                let base = state.glide.get().map_or(now, |g| g.to);
+                state.glide.set(Some(Glide {
+                    from: now,
+                    to: (base + f32::from(delta.y)).clamp(-max, 0.),
+                    at: Instant::now(),
+                    last: now,
+                }));
+                cx.stop_propagation();
+                cx.notify(view);
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// A frame of the glide under way, if any: the list's offset set for now, and the next frame
+/// asked for until it is there.
+fn step_glide(handle: &ScrollHandle, state: &ScrollbarState, window: &mut gpui::Window) {
+    let Some(mut glide) = state.glide.get() else {
+        return;
+    };
+    let offset = handle.offset();
+    if (f32::from(offset.y) - glide.last).abs() > 0.5 {
+        state.glide.set(None);
+        return;
+    }
+    let t = glide.at.elapsed().as_secs_f32() / GLIDE.as_secs_f32();
+    let max = f32::from(handle.max_offset().y).max(0.);
+    let y = glide_at(&glide, t).clamp(-max, 0.);
+    handle.set_offset(point(offset.x, px(y)));
+    glide.last = y;
+    if t < 1. {
+        state.glide.set(Some(glide));
+        window.request_animation_frame();
+    } else {
+        state.glide.set(None);
+    }
 }
 
 impl ScrollbarState {
@@ -331,7 +423,8 @@ fn bar(handle: ScrollHandle, drag: ScrollbarDrag, axis: Axis) -> gpui::Canvas<Bo
 
 #[cfg(test)]
 mod tests {
-    use super::{always_shown, target_grow};
+    use super::{Glide, always_shown, glide_at, target_grow};
+    use std::time::Instant;
 
     /// Windows 10 has no dynamic scrollbars; Windows 11 follows "Always show scrollbars"
     /// (`DynamicScrollbars` = 0), and a missing value keeps the dynamic default.
@@ -358,5 +451,24 @@ mod tests {
         assert!((target_grow(true, false) - 1.).abs() < f32::EPSILON);
         assert!((target_grow(false, true) - 1.).abs() < f32::EPSILON);
         assert!((target_grow(true, true) - 1.).abs() < f32::EPSILON);
+    }
+
+    /// A glide starts where the list is, is most of the way there early on (moves at once), and
+    /// ends exactly where the notches add up to.
+    #[test]
+    fn a_glide_moves_at_once_and_lands_on_its_target() {
+        let glide = Glide {
+            from: 0.,
+            to: -300.,
+            at: Instant::now(),
+            last: 0.,
+        };
+        assert!(glide_at(&glide, 0.).abs() < f32::EPSILON);
+        assert!(glide_at(&glide, 0.3) < -150., "over half way by 30 %");
+        assert!((glide_at(&glide, 1.) + 300.).abs() < 1e-3);
+        assert!(
+            (glide_at(&glide, 2.) + 300.).abs() < 1e-3,
+            "held at the end"
+        );
     }
 }
