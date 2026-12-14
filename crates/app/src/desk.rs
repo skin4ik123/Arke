@@ -359,6 +359,11 @@ fn content_thumbnail(
         return None;
     }
     match kind {
+        // HEIC, HEIF and AVIF: the thumbnail host's, as in the explorer (Prostor's own HEIC
+        // decoder there, else Windows' provider); this process's decoders can't read them.
+        FileKind::Image if arke_core::filetype::is_shell_image_extension(&ext) => {
+            shell.video_thumbnail(path, side).ok().flatten()
+        }
         FileKind::Image if meta.len() <= MAX_THUMBNAIL_SOURCE => {
             let bytes = std::fs::read(path).ok()?;
             arke_core::thumbs::decode_thumbnail(&bytes, side).ok()

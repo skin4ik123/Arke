@@ -18,8 +18,11 @@ use crate::platform::desk::{DeskItem, DeskLayout, ItemKind};
 
 const MAGIC: &[u8; 8] = b"ARKEDESK";
 /// 2: pictures, videos and PDFs show their content (a cache of 1 holds their icons). 3: PDF
-/// pages drawn lighter (0.1.10): the pictures kept of them are made again.
-const VERSION: u32 = 3;
+/// pages drawn lighter (0.1.10): the pictures kept of them are made again. 4: HEIC, HEIF and
+/// AVIF pictures show their content (0.1.48): a cache of 3 is read, without their icons.
+const VERSION: u32 = 4;
+/// The oldest cache still read ([`VERSION`] says what it lacks).
+const OLDEST_READ: u32 = 3;
 
 /// The most a cached icon may hold, so a damaged file can't ask for a huge buffer.
 const MAX_ICON_BYTES: u32 = 1024 * 1024;
@@ -128,16 +131,18 @@ pub(super) fn read_layout(path: &Path) -> Option<DeskLayout> {
         .ok()?;
     let whole = (bytes.len() as u64) < LAYOUT_PART;
     decode_layout(&mut bytes.as_slice())
-        .map(|(_, layout)| layout)
+        .map(|(_, _, layout)| layout)
         // A layout longer than the part read: the whole cache, then.
         .or_else(|| if whole { None } else { read(path).map(|kept| kept.layout) })
 }
 
-/// The header and the layout: the icons' side and the items, `input` left at the icons.
-fn decode_layout(input: &mut &[u8]) -> Option<(u32, DeskLayout)> {
+/// The header and the layout: the cache's version, the icons' side and the items, `input` left
+/// at the icons.
+fn decode_layout(input: &mut &[u8]) -> Option<(u32, u32, DeskLayout)> {
     let mut magic = [0u8; 8];
     input.read_exact(&mut magic).ok()?;
-    if &magic != MAGIC || get_u32(input)? != VERSION {
+    let version = get_u32(input)?;
+    if &magic != MAGIC || !(OLDEST_READ..=VERSION).contains(&version) {
         return None;
     }
     let icon_px = get_u32(input)?;
@@ -161,6 +166,7 @@ fn decode_layout(input: &mut &[u8]) -> Option<(u32, DeskLayout)> {
         });
     }
     Some((
+        version,
         icon_px,
         DeskLayout {
             items,
@@ -171,7 +177,7 @@ fn decode_layout(input: &mut &[u8]) -> Option<(u32, DeskLayout)> {
 }
 
 fn decode(input: &mut &[u8]) -> Option<Kept> {
-    let (icon_px, layout) = decode_layout(input)?;
+    let (version, icon_px, layout) = decode_layout(input)?;
     let count = get_u32(input)?;
     if count > MAX_ITEMS {
         return None;
@@ -198,6 +204,10 @@ fn decode(input: &mut &[u8]) -> Option<Kept> {
                 },
             },
         );
+    }
+    // Kept before Prostor drew HEIC, HEIF and AVIF pictures: their icons are read again.
+    if version < 4 {
+        icons.retain(|parsing, _| !is_shell_image(parsing));
     }
     Some(Kept {
         icon_px,
@@ -265,9 +275,34 @@ fn get_str(input: &mut &[u8]) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// Whether `parsing` is a picture only the thumbnail host draws (HEIC, HEIF, AVIF).
+fn is_shell_image(parsing: &str) -> bool {
+    Path::new(parsing)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| arke_core::filetype::is_shell_image_extension(&e.to_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cache of 0.1.47 (version 3) is read, but the pictures it kept of HEIC files (their
+    /// icons then) are dropped, to be read again.
+    #[test]
+    fn a_version_3_cache_reads_without_its_heic_icons() {
+        let mut kept = sample();
+        let icon = kept.icons.values().next().unwrap().clone();
+        kept.icons.insert(r"C:\d\IMG_1.HEIC".to_owned(), icon);
+        let mut bytes = Vec::new();
+        encode(&kept, &mut bytes).unwrap();
+        bytes[8..12].copy_from_slice(&3u32.to_le_bytes());
+        let read = decode(&mut bytes.as_slice()).unwrap();
+        assert!(read.icons.contains_key(r"C:\d\a.txt"));
+        assert!(!read.icons.contains_key(r"C:\d\IMG_1.HEIC"));
+        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(decode(&mut bytes.as_slice()), None, "older than 3: ignored");
+    }
 
     fn sample() -> Kept {
         let mut icons = HashMap::new();
@@ -319,7 +354,7 @@ mod tests {
         let kept = sample();
         let mut bytes = Vec::new();
         encode(&kept, &mut bytes).unwrap();
-        let (icon_px, layout) = decode_layout(&mut bytes.as_slice()).unwrap();
+        let (_, icon_px, layout) = decode_layout(&mut bytes.as_slice()).unwrap();
         assert_eq!((icon_px, layout), (kept.icon_px, kept.layout));
     }
 
