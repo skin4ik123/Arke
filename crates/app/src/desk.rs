@@ -111,10 +111,41 @@ const TYPING_PAUSE: Duration = Duration::from_millis(1000);
 /// view again (the view is sized after the change is told).
 const SCREENS_SETTLE: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
 
-/// How long after the screens changed the shell's layout isn't drawn, and the pauses before it is
-/// read then (after the last of [`SCREENS_SETTLE`]: at 3 s and 5 s).
-const SCREENS_HOLD: Duration = Duration::from_secs(3);
-const SCREENS_READS: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
+/// After the screens changed (and [`SCREENS_SETTLE`]), how often the shell's layout is looked at
+/// until the shell is done with it, and the longest the icons wait for that. Windows 10 lays the
+/// icons out on what screens are left while a monitor sleeps, and puts them back many seconds after
+/// it woke; read once at a fixed moment, the icons stayed where the shell had them for a while.
+const SCREENS_LOOK: Duration = Duration::from_secs(1);
+const SCREENS_WAIT_MAX: Duration = Duration::from_secs(20);
+
+/// How many sets of screens' layouts are kept ([`Desk::layouts_by_screens`]).
+const SCREENS_KEPT: usize = 6;
+
+/// A set of screens, as a layout belongs to it: each screen's place, size and scale.
+type ScreensKey = Vec<((i32, i32, i32, i32), u32)>;
+
+/// The screens there are now, as a [`ScreensKey`].
+fn screens_key() -> ScreensKey {
+    shell_desk::screens()
+        .iter()
+        .map(|s| (s.whole, s.scale.to_bits()))
+        .collect()
+}
+
+/// Whether the shell has the icons of `read` where `kept` has them: those in both at the same
+/// places (an item added or deleted meanwhile doesn't count), the same spacing.
+fn same_places(read: &DeskLayout, kept: &DeskLayout) -> bool {
+    let kept_at: HashMap<&str, (i32, i32)> = kept
+        .items
+        .iter()
+        .map(|i| (i.parsing.as_str(), i.at))
+        .collect();
+    read.spacing == kept.spacing
+        && read
+            .items
+            .iter()
+            .all(|i| kept_at.get(i.parsing.as_str()).is_none_or(|at| *at == i.at))
+}
 
 /// How long after the last change the cache is written.
 const SAVE_PAUSE: Duration = Duration::from_secs(2);
@@ -808,6 +839,12 @@ struct Desk {
     failed_reads: u32,
     /// The screens changed: the shell's layout isn't read until then (`changed`).
     hold_layout_until: Option<Instant>,
+    /// The layout last read with each set of screens, so screens coming back (a monitor woken)
+    /// show their icons where they were at once, and the shell is waited for until it has put
+    /// them back there (`changed`).
+    layouts_by_screens: HashMap<ScreensKey, DeskLayout>,
+    /// The screens the desktop is laid out for now.
+    screens_key: ScreensKey,
     /// How many times the screens changed, so only the latest change's reads end the hold.
     screens_changes: u32,
     /// Where the left button went down on an item, for a drag's move.
@@ -954,6 +991,8 @@ impl Desk {
             refocus: false,
             failed_reads: 0,
             hold_layout_until: None,
+            layouts_by_screens: HashMap::new(),
+            screens_key: screens_key(),
             screens_changes: 0,
             press_at: None,
             handed_out: false,
@@ -1147,48 +1186,7 @@ impl Desk {
     /// and for the screens the window's size and place in the view too.
     fn changed(&mut self, changes: &[DeskChange], cx: &mut Context<Self>) {
         if changes.contains(&DeskChange::Screens) {
-            // Fitted outside this update: the move and size Windows tells the window of at once
-            // would find the app busy here and be lost. Now, and again once the shell has sized
-            // its view to the new screens (or work area), with its layout read then too.
-            // The layout is read only once the shell is done with it: a screen coming back (a
-            // monitor woken, a resolution changed) has the shell lay the icons out for a moment
-            // on what screens were left, then put them back; those moments aren't drawn.
-            self.hold_layout_until = Some(Instant::now() + SCREENS_HOLD);
-            // Another change of the screens during the wait makes this one's reads its.
-            self.screens_changes = self.screens_changes.wrapping_add(1);
-            let change = self.screens_changes;
-            let (me, view) = (self.me, self.view);
-            cx.spawn(async move |this, cx| {
-                for pause in std::iter::once(Duration::ZERO).chain(SCREENS_SETTLE) {
-                    if !pause.is_zero() {
-                        cx.background_executor().timer(pause).await;
-                    }
-                    if let Some(me) = me {
-                        shell_desk::embed(me, view);
-                    }
-                    let fitted = this.update(cx, |this, _| {
-                        this.origin = shell_desk::client_origin(this.view).unwrap_or(this.origin);
-                    });
-                    if fitted.is_err() {
-                        return;
-                    }
-                }
-                for pause in SCREENS_READS {
-                    cx.background_executor().timer(pause).await;
-                    let read = this.update(cx, |this, cx| {
-                        if this.screens_changes != change {
-                            return false;
-                        }
-                        this.hold_layout_until = None;
-                        this.reload(cx);
-                        true
-                    });
-                    if !matches!(read, Ok(true)) {
-                        return;
-                    }
-                }
-            })
-            .detach();
+            self.screens_changed(cx);
         }
         if changes
             .iter()
@@ -1214,12 +1212,111 @@ impl Desk {
         cx.notify();
     }
 
+    /// The screens changed (a monitor slept, woke, came or went; a resolution or scale changed).
+    /// The window is fitted outside this update: the move and size Windows tells the window of at
+    /// once would find the app busy here and be lost. Now, and again once the shell has sized its
+    /// view to the new screens (or work area).
+    ///
+    /// The shell's layout is taken only once the shell is done with it. A monitor coming back has
+    /// Windows lay the icons out for a while on what screens were left, then put them back (on
+    /// Windows 10 many seconds later). Screens seen before show their icons where they were at
+    /// once, and the shell is looked at every second until it has them there too; new screens
+    /// take the shell's layout once two looks a second apart agree. At most
+    /// [`SCREENS_WAIT_MAX`] either way.
+    fn screens_changed(&mut self, cx: &mut Context<Self>) {
+        let key = screens_key();
+        let kept = self.layouts_by_screens.get(&key).cloned();
+        if let Some(kept) = &kept {
+            self.put_places(kept);
+        }
+        log::info!(
+            "desktop: the screens changed ({} now; their icons' places {})",
+            key.len(),
+            if kept.is_some() { "known" } else { "new" }
+        );
+        self.screens_key = key;
+        self.hold_layout_until = Some(Instant::now() + SCREENS_WAIT_MAX);
+        // A read under way is of the screens before.
+        self.reading = None;
+        // Another change of the screens during the wait makes this one's looks its.
+        self.screens_changes = self.screens_changes.wrapping_add(1);
+        let change = self.screens_changes;
+        let (me, view) = (self.me, self.view);
+        let started = Instant::now();
+        cx.spawn(async move |this, cx| {
+            for pause in std::iter::once(Duration::ZERO).chain(SCREENS_SETTLE) {
+                if !pause.is_zero() {
+                    cx.background_executor().timer(pause).await;
+                }
+                if let Some(me) = me {
+                    shell_desk::embed(me, view);
+                }
+                let fitted = this.update(cx, |this, _| {
+                    this.origin = shell_desk::client_origin(this.view).unwrap_or(this.origin);
+                });
+                if fitted.is_err() {
+                    return;
+                }
+            }
+            let mut last: Option<DeskLayout> = None;
+            loop {
+                cx.background_executor().timer(SCREENS_LOOK).await;
+                let current = this.update(cx, |this, _| this.screens_changes == change);
+                if !matches!(current, Ok(true)) {
+                    return;
+                }
+                let read = cx
+                    .background_executor()
+                    .spawn(async { shell_desk::layout() })
+                    .await;
+                let waited = started.elapsed();
+                let done = match (&read, &kept) {
+                    (Some(read), Some(kept)) => same_places(read, kept),
+                    (Some(read), None) => last.as_ref() == Some(read),
+                    (None, _) => false,
+                };
+                if done || waited >= SCREENS_WAIT_MAX {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.screens_changes != change {
+                            return;
+                        }
+                        log::info!(
+                            "desktop: the shell's layout taken {:.1} s after the screens changed{}",
+                            waited.as_secs_f32(),
+                            if done { "" } else { " (waited the longest)" }
+                        );
+                        this.hold_layout_until = None;
+                        this.reload(cx);
+                    });
+                    return;
+                }
+                last = read;
+            }
+        })
+        .detach();
+    }
+
+    /// The icons where `kept` has them (those it has), until the shell's layout is read again.
+    fn put_places(&mut self, kept: &DeskLayout) {
+        let at: HashMap<&str, (i32, i32)> = kept
+            .items
+            .iter()
+            .map(|i| (i.parsing.as_str(), i.at))
+            .collect();
+        for item in &mut self.layout.items {
+            if let Some(place) = at.get(item.parsing.as_str()) {
+                item.at = *place;
+            }
+        }
+        self.layout.spacing = kept.spacing;
+    }
+
     /// Reads the shell's layout again (at the start, F5, whenever the desktop changed), off the
     /// UI thread: items, places, spacing, View and Sort by, and the files' modified times. An icon
     /// is kept when its file didn't change; the shell's own items (the Recycle Bin, full or empty)
     /// are read again, which costs no disk. The selection forgets what is gone.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        // The screens just changed: read once the shell is done (`changed`).
+        // The screens just changed: read once the shell is done (`screens_changed`).
         if self
             .hold_layout_until
             .is_some_and(|until| Instant::now() < until)
@@ -1286,6 +1383,16 @@ impl Desk {
             self.landing = Some((new, before));
         }
         self.layout = layout;
+        // Read with the screens settled: where these screens have their icons.
+        if self.hold_layout_until.is_none() {
+            if self.layouts_by_screens.len() >= SCREENS_KEPT
+                && !self.layouts_by_screens.contains_key(&self.screens_key)
+            {
+                self.layouts_by_screens.clear();
+            }
+            self.layouts_by_screens
+                .insert(self.screens_key.clone(), self.layout.clone());
+        }
         let names: HashSet<&str> = self
             .layout
             .items

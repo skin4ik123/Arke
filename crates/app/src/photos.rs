@@ -6,7 +6,7 @@
 //! a drag pans, a double click goes between fitting the window and 100 %, R and Shift+R turn the
 //! picture with Windows' own Rotate (lossless for a JPEG), Delete sends it to the Recycle Bin, F11
 //! fills the screen. HEIC, HEIF and AVIF are drawn by Windows' providers, a camera's raw file by
-//! the JPEG it carries.
+//! the JPEG it carries. The window has Prostor's own title bar, as Properties has.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -84,10 +84,18 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
             size(theme::scaled_px(1100.), theme::scaled_px(760.)),
             cx,
         ))),
+        // As Prostor's other windows: the title bar is drawn by us (`title_bar`).
         titlebar: Some(TitlebarOptions {
             title: Some(title.into()),
+            appears_transparent: true,
             ..Default::default()
         }),
+        window_min_size: Some(size(theme::scaled_px(420.), theme::scaled_px(320.))),
+        window_background: if theme::mica() {
+            gpui::WindowBackgroundAppearance::MicaBackdrop
+        } else {
+            gpui::WindowBackgroundAppearance::Opaque
+        },
         focus: true,
         show: true,
         ..Default::default()
@@ -109,6 +117,7 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
                 pan: point(px(0.), px(0.)),
                 drag: None,
                 stage: size(px(1.), px(1.)),
+                stage_at: point(px(0.), px(0.)),
                 loading: None,
                 note: None,
                 info: false,
@@ -172,6 +181,8 @@ pub(crate) struct PhotoViewer {
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     /// The stage's size at the last frame.
     stage: gpui::Size<Pixels>,
+    /// Where the stage was drawn in the window at the last frame (under the title bar).
+    stage_at: Point<Pixels>,
     loading: Option<Task<()>>,
     /// A word for the user ("This picture can't be turned").
     note: Option<SharedString>,
@@ -309,6 +320,58 @@ impl PhotoViewer {
             .filter(|(p, _)| p == path)
             .map(|(_, s)| s)
             .or_else(|| self.pictures.get(path))
+    }
+
+    /// A point of the window (the pointer's) from the stage's middle, as [`Self::zoom_by`] takes it.
+    fn off_middle(&self, at: Point<Pixels>) -> Point<Pixels> {
+        point(
+            at.x - self.stage_at.x - self.stage.width / 2.,
+            at.y - self.stage_at.y - self.stage.height / 2.,
+        )
+    }
+
+    /// The title bar, drawn as Prostor's other windows draw theirs (Properties): the picture's
+    /// name, and the window's buttons as the explorer's.
+    fn title_bar(&self, window: &Window) -> gpui::AnyElement {
+        let name = self.current().map_or_else(String::new, |p| name_of(p));
+        div()
+            .flex_none()
+            .h(theme::scaled_px(44.))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .id("photo-titlebar")
+                    .window_control_area(gpui::WindowControlArea::Drag)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px(theme::s_16())
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .child(
+                        gpui::svg()
+                            .path(Icon::Image.path())
+                            .size(theme::icon())
+                            .flex_none()
+                            .text_color(theme::text_muted()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(theme::fs_13())
+                            .text_color(theme::text_muted())
+                            .child(name),
+                    ),
+            )
+            .child(
+                div()
+                    .pr(theme::s_8())
+                    .child(crate::explorer::caption_buttons(window)),
+            )
+            .into_any_element()
     }
 
     /// The scale that fits the picture in the stage (never larger than its own pixels).
@@ -498,6 +561,9 @@ impl PhotoViewer {
                     .rounded(theme::r_12())
                     .bg(theme::overlay())
                     .shadow(theme::elev_menu())
+                    // A quick second click on a button is a double click: it is the button's,
+                    // not the stage's (which would zoom the picture as it steps), nor a drag.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         tool("photo-back", Icon::ArrowLeft, t!("photos.back").into()).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
@@ -680,26 +746,30 @@ impl Render for PhotoViewer {
             .info
             .then(|| self.shown().and_then(|s| s.taken.clone()))
             .flatten();
-        div()
-            .id("photo-viewer")
-            .track_focus(&self.focus)
-            .key_context("PhotoViewer")
-            .on_key_down(cx.listener(Self::key))
-            .size_full()
+        // Full screen, the picture has the whole screen; windowed, it lies on a rounded sheet
+        // under Prostor's own title bar, as a folder does in the explorer.
+        let fullscreen = window.is_fullscreen();
+        let title = (!fullscreen).then(|| self.title_bar(window));
+        let stage_view = div()
+            .id("photo-stage")
+            .flex_1()
+            .min_h_0()
             .relative()
             .overflow_hidden()
-            .ui_font()
-            .text_color(theme::text())
             // Black around the picture, as photo viewers and Prostor's video player show it.
             .bg(theme::video_stage())
+            .when(!fullscreen, |d| {
+                d.mx(theme::s_8()).mb(theme::s_8()).rounded(theme::r_12())
+            })
             .child(
                 gpui::canvas(
                     {
                         let view = cx.entity().downgrade();
                         move |bounds, _, cx| {
                             let _ = view.update(cx, |this, cx| {
-                                if this.stage != bounds.size {
+                                if this.stage != bounds.size || this.stage_at != bounds.origin {
                                     this.stage = bounds.size;
+                                    this.stage_at = bounds.origin;
                                     cx.notify();
                                 }
                             });
@@ -729,10 +799,7 @@ impl Render for PhotoViewer {
                 if notches.abs() < f32::EPSILON {
                     return;
                 }
-                let at = point(
-                    event.position.x - this.stage.width / 2.,
-                    event.position.y - this.stage.height / 2.,
-                );
+                let at = this.off_middle(event.position);
                 this.zoom_by(ZOOM_STEP.powf(notches), at, cx);
             }))
             .on_mouse_down(
@@ -746,10 +813,7 @@ impl Render for PhotoViewer {
                             cx.notify();
                         } else if let Some(shown) = this.shown().cloned() {
                             let fit = this.fit(&shown);
-                            let at = point(
-                                event.position.x - this.stage.width / 2.,
-                                event.position.y - this.stage.height / 2.,
-                            );
+                            let at = this.off_middle(event.position);
                             this.zoom_by(1. / fit, at, cx);
                         }
                         return;
@@ -808,6 +872,23 @@ impl Render for PhotoViewer {
                                 .child(note),
                         ),
                 )
+            });
+        div()
+            .id("photo-viewer")
+            .track_focus(&self.focus)
+            .key_context("PhotoViewer")
+            .on_key_down(cx.listener(Self::key))
+            .size_full()
+            .flex()
+            .flex_col()
+            .ui_font()
+            .text_color(theme::text())
+            .bg(if fullscreen {
+                theme::video_stage()
+            } else {
+                theme::frame()
             })
+            .children(title)
+            .child(stage_view)
     }
 }
