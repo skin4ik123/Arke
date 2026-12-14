@@ -888,6 +888,38 @@ fn follow_changes(current: Current, desktop: bool, bars: Option<taskbar::Shared>
 const READ_TRIES: u32 = 60;
 const READ_AGAIN: Duration = Duration::from_secs(2);
 
+/// When the shell's layout is read again while it lacks an item of the desktop folders: the shell
+/// hears of a new file on its own, a moment after the notice the desktop read at (in a slow
+/// virtual machine the file showed only with the next change, up to half a minute later).
+const LAG_READS: [Duration; 3] = [
+    Duration::from_millis(300),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+];
+
+/// Whether the desktop folders hold an item the shell's `layout` doesn't list yet (one the shell
+/// hides doesn't count: hidden, unless the layout shows those). A background thread's work.
+fn shell_lags(layout: &DeskLayout, folders: &[PathBuf]) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    let listed: HashSet<String> = layout
+        .items
+        .iter()
+        .map(|item| item.parsing.to_lowercase())
+        .collect();
+    folders
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            let hidden = entry
+                .metadata()
+                .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0);
+            !hidden && !listed.contains(&entry.path().to_string_lossy().to_lowercase())
+        })
+}
+
 /// How long changes are gathered before the desktop acts on them (a copy of many files is one
 /// read of the desktop).
 const CHANGE_PAUSE: Duration = Duration::from_millis(150);
@@ -986,6 +1018,9 @@ struct Desk {
     refocus: bool,
     /// Reads of the shell's layout in a row that found nothing.
     failed_reads: u32,
+    /// Reads again in a row because the shell's layout lacked an item the desktop folders hold
+    /// ([`shell_lags`]).
+    lag_reads: usize,
     /// The screens changed: the shell's layout isn't read until then (`changed`).
     hold_layout_until: Option<Instant>,
     /// The layout last read with each set of screens, so screens coming back (a monitor woken)
@@ -1146,6 +1181,7 @@ impl Desk {
             renaming: None,
             refocus: false,
             failed_reads: 0,
+            lag_reads: 0,
             hold_layout_until: None,
             layouts_by_screens: HashMap::new(),
             screens_key: screens_key(),
@@ -1368,6 +1404,9 @@ impl Desk {
             .iter()
             .any(|c| matches!(c, DeskChange::Items | DeskChange::Screens))
         {
+            // A change of its own: the reads while the shell lags start over (a file the shell
+            // never shows mustn't use them up for good).
+            self.lag_reads = 0;
             self.reload(cx);
         }
         cx.notify();
@@ -1482,17 +1521,19 @@ impl Desk {
         let read = cx.background_executor().spawn(async move {
             let layout = shell_desk::layout()?;
             let view = shell_desk::view_state();
-            let stamps = cache::stamps(&shell_desk::desktop_folders());
+            let folders = shell_desk::desktop_folders();
+            let stamps = cache::stamps(&folders);
+            let lags = shell_lags(&layout, &folders);
             let own = (
                 own_types(&layout),
                 folder_links(&layout),
                 own_folders(&layout),
             );
-            Some((layout, view, stamps, own))
+            Some((layout, view, stamps, own, lags))
         });
         // A newer read replaces one still under way (a copy of many files is one read).
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let Some((layout, view, stamps, own)) = read.await else {
+            let Some((layout, view, stamps, own, lags)) = read.await else {
                 // The shell not ready yet (a slow logon): read again in a moment, for a while,
                 // rather than waiting for a change that may not come.
                 let again = this
@@ -1507,11 +1548,21 @@ impl Desk {
                 }
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
-                this.failed_reads = 0;
-                (this.own_types, this.folder_links, this.own_folders) = own;
-                this.take_layout(layout, view, stamps, cx);
-            });
+            let again = this
+                .update(cx, |this, cx| {
+                    this.failed_reads = 0;
+                    (this.own_types, this.folder_links, this.own_folders) = own;
+                    this.take_layout(layout, view, stamps, cx);
+                    this.lag_reads = if lags { this.lag_reads + 1 } else { 0 };
+                    LAG_READS.get(this.lag_reads.wrapping_sub(1)).copied()
+                })
+                .ok()
+                .flatten();
+            // The shell still adding a new item: its layout once more in a moment.
+            if let Some(pause) = again {
+                cx.background_executor().timer(pause).await;
+                let _ = this.update(cx, Self::reload);
+            }
         }));
     }
 
