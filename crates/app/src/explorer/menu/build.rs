@@ -672,7 +672,19 @@ impl Explorer {
         let name = path
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
-        if single && !*is_dir && archive_kind(&name).is_some() {
+        if single
+            && !*is_dir
+            && archive_kind(&name).is_some_and(arke_core::archive::ArchiveKind::single)
+        {
+            // One file compressed on its own (`a.txt.gz`): it comes out beside, as gzip -d puts
+            // it, not into a folder of one file.
+            entries.push(MenuEntry::Separator);
+            entries.push(item(
+                lab("extract_here", t!("menu.extract_here")),
+                None,
+                C::ExtractHere,
+            ));
+        } else if single && !*is_dir && archive_kind(&name).is_some() {
             entries.push(MenuEntry::Separator);
             let folder = menu_name(&folder_name_for(&name));
             entries.push(item(

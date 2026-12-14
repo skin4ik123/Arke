@@ -25,7 +25,15 @@ use super::{
 /// libarchive reads need Windows 11 23H2 or later (Windows 10's tar.exe can't stream one item).
 pub fn opens_as_folder(kind: ArchiveKind) -> bool {
     match kind {
-        ArchiveKind::Zip | ArchiveKind::SevenZip | ArchiveKind::Tar | ArchiveKind::TarGz => true,
+        // Read in this process; the files compressed on their own by `single.rs`.
+        ArchiveKind::Zip
+        | ArchiveKind::SevenZip
+        | ArchiveKind::Tar
+        | ArchiveKind::TarGz
+        | ArchiveKind::Gz
+        | ArchiveKind::Xz
+        | ArchiveKind::Bz2
+        | ArchiveKind::Zst => true,
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst => {
             super::system::in_process()
         }
@@ -263,6 +271,21 @@ pub fn contents(
                     index: Some(i),
                 });
             }
+        }
+        ArchiveKind::Gz | ArchiveKind::Xz | ArchiveKind::Bz2 | ArchiveKind::Zst => {
+            let packed = fs::metadata(path).map_err(|source| ArchiveError::Open {
+                path: path.to_path_buf(),
+                source,
+            })?;
+            contents.add(Item {
+                path: super::single::item_name(path),
+                is_dir: false,
+                size: super::single::item_size(kind, path),
+                packed: Some(packed.len()),
+                modified: super::single::item_modified(path),
+                encrypted: false,
+                index: Some(0),
+            });
         }
     }
     Ok(contents)
@@ -564,6 +587,10 @@ pub fn stream(
         }
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
             stream_through_folder(&wanted, out, feed)
+        }
+        ArchiveKind::Gz | ArchiveKind::Xz | ArchiveKind::Bz2 | ArchiveKind::Zst => {
+            let mut decoded = super::single::open_item(kind, path)?;
+            pour(&mut decoded, out, feed).map_err(|source| wanted.read_err(source))
         }
     }
 }
@@ -888,6 +915,13 @@ pub fn extract_some(
             summary.files += got.files;
             summary.skipped_existing += got.skipped_existing;
             summary.skipped_unsafe += got.skipped_unsafe;
+        }
+        ArchiveKind::Gz | ArchiveKind::Xz | ArchiveKind::Bz2 | ArchiveKind::Zst => {
+            if let Some(rel) = chosen.get(&0) {
+                let decoded = super::single::open_item(kind, path)?;
+                write_new_file(&dest.join(rel), decoded, None, &mut on_bytes, &opts)?
+                    .count(&mut summary);
+            }
         }
     }
     summary.cancelled = check();

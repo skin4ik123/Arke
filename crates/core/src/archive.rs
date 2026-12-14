@@ -34,6 +34,7 @@ pub mod external;
 #[cfg(windows)]
 mod libarchive;
 mod sevenz;
+mod single;
 mod split;
 mod system;
 mod zip_parallel;
@@ -268,6 +269,15 @@ pub enum ArchiveKind {
     /// `.rar` (RAR4 and RAR5, and the first volume of a `.partN.rar` set), read by Windows'
     /// libarchive.
     Rar,
+    /// One file compressed with gzip on its own (`.gz`, not a tar): an archive of that one file
+    /// (`archive/single.rs`).
+    Gz,
+    /// One file compressed with xz on its own (`.xz`).
+    Xz,
+    /// One file compressed with bzip2 on its own (`.bz2`).
+    Bz2,
+    /// One file compressed with Zstandard on its own (`.zst`).
+    Zst,
 }
 
 impl ArchiveKind {
@@ -275,7 +285,13 @@ impl ArchiveKind {
     /// path, and multi-volume sets need the sibling files), so [`list_path`] is needed instead of
     /// [`list`].
     pub const fn needs_path(self) -> bool {
-        matches!(self, Self::TarXz | Self::TarBz2 | Self::TarZst | Self::Rar)
+        matches!(self, Self::TarXz | Self::TarBz2 | Self::TarZst | Self::Rar) || self.single()
+    }
+
+    /// Whether it is one file compressed on its own (`.gz`, `.xz`, `.bz2`, `.zst`), named by the
+    /// file's own name (`archive/single.rs`).
+    pub const fn single(self) -> bool {
+        matches!(self, Self::Gz | Self::Xz | Self::Bz2 | Self::Zst)
     }
 
     /// Short format name for messages.
@@ -289,6 +305,10 @@ impl ArchiveKind {
             Self::TarZst => "tar.zst",
             Self::SevenZip => "7z",
             Self::Rar => "RAR",
+            Self::Gz => "gz",
+            Self::Xz => "xz",
+            Self::Bz2 => "bz2",
+            Self::Zst => "zst",
         }
     }
 }
@@ -308,6 +328,11 @@ const SUFFIXES: &[(&str, ArchiveKind)] = &[
     (".tar", ArchiveKind::Tar),
     (".rar", ArchiveKind::Rar),
     (".7z", ArchiveKind::SevenZip),
+    // After the compressed tars, which end the same way.
+    (".gz", ArchiveKind::Gz),
+    (".xz", ArchiveKind::Xz),
+    (".bz2", ArchiveKind::Bz2),
+    (".zst", ArchiveKind::Zst),
 ];
 
 /// Most volumes looked for in a multi-volume RAR set.
@@ -551,6 +576,10 @@ pub fn extract(
             // Opened above only to report a missing or locked file the same way for every kind.
             drop(file);
             system::extract(kind, archive, dest, opts)
+        }
+        ArchiveKind::Gz | ArchiveKind::Xz | ArchiveKind::Bz2 | ArchiveKind::Zst => {
+            drop(file);
+            single::extract(kind, archive, dest, opts)
         }
     }
 }
@@ -1047,6 +1076,9 @@ pub fn list_path(
     decode_legacy: &dyn Fn(&[u8]) -> String,
 ) -> Result<ArchiveListing, ArchiveError> {
     crate::fs::debug_assert_not_ui_thread("list_path", path);
+    if kind.single() {
+        return single::list(kind, path);
+    }
     if kind.needs_path() {
         return system::list(kind, path, max, decode_legacy);
     }
@@ -1098,7 +1130,14 @@ pub fn list(
             return list_tar(flate2::read::GzDecoder::new(reader), max, decode_legacy);
         }
         ArchiveKind::SevenZip => return sevenz::list(reader, max, decode_legacy),
-        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
+        ArchiveKind::TarXz
+        | ArchiveKind::TarBz2
+        | ArchiveKind::TarZst
+        | ArchiveKind::Rar
+        | ArchiveKind::Gz
+        | ArchiveKind::Xz
+        | ArchiveKind::Bz2
+        | ArchiveKind::Zst => {
             return Err(ArchiveError::NeedsFile {
                 format: kind.label(),
             });

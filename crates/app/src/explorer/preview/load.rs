@@ -512,6 +512,12 @@ pub(super) fn media_details_of(
     read
 }
 
+/// The archive a file is previewed as, by name: a plain `.gz` keeps its own preview
+/// ([`load_gzip`]: the text inside when it is small text).
+fn previewed_archive(name: &str) -> Option<arke_core::archive::ArchiveKind> {
+    archive_kind(name).filter(|k| *k != arke_core::archive::ArchiveKind::Gz)
+}
+
 /// Read and decode on a background thread.
 pub(super) fn load(
     fs: &dyn Fs,
@@ -532,7 +538,7 @@ pub(super) fn load(
     if let Some(office) = arke_core::office::office_kind(&entry.name) {
         return load_office(fs, path, size, office, 0);
     }
-    if let Some(archive) = archive_kind(&entry.name) {
+    if let Some(archive) = previewed_archive(&entry.name) {
         let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
         let remote = arke_core::remote::is_remote(path);
         if archive.needs_path() || entry.name.ends_with(".001") {

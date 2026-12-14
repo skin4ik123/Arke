@@ -1,7 +1,7 @@
-//! zstd entries of a zip (#341), decoded by ruzstd: pure Rust, where the zip crate's own zstd is
-//! the C library (and brings its encoder along). Read from the entry's raw bytes, frame after
-//! frame (a parallel compressor writes several), with the CRC-32 checked at the end as the zip
-//! crate does for the methods it decodes itself.
+//! zstd entries of a zip (#341), and `.zst` files of their own (`single.rs`), decoded by ruzstd:
+//! pure Rust, where the zip crate's own zstd is the C library (and brings its encoder along). Read
+//! from the raw bytes, frame after frame (a parallel compressor writes several), with a zip
+//! entry's CRC-32 checked at the end as the zip crate does for the methods it decodes itself.
 
 use std::io::{self, Read};
 
@@ -30,7 +30,8 @@ pub(super) struct ZstdEntry<R: Read> {
     /// Compressed size: the raw bytes there are.
     packed: u64,
     crc: crc32fast::Hasher,
-    expected: u32,
+    /// The zip's CRC-32 of the content; `None` for a `.zst` file (its frames check themselves).
+    expected: Option<u32>,
 }
 
 impl<R: Read> ZstdEntry<R> {
@@ -45,8 +46,15 @@ impl<R: Read> ZstdEntry<R> {
             decoder: Some(decoder),
             packed,
             crc: crc32fast::Hasher::new(),
-            expected: crc,
+            expected: Some(crc),
         })
+    }
+
+    /// A `.zst` file's content: `raw` is the whole file, `packed` bytes.
+    pub(super) fn whole(raw: R, packed: u64) -> io::Result<Self> {
+        let mut entry = Self::new(raw, packed, 0)?;
+        entry.expected = None;
+        Ok(entry)
     }
 }
 
@@ -72,7 +80,10 @@ impl<R: Read> Read for ZstdEntry<R> {
                 self.decoder = Some(next);
                 continue;
             }
-            if self.crc.clone().finalize() != self.expected {
+            if self
+                .expected
+                .is_some_and(|expected| self.crc.clone().finalize() != expected)
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "zstd entry: CRC-32 mismatch",

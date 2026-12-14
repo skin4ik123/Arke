@@ -275,3 +275,95 @@ fn protected_archives_ask_and_check_the_password() {
         );
     }
 }
+
+/// `name` holding [`body`] compressed on its own as its extension says (two members for gzip,
+/// as `cat a.gz b.gz` makes, so a reader that stops after the first is caught).
+fn write_single(path: &Path) {
+    let whole = body();
+    let (first, second) = whole.split_at(whole.len() / 3);
+    let kind = archive_kind(&path.file_name().unwrap().to_string_lossy()).unwrap();
+    let mut file = File::create(path).unwrap();
+    if kind == ArchiveKind::Gz {
+        for part in [first, second] {
+            let mut gz = flate2::write::GzEncoder::new(&mut file, flate2::Compression::default());
+            gz.write_all(part).unwrap();
+            gz.finish().unwrap();
+        }
+    } else if kind == ArchiveKind::Xz {
+        let mut xz =
+            lzma_rust2::XzWriter::new(&mut file, lzma_rust2::XzOptions::with_preset(6)).unwrap();
+        xz.write_all(&whole).unwrap();
+        xz.finish().unwrap();
+    } else if kind == ArchiveKind::Bz2 {
+        let mut bz = bzip2::write::BzEncoder::new(&mut file, bzip2::Compression::default());
+        bz.write_all(&whole).unwrap();
+        bz.finish().unwrap();
+    } else {
+        for part in [first, second] {
+            ruzstd::encoding::compress(
+                part,
+                &mut file,
+                ruzstd::encoding::CompressionLevel::Fastest,
+            );
+        }
+    }
+    file.flush().unwrap();
+}
+
+/// A file compressed on its own opens as a folder of that one file (the name without the
+/// compressor's extension, its whole size), streams out whole, extracts alone and with Extract
+/// all, never over a file there, and takes no changes.
+#[test]
+fn a_file_compressed_on_its_own_is_a_folder_of_that_file() {
+    let sandbox = Sandbox::new("single");
+    for (name, kind) in [
+        ("report.txt.gz", ArchiveKind::Gz),
+        ("report.txt.xz", ArchiveKind::Xz),
+        ("report.txt.bz2", ArchiveKind::Bz2),
+        ("report.txt.zst", ArchiveKind::Zst),
+    ] {
+        assert_eq!(archive_kind(name), Some(kind), "{name}");
+        assert!(browse::opens_as_folder(kind), "{name}");
+        assert!(!super::super::edit::changes(kind), "{name}: read-only");
+        let path = sandbox.0.join(name);
+        write_single(&path);
+        let contents = read(kind, &path, None);
+        assert_eq!(names(&contents, ""), ["report.txt"], "{name}");
+        let item = contents.item("report.txt").unwrap();
+        assert_eq!(item.size, body().len() as u64, "{name}: size");
+        assert!(!item.is_dir && !item.encrypted, "{name}");
+        assert_eq!(
+            stream(&path, &contents, "report.txt", None),
+            body(),
+            "{name}"
+        );
+
+        let picked = sandbox.0.join(format!("picked-{name}"));
+        let summary = take(&path, &contents, &["report.txt"], &picked).unwrap();
+        assert_eq!(summary.files, 1, "{name}");
+        assert_eq!(
+            fs::read(picked.join("report.txt")).unwrap(),
+            body(),
+            "{name}"
+        );
+        // Taken out again: the file there stays as it is.
+        let again = take(&path, &contents, &["report.txt"], &picked).unwrap();
+        assert_eq!(again.skipped_existing, 1, "{name}");
+
+        let all = sandbox.0.join(format!("all-{name}"));
+        let cancel = AtomicBool::new(false);
+        let progress = |_: ExtractProgress| {};
+        let summary = extract(&path, &all, kind, &opts(&cancel, &progress)).unwrap();
+        assert_eq!(summary.files, 1, "{name}");
+        assert_eq!(fs::read(all.join("report.txt")).unwrap(), body(), "{name}");
+
+        let listing = list_path(kind, &path, 10, &fake_big5).unwrap();
+        assert_eq!(listing.items.len(), 1, "{name}");
+        assert_eq!(listing.items[0].path, "report.txt", "{name}");
+        assert_eq!(listing.size, body().len() as u64, "{name}");
+    }
+    // The compressed tars stay tars.
+    assert_eq!(archive_kind("a.tar.gz"), Some(ArchiveKind::TarGz));
+    assert_eq!(archive_kind("a.tar.zst"), Some(ArchiveKind::TarZst));
+    assert_eq!(archive_kind("a.tgz"), Some(ArchiveKind::TarGz));
+}

@@ -145,6 +145,8 @@ impl Explorer {
         let (Some(kind), Some(model)) = (archive_kind(&name), self.model.as_ref()) else {
             return;
         };
+        // One file compressed on its own comes out beside it, never in a folder of its own.
+        let here = here || kind.single();
         // From inside the archive (opened as a folder): beside it, in the folder it is in.
         let parent = if self.archive_shown().is_some() {
             let Some(parent) = archive_path.parent() else {
