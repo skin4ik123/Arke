@@ -200,7 +200,9 @@ fn run(
 ) -> Result<Vec<u8>, ArchiveError> {
     let (exe, mut extra): (&Path, Vec<std::ffi::OsString>) = match tool {
         Tool::SevenZip(exe) => (exe, Vec::new()),
-        // UnRAR takes the password only as an argument; `-p-` says there is none to ask for.
+        // UnRAR takes the password only as an argument (`-p-`: there is none to ask for), so it is
+        // used only where no 7-Zip is installed. Another user's programs can't read a process's
+        // command line on Windows; this user's could read Prostor's memory as well.
         Tool::UnRar(exe) => (
             exe,
             vec![match password {
@@ -371,12 +373,26 @@ pub fn extract(
         Tool::UnRar(_) => "",
     });
     output.push(dest.as_os_str());
+    // The names come from the archive: none may read as a list file or a wildcard. 7-Zip is told
+    // so (`-spd`; `--` ends its switches and list files); UnRAR has no such switch, so a name it
+    // would take otherwise isn't asked for.
+    if matches!(tool, Tool::UnRar(_))
+        && wanted
+            .iter()
+            .any(|w| w.starts_with('@') || w.contains(['*', '?']))
+    {
+        return Err(failed(
+            archive,
+            io::Error::new(io::ErrorKind::InvalidInput, "a name UnRAR would misread"),
+        ));
+    }
     let mut args: Vec<std::ffi::OsString> = match tool {
-        // `-aos`: skip names there already; `-spe`: no folder named after the archive.
+        // `-aos`: skip names there already; `-spd`: names are names, not wildcards.
         Tool::SevenZip(_) => vec![
             "x".into(),
             "-y".into(),
             "-aos".into(),
+            "-spd".into(),
             "-sccUTF-8".into(),
             output,
         ],

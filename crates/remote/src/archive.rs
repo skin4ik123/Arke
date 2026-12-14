@@ -386,6 +386,34 @@ impl Archives {
         Ok(())
     }
 
+    /// A picture in a zip, whole, for its thumbnail: read straight from its place (other
+    /// formats would decode everything before it for each one). `None` for anything else.
+    pub(crate) fn picture(
+        &self,
+        url: &RemoteUrl,
+        password: Option<&str>,
+    ) -> RemoteResult<Option<Vec<u8>>> {
+        const PICTURES: [&str; 7] = ["jpg", "jpeg", "png", "gif", "bmp", "webp", "tif"];
+        const MOST: u64 = 16 * 1024 * 1024;
+        let extension = url
+            .path
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase());
+        if !extension.is_some_and(|e| PICTURES.contains(&e.as_str())) {
+            return Ok(None);
+        }
+        let contents = self.contents(url, password)?;
+        let small = contents
+            .item(inside(url))
+            .is_some_and(|i| !i.is_dir && !i.encrypted && i.size <= MOST);
+        if contents.kind() != Some(arke_core::archive::ArchiveKind::Zip) || !small {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        self.download_to(url, password, &mut bytes, &crate::hub::NoProgress)?;
+        Ok(Some(bytes))
+    }
+
     /// The total size of the files at and under `url`, for a progress bar.
     pub(crate) fn size_under(&self, url: &RemoteUrl, password: Option<&str>) -> RemoteResult<u64> {
         let contents = self.contents(url, password)?;

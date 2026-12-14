@@ -305,6 +305,10 @@ impl Remotes {
     /// The small picture a phone has of one of its photos or videos (#1009), without downloading
     /// the file; `None` when it has none, and for servers.
     pub fn thumbnail(&self, url: &RemoteUrl) -> RemoteResult<Option<Vec<u8>>> {
+        if url.scheme.is_archive() {
+            let password = self.archive_password(url);
+            return self.archives.picture(url, password.as_deref());
+        }
         if url.scheme.is_mtp() {
             self.portable.thumbnail(&url.host, &url.path)
         } else {
