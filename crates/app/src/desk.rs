@@ -263,6 +263,8 @@ pub(crate) fn run(words: &[String]) -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     }
     crate::platform::sys::refresh_ui_settings();
+    // Never slowed as a background process: its windows are never the one in front.
+    crate::platform::sys::set_full_speed();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     // Started with Windows, the shell may not have made its desktop yet.
     let view = if parts.desktop { wait_for_view() } else { None };

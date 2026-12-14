@@ -26,15 +26,29 @@ pub struct InputLanguage {
     pub name: String,
 }
 
-/// The keyboard layout of the window in front (`HKL`); `None` when no window is.
+/// The keyboard layout of the window in front (`HKL`): of the thread of the window typed into
+/// (a program's text box may be another thread's than its frame); `None` when no window is.
 pub fn input_now() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo};
     // SAFETY: plain Win32 calls; a window gone since gives thread 0, the caller's layout.
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_invalid() {
         return None;
     }
     // SAFETY: as above.
-    let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    let mut thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    let mut info = GUITHREADINFO {
+        cbSize: u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or(72),
+        ..GUITHREADINFO::default()
+    };
+    // SAFETY: `info` is the size it says; the thread may have ended since, which fails the call.
+    if unsafe { GetGUIThreadInfo(thread, &raw mut info) }.is_ok() && !info.hwndFocus.is_invalid() {
+        // SAFETY: as above.
+        let focus = unsafe { GetWindowThreadProcessId(info.hwndFocus, None) };
+        if focus != 0 {
+            thread = focus;
+        }
+    }
     // SAFETY: as above.
     let layout = unsafe { GetKeyboardLayout(thread) };
     (!layout.is_invalid()).then_some(layout.0 as isize)

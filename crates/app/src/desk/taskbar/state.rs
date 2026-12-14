@@ -44,6 +44,9 @@ const STATUS_CHECK: Duration = Duration::from_secs(2);
 /// once, as on Windows' own. A cheap read (no window is asked).
 const INPUT_CHECK: Duration = Duration::from_millis(250);
 
+/// After the shell says the keyboard language changed, how long until it is read again.
+const INPUT_SETTLE: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(200)];
+
 /// The languages set up are read again every this many [`INPUT_CHECK`]s (and at once when the
 /// window in front has one not among them).
 const LANGUAGES_AGAIN: u32 = 40;
@@ -278,6 +281,27 @@ impl Tasks {
                         rescan |= self.unheard(window);
                     }
                 }
+                // Shown at once, then once more as the window takes it (the event can come a
+                // moment before it has).
+                TaskEvent::Language => {
+                    self.input_heard();
+                    cx.spawn(async move |this, cx| {
+                        for wait in INPUT_SETTLE {
+                            cx.background_executor().timer(wait).await;
+                            if this
+                                .update(cx, |this, cx| {
+                                    if this.input_heard() {
+                                        cx.notify();
+                                    }
+                                })
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    })
+                    .detach();
+                }
                 TaskEvent::Flashing(window) => {
                     if self.active != Some(window) {
                         self.flashing.insert(window);
@@ -292,6 +316,20 @@ impl Tasks {
             self.rescan_soon(cx);
         }
         cx.notify();
+    }
+
+    /// The keyboard language of the window in front, read now: shown when it is one of those set
+    /// up (another one waits for [`Self::follow_input`], which reads them again). Whether it
+    /// changed.
+    fn input_heard(&mut self) -> bool {
+        let now = shell_desk::input_now();
+        let known = now.is_some_and(|now| self.input.languages.iter().any(|l| l.layout == now));
+        if !known || self.input.languages.len() < 2 || self.input.now == now {
+            return false;
+        }
+        log::info!("taskbar: keyboard language {now:x?} (heard)");
+        self.input.now = now;
+        true
     }
 
     fn rescan_soon(&mut self, cx: &mut Context<Self>) {
@@ -727,6 +765,9 @@ impl Tasks {
                         input.now = None;
                     }
                     if this.input != input {
+                        if this.input.now != input.now {
+                            log::info!("taskbar: keyboard language {:x?} (looked)", input.now);
+                        }
                         this.input = input;
                         cx.notify();
                     }

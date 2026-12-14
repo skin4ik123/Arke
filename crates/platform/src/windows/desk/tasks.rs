@@ -284,6 +284,8 @@ pub enum TaskEvent {
     Flashing(WindowRef),
     /// One moved to another screen.
     MovedScreen(WindowRef),
+    /// The keyboard language of the window in front changed.
+    Language,
 }
 
 /// The shell hook's codes (`HSHELL_*`); with the high bit, the "rude" activation and the flash.
@@ -293,6 +295,7 @@ mod hook {
     pub(super) const ACTIVATED: usize = 4;
     pub(super) const GETMINRECT: usize = 5;
     pub(super) const REDRAW: usize = 6;
+    pub(super) const LANGUAGE: usize = 8;
     pub(super) const REPLACED: usize = 13;
     pub(super) const MONITOR: usize = 16;
     pub(super) const HIGH: usize = 0x8000;
@@ -460,6 +463,7 @@ fn event_of(code: usize, window: isize) -> Option<TaskEvent> {
         hook::REDRAW => Some(TaskEvent::Redrawn(target)),
         c if c == hook::REDRAW | hook::HIGH => Some(TaskEvent::Flashing(target)),
         hook::MONITOR => Some(TaskEvent::MovedScreen(target)),
+        hook::LANGUAGE => Some(TaskEvent::Language),
         _ => None,
     }
 }

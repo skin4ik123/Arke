@@ -1,6 +1,6 @@
 //! The pictures a folder shows on its icon in the icons view (#324): which of its files are
 //! picked, and the two small prints laid out over a transparent square that the folder's front
-//! flap is drawn over.
+//! is drawn over: they rise out of the folder's top, as Windows 11 shows a folder's pictures.
 //!
 //! Picking reads one directory listing and nothing else; the files are only named here. The
 //! caller makes (or finds cached) their thumbnails and hands them to [`compose`].
@@ -64,14 +64,14 @@ pub fn pick(listing: impl IntoIterator<Item = io::Result<Entry>>) -> Vec<Entry> 
 }
 
 /// A print's place on the folder icon, in sixteenths of its side: left, top, right, bottom. The
-/// folder's front flap (see `folder-lg-front.svg`) starts at 6.3, so the top of a print shows
-/// above it; the rest is under the flap.
+/// folder's front ([`crate::win11_icons`]) starts at 4, so the top of a print rises above it, out
+/// of the folder; the rest is under the front.
 type Slot = [f32; 4];
 
 /// One picture, centered.
-const ONE: [Slot; 1] = [[3.6, 2.8, 12.4, 9.6]];
+const ONE: [Slot; 1] = [[3.6, 0.9, 12.4, 7.7]];
 /// Two pictures: the first in front and to the right, the second behind and to the left.
-const TWO: [Slot; 2] = [[5.7, 3.3, 13.1, 10.1], [2.9, 2.5, 10.3, 9.3]];
+const TWO: [Slot; 2] = [[5.7, 1.4, 13.1, 8.2], [2.9, 0.6, 10.3, 7.4]];
 
 /// The white edge of a print and the rounding of its corners, in sixteenths of the icon's side.
 const EDGE: f32 = 0.25;

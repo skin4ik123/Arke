@@ -137,6 +137,39 @@ pub fn has_visible_window() -> bool {
     found
 }
 
+/// The whole process kept at full speed: Windows never puts it on EcoQoS, and its timers are as
+/// fine as it asks, as for its own shell. For the desktop and taskbar, whose windows are never
+/// the one in front: left to Windows, a background process's timers may be stretched, and the
+/// taskbar followed the keyboard language of the window in front seconds late (14.12.2026).
+pub fn set_full_speed() {
+    use windows::Win32::System::Threading::{
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+        ProcessPowerThrottling, SetProcessInformation,
+    };
+    // Controlled, and off.
+    let throttle = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0,
+    };
+    // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    // SAFETY: `process` is this process's pseudo handle; the structure is the one its information
+    // class takes, passed with its size.
+    if let Err(err) = unsafe {
+        SetProcessInformation(
+            process,
+            ProcessPowerThrottling,
+            (&raw const throttle).cast(),
+            u32::try_from(size_of::<PROCESS_POWER_THROTTLING_STATE>()).unwrap_or(12),
+        )
+    } {
+        log::debug!("could not keep full speed: {err}");
+    }
+}
+
 /// Memory priority low (or normal) and EcoQoS on (or left to Windows) for the whole process.
 pub fn set_background_priority(background: bool) {
     use windows::Win32::System::Threading::{

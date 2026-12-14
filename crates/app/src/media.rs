@@ -578,10 +578,10 @@ impl MediaKey {
             size: self.size,
             // PDF pages are drawn lighter since 0.1.10: their key changed with it, so the ones
             // kept on disk from before are made again (a size no thumbnail has).
-            px: if self.kind == MediaKind::Pdf {
-                self.px | PDF_PAGES_V2
-            } else {
-                self.px
+            px: match self.kind {
+                MediaKind::Pdf => self.px | PDF_PAGES_V2,
+                MediaKind::FolderPictures => self.px | FOLDER_PICTURES_V2,
+                _ => self.px,
             },
         }
     }
@@ -589,6 +589,10 @@ impl MediaKey {
 
 /// Marks the keys of PDF pages drawn the 0.1.10 way ([`MediaKey::thumb_key`]).
 const PDF_PAGES_V2: u32 = 1 << 30;
+
+/// Marks the keys of a folder's pictures laid out for Windows 11's folder (0.1.43: they rise out
+/// of its top), so the ones kept on disk from before are made again.
+const FOLDER_PICTURES_V2: u32 = 1 << 29;
 
 enum MediaEvent {
     Loaded(MediaKey, Option<Thumbnail>),
