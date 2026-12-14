@@ -16,6 +16,8 @@ carefully, for 60, 75, 120 and 144 Hz screens. This is how Prostor moves, and wh
 | Overview of the windows (Win+Tab, `taskbar/overview.rs`) | 440 ms out, 340 ms back | `spring_soft` | each window's live picture (DWM) from its place, or its taskbar button, to a grid cell | wallpaper and dim full by half way; titles from 60 % |
 | A folder's rows or tiles after navigating or switching tabs (`Cue::cascade`) | 240 ms each, 16 ms apart down the first 12 rows (tiles: a third of a step more along a row) | `spring_soft` | 36 px (`CASCADE`): from the right going in or forward, the left going back or up, below elsewhere | each full by a third of its time |
 | A folder's other contents (photos, a message) after navigating (`Cue::arrive`) | 240 ms | `spring_soft` | 28 px, as above | from 25 %, full by 40 % |
+| Mouse wheel over a file list (`scrollbar::wheel_glide`) | 220 ms a notch, notches adding up | ease-out cubic | to where the notches add up | — |
+| Alt+Tab (`taskbar/overview.rs` `switch`) | quick: none; held 180 ms: the overview's flight | `spring_soft` | the overview's, the chosen picture lit | as the overview |
 | Taskbar: program starting from its button | 560 ms a hop, until a window shows (6 s at most) | parabola | 7 px up | — |
 | Taskbar: the window in front's line | 240 ms | `spring_soft` | grows 6 → 16 px | — |
 | Leaving (menus, flyouts) (`exit`) | 120 ms | linear fade, eased-in move | small | linear |
@@ -55,4 +57,5 @@ is logged at start: `motion: Auto animates: …`.
 
 - Windows' own window animations: minimizing goes into Prostor's taskbar button (0.1.30, DWM's
   own animation pointed at the button); the overview of the windows replaces Task View (0.1.31).
-  Alt+Tab is still Windows'.
+  Alt+Tab is Prostor's too (0.1.36): a quick press switches as Windows' does, held it opens the
+  overview with the chosen window lit.
