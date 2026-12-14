@@ -11,7 +11,8 @@ archives are read and written.
   xz/bzip2/zstd tars through the libarchive Windows 11 ships), split sets; passwords for zip
   (ZipCrypto, AES) and 7z; compress to zip only, no settings; list the first entries for the
   preview pane.
-- No RAR decoder may be linked (the UnRAR license is not AGPL-compatible).
+- No RAR decoder may be linked (the UnRAR license is not AGPL-compatible). UnRAR rides along as
+  a program of its own instead (`installer/unrar/`), which its license allows.
 
 ## How an archive becomes a folder
 
@@ -53,8 +54,11 @@ Deflate), password (AES-256 for both; 7z can hide the names too), split into vol
 3. Change in place: add (paste, drop), delete, rename and move inside, new folder and file;
    zip, 7z, tar and tar.gz (`archive/edit.rs`); several items in one writing of the archive
    (0.1.33). RAR and the xz/bz2/zst tars stay read-only.
-4. Encrypted RAR (and RAR on Windows 10) through an installed 7-Zip, NanaZip or WinRAR, when
-   there is one; else a clear message naming what is needed.
+4. Encrypted RAR (and RAR on Windows 10) through a command-line program: an installed 7-Zip or
+   NanaZip (the password on its input), else the UnRAR the installer puts beside `prostor.exe`
+   (0.1.44, built from RARLAB's source by `installer/unrar/build.sh`), else WinRAR's. Nothing has
+   to be installed first. Artur 14.12: «все работало без предустановленных программ»; WinRAR's
+   UnRAR of his version also refused the `-scuo` switch the listing asked for (now none).
 5. A file compressed on its own (`a.txt.gz`, `.xz`, `.bz2`, `.zst`; `archive/single.rs`) is an
    archive of that one file: it opens as a folder, copies out, and "Extract here" puts the file
    beside it (never in a folder of one file). Several gzip members or zstd frames read as one.
@@ -67,5 +71,5 @@ Deflate), password (AES-256 for both; 7z can hide the names too), split into vol
 
 ## Still to do
 
-- RAR through 7-Zip / WinRAR is tested with fort's 7-Zip (Linux, no RAR codec) only; on Windows
-  it waits for a PC with one installed (the shared test VM takes no installs).
+- RAR through 7-Zip is tested with fort's 7-Zip (Linux, no RAR codec) only; the bundled UnRAR in
+  the shared test VM with libarchive's RAR test files.

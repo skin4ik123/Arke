@@ -1,12 +1,14 @@
-//! RAR through an archiver installed on the PC (`docs/fork/ARCHIVES.md`, phase 4): a RAR with
-//! a password (Windows' own libarchive decrypts none) and any RAR on Windows 10 (which has no
-//! libarchive to load), read by 7-Zip's or WinRAR's command-line program when one is installed.
+//! RAR through a command-line program (`docs/fork/ARCHIVES.md`, phase 4): a RAR with a password
+//! (Windows' own libarchive decrypts none) and any RAR on Windows 10 (which has no libarchive to
+//! load), read by the UnRAR Prostor installs beside itself, so nothing has to be installed first;
+//! by 7-Zip's or WinRAR's when that is what there is.
 //!
-//! Prostor ships no RAR decoder: the UnRAR license can't join an AGPL program. An archiver the
-//! user installed runs as a program of its own, as Explorer runs it from its menu.
+//! Prostor's code holds no RAR decoder: the UnRAR license can't join an AGPL program. UnRAR is a
+//! program of its own beside it (`installer/unrar/`), which its license lets any package carry,
+//! and runs as one, as Explorer runs an archiver from its menu.
 //!
 //! The password goes to 7-Zip on its input, never on the command line (where other programs
-//! could read it); WinRAR's UnRAR reads it only from its arguments, so 7-Zip is tried first.
+//! could read it); UnRAR reads it only from its arguments, so an installed 7-Zip is tried first.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -46,7 +48,8 @@ pub fn installed() -> Option<&'static Tool> {
     FOUND.get_or_init(find).as_ref()
 }
 
-/// The archiver installed: 7-Zip first (it takes the password on its input), then WinRAR.
+/// The program to read RAR with: an installed 7-Zip first (it takes the password on its input),
+/// then the UnRAR installed with Prostor ([`BUNDLED_UNRAR`]), then WinRAR's.
 pub fn find() -> Option<Tool> {
     #[cfg(windows)]
     {
@@ -57,6 +60,13 @@ pub fn find() -> Option<Tool> {
                 return Some(Tool::SevenZip(exe));
             }
         }
+        if let Some(exe) = std::env::current_exe()
+            .ok()
+            .and_then(|own| Some(own.parent()?.join(BUNDLED_UNRAR)))
+            .filter(|exe| exe.is_file())
+        {
+            return Some(Tool::UnRar(exe));
+        }
         for dir in &candidates.rar {
             let exe = dir.join("UnRAR.exe");
             if exe.is_file() {
@@ -66,6 +76,9 @@ pub fn find() -> Option<Tool> {
     }
     None
 }
+
+/// The UnRAR the installer puts beside `prostor.exe` (`installer/unrar/`).
+pub const BUNDLED_UNRAR: &str = "unrar.exe";
 
 #[cfg(windows)]
 struct Dirs {

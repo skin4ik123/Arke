@@ -130,6 +130,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "prostor.exe"; Flags: ignoreversion
+#ifdef UnrarExe
+; UnRAR beside it (installer/unrar/README.md): RAR opens with nothing installed first. A program
+; of its own, under its own license, which lets any package carry it.
+Source: "{#UnrarExe}"; DestDir: "{app}"; DestName: "unrar.exe"; Flags: ignoreversion
+Source: "unrar\license.txt"; DestDir: "{app}"; DestName: "unrar-license.txt"; Flags: ignoreversion
+#endif
 
 [Icons]
 ; The installed copy's AppUserModelID (`crates/platform/src/windows/app_id.rs`): pinned from
