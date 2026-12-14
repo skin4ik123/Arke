@@ -170,7 +170,12 @@ pub(crate) fn run() {
 #[cfg(not(test))]
 fn make(kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
     match kind {
-        Kind::Video => crate::platform::sys::make_video_thumbnail(path, max_side),
+        Kind::Video => match own_heif(path, max_side) {
+            Some(Ok(picture)) => Ok(picture),
+            Some(Err(own)) => crate::platform::sys::make_video_thumbnail(path, max_side)
+                .map_err(|windows| format!("{own}; Windows: {windows}")),
+            None => crate::platform::sys::make_video_thumbnail(path, max_side),
+        },
         Kind::Cached => crate::platform::sys::make_cached_thumbnail(path, max_side),
         // A small page is drawn bigger and shrunk by averaging, as Windows' own thumbnails are:
         // drawn at the small size its text breaks into dots and looks blurred.
@@ -184,6 +189,29 @@ fn make(kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
             Err("not a picture request".to_owned())
         }
     }
+}
+
+/// A HEIC or HEIF picture by Prostor's own decoder ([`arke_core::heif`]), here in the host where
+/// a decoder crash on a damaged file ends only the host; `None` for other files. Windows' provider
+/// is asked for what this can't read (it needs the Store's HEIF and paid HEVC extensions).
+#[cfg(not(test))]
+fn own_heif(path: &Path, max_side: u32) -> Option<Result<Thumbnail, String>> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "heic" | "heif" | "hif") {
+        return None;
+    }
+    let read = || -> Result<Thumbnail, String> {
+        let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+        if size > arke_core::heif::MAX_BYTES {
+            return Err(format!("{size} bytes, more than Prostor decodes"));
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        if !arke_core::heif::is_heif(&bytes) {
+            return Err("not HEIC or HEIF inside".to_owned());
+        }
+        arke_core::heif::decode(&bytes, max_side).map(|(picture, _)| picture)
+    };
+    Some(read())
 }
 
 /// How many times bigger a PDF page of `max_side` is drawn before it is shrunk to it: Windows

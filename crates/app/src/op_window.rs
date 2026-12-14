@@ -357,7 +357,10 @@ impl Render for OpWindow {
             .ui_font()
             .text_size(theme::fs_13())
             .text_color(theme::text())
-            .bg(theme::paper())
+            // Solid: the window has Windows' own frame and no Mica behind it, so Windows 11's
+            // paper, a veil meant to lie over Mica, showed the white under it through (washed out
+            // grey text on light lilac in the dark theme).
+            .bg(theme::surface())
             .overflow_y_scroll()
             .children(jobs)
     }

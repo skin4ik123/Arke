@@ -183,7 +183,7 @@ pub(super) fn start(cx: &mut App) -> Shared {
                 log::info!("taskbar: {key:?}");
             }
             cx.update(|cx| match key {
-                StartKey::Launcher => ask_for_launcher(cx),
+                StartKey::Launcher => ask_for_launcher(false, cx),
                 StartKey::Overview => {
                     if let Some(shared) = for_keys.upgrade() {
                         overview::toggle(&shared, cx);
@@ -418,14 +418,16 @@ fn run_program(program: &'static str, arguments: String, cx: &App) {
 
 /// Asks the resident Arke for its launcher (it opens, or closes when open); it may come forward,
 /// as the click or the key was the taskbar's. Windows' Start when there is no resident Arke.
-fn ask_for_launcher(cx: &App) {
+fn ask_for_launcher(search: bool, cx: &App) {
     shell_desk::let_others_forward();
+    let request = if search {
+        crate::instance::Request::LauncherSearch
+    } else {
+        crate::instance::Request::Launcher
+    };
     cx.background_executor()
-        .spawn(async {
-            let sent = crate::instance::send(
-                &crate::instance::Request::Launcher,
-                crate::instance::CLIENT_TIMEOUT,
-            );
+        .spawn(async move {
+            let sent = crate::instance::send(&request, crate::instance::CLIENT_TIMEOUT);
             match sent {
                 crate::instance::SendOutcome::Delivered => {}
                 // No resident Prostor at all: Windows' Start.
@@ -517,8 +519,8 @@ enum Act {
     Input(isize),
     /// Empty every Recycle Bin, Windows asking first.
     EmptyBin,
-    /// Prostor's launcher, as the Start button opens it.
-    Launcher,
+    /// Prostor's launcher on its page of searches, as the Search button opens it.
+    Search,
     /// The two windows in front side by side.
     SideBySide,
     /// Ask the resident Prostor (its settings, quitting it).
@@ -538,6 +540,12 @@ enum Row {
     Calendar(shell_desk::Month, i32),
     /// A window's live picture, under its title.
     Preview(WindowRef),
+    /// A notification area icon's tip, as many lines as its program gave it ("Intel® Driver &
+    /// Support Assistant" over "Up to date"); a click is the icon's.
+    Tip {
+        lines: Vec<SharedString>,
+        act: Act,
+    },
     Item {
         label: SharedString,
         glyph: Option<Icon>,
@@ -551,6 +559,16 @@ enum Row {
 }
 
 /// A list open over the taskbar: a button's windows, a button's menu, or the bar's menu.
+/// A notification area icon's tip in its lines: programs break theirs with "\n" or "\r\n"; blank
+/// lines and the spaces around each are dropped.
+fn tip_lines(tip: &str) -> Vec<SharedString> {
+    tip.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| SharedString::from(line.to_owned()))
+        .collect()
+}
+
 struct List {
     serial: u64,
     /// The button it belongs to (`None`: the bar's own menu).
@@ -1009,7 +1027,7 @@ impl Bar {
                     .detach();
             }
             Act::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
-            Act::Launcher => self.open_launcher(cx),
+            Act::Search => self.open_launcher(true, cx),
             Act::SideBySide => self.side_by_side(cx),
             Act::EmptyBin => {
                 let owner = self.me;
@@ -1266,9 +1284,9 @@ impl Bar {
     }
 
     /// The Start button: the launcher.
-    fn open_launcher(&mut self, cx: &mut Context<Self>) {
+    fn open_launcher(&mut self, search: bool, cx: &mut Context<Self>) {
         self.close_list(cx);
-        ask_for_launcher(cx);
+        ask_for_launcher(search, cx);
     }
 
     /// "Side by side": the window in front on the left half of its screen, the one before it on
@@ -1862,7 +1880,7 @@ impl Bar {
         }
         let marks = list.rows.iter().any(|r| match r {
             Row::Item { glyph, image, .. } => glyph.is_some() || image.is_some(),
-            Row::Line | Row::Preview(_) | Row::Calendar(..) => false,
+            Row::Line | Row::Preview(_) | Row::Calendar(..) | Row::Tip { .. } => false,
         });
         let previews = Rc::clone(&list.previews);
         let rows: Vec<AnyElement> = list
@@ -1972,7 +1990,36 @@ impl Bar {
                 .bg(theme::line())
                 .into_any_element(),
             Row::Item { .. } => Self::item_row(row, ix, marks, keyed, cx),
+            Row::Tip { lines, act } => Self::tip_row(lines, act, ix, cx),
         }
+    }
+
+    /// A tip's lines, each whole: wrapped where one is longer than the list is wide, never cut.
+    fn tip_row(lines: &[SharedString], act: &Act, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let act = act.clone();
+        div()
+            .id(("taskbar-list-tip", ix))
+            .mx(theme::menu_inset())
+            .px(theme::s_8())
+            .py(theme::s_4())
+            .flex()
+            .flex_col()
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::wash()))
+            .children(lines.iter().cloned())
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                let act = match &act {
+                    Act::Tray(id, how, _) => Act::Tray(
+                        *id,
+                        *how,
+                        crate::popup::to_screen(window, window.mouse_position()),
+                    ),
+                    other => other.clone(),
+                };
+                this.run(act, cx);
+            }))
+            .into_any_element()
     }
 
     /// A list's row that does something: its click, and the right click of a notification area
@@ -2060,7 +2107,7 @@ impl Bar {
         Self::tool("taskbar-start", cx)
             .w(px(TILE_W))
             .child(crate::brand::taskbar_mark(px(TILE_ICON)))
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(cx)))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(false, cx)))
             // Windows opens a menu when the right button comes up: opened on the press, the
             // release (over the bar, or over the menu just drawn there) closed it again now and
             // then. The press only stays here.
@@ -2093,9 +2140,11 @@ impl Bar {
                 )
                 .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                     let tip = t!("taskbar.search").into();
-                    this.hover_tool("search", tip, Act::Launcher, *hovered, window, cx);
+                    this.hover_tool("search", tip, Act::Search, *hovered, window, cx);
                 }))
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(cx)))
+                .on_click(
+                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(true, cx)),
+                )
                 .into_any_element();
         }
         div()
@@ -2122,7 +2171,7 @@ impl Bar {
                     .text_color(theme::text_muted()),
             )
             .child(t!("taskbar.search").to_string())
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(cx)))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_launcher(true, cx)))
             .into_any_element()
     }
 
@@ -2831,7 +2880,8 @@ impl Bar {
             let rows: Vec<Row> = rest
                 .into_iter()
                 .map(|look| Row::Item {
-                    label: look.tip,
+                    // A row is one line high: the tip's first line, the program's name.
+                    label: tip_lines(&look.tip).into_iter().next().unwrap_or_default(),
                     glyph: look.image.is_none().then_some(Icon::Tray),
                     image: look.image,
                     bold: false,
@@ -3033,20 +3083,16 @@ impl Bar {
             self.close_soon(cx);
             return;
         }
-        if tip.is_empty()
+        let lines = tip_lines(tip);
+        if lines.is_empty()
             || self.tip_off == Some(id)
             || self.list.as_ref().is_some_and(|l| l.sticky)
         {
             return;
         }
-        let rows = vec![Row::Item {
-            label: tip.clone(),
-            glyph: None,
-            image: None,
-            bold: false,
-            lit: false,
+        let rows = vec![Row::Tip {
+            lines,
             act: Act::Tray(id, TrayClick::Left, (0, 0)),
-            closes: None,
         }];
         let handle = window.window_handle();
         let rest_key = key.clone();
@@ -3346,6 +3392,20 @@ impl Render for Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intel's assistant gives two lines; Windows breaks tips at "\r\n" too.
+    #[test]
+    fn a_tray_tip_keeps_every_line() {
+        assert_eq!(
+            tip_lines("Intel® Driver & Support Assistant\nUp to date"),
+            ["Intel® Driver & Support Assistant", "Up to date"]
+        );
+        assert_eq!(
+            tip_lines(" Volume: 40%\r\n\r\nSpeakers "),
+            ["Volume: 40%", "Speakers"]
+        );
+        assert!(tip_lines(" \n ").is_empty());
+    }
 
     #[test]
     fn tiles_fit_a_bar_as_thin_as_windows_10s() {

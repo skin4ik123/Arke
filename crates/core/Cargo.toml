@@ -80,4 +80,5 @@ workspace = true
 test-support = ["arke-formats/test-support"]
 
 [build-dependencies]
+cc = "1"
 cmake = "0.1"

@@ -102,13 +102,24 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The launcher's window while it is open.
-struct Open(Option<WindowHandle<Launcher>>);
+/// The launcher's window while it is open, and whether the Search button opened it.
+struct Open(Option<(WindowHandle<Launcher>, bool)>);
 
 impl Global for Open {}
 
-/// When the launcher last went because another window was clicked.
-struct LeftOnClick(Option<Instant>);
+/// When the launcher last went because another window was clicked, and whether it was the
+/// Search button's.
+struct LeftOnClick(Option<(Instant, bool)>);
+
+/// The texts searched for lately (a result was opened for them), latest first: the Search
+/// button's page offers them again.
+#[derive(Default)]
+struct Searches(Vec<String>);
+
+impl Global for Searches {}
+
+/// How many searches the Search button's page offers.
+const SEARCHES_KEPT: usize = 6;
 
 impl Global for LeftOnClick {}
 
@@ -155,19 +166,31 @@ pub(crate) fn warm(cx: &mut App) {
     .detach();
 }
 
-/// Opens the launcher, or closes it when it is open (the Start button pressed again).
-pub(crate) fn toggle(services: &Services, cx: &mut App) {
-    if let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0)
-        && handle
+/// Opens the launcher, or closes it when it is open (the Start button pressed again). `search`:
+/// the Search button's, on its page of searches (no programs at hand); the other button pressed
+/// while one is open turns it into the other's, as Windows' Start and Search do.
+pub(crate) fn toggle(services: &Services, search: bool, cx: &mut App) {
+    if let Some((handle, was_search)) = cx.try_global::<Open>().and_then(|o| o.0) {
+        if was_search != search
+            && handle
+                .update(cx, |launcher, _, cx| launcher.start_on(search, cx))
+                .is_ok()
+        {
+            cx.set_global(Open(Some((handle, search))));
+            return;
+        }
+        if handle
             .update(cx, |_, window, _| window.remove_window())
             .is_ok()
-    {
-        cx.set_global(Open(None));
-        return;
+        {
+            cx.set_global(Open(None));
+            return;
+        }
     }
     let left = cx.try_global::<LeftOnClick>().and_then(|left| left.0);
     cx.set_global(LeftOnClick(None));
-    if left.is_some_and(|at| at.elapsed() < SAME_CLICK) {
+    // The click on the button that closed it (the other button's opens the other).
+    if left.is_some_and(|(at, was_search)| was_search == search && at.elapsed() < SAME_CLICK) {
         return;
     }
     crate::resident::leave();
@@ -196,11 +219,12 @@ pub(crate) fn toggle(services: &Services, cx: &mut App) {
     };
     let opened = cx.open_window(options, move |window, cx| {
         place(window, cx);
-        cx.new(|cx| Launcher::new(services, catalog, window, cx))
+        let start = if search { View::Find } else { View::Home };
+        cx.new(|cx| Launcher::new(services, catalog, start, window, cx))
     });
     match opened {
         Ok(handle) => {
-            cx.set_global(Open(Some(handle)));
+            cx.set_global(Open(Some((handle, search))));
             let _ = handle.update(cx, |_, window, _| {
                 window.activate_window();
                 if let Some(me) = crate::shell::window_ref(window) {
@@ -272,6 +296,9 @@ enum View {
     Roles,
     /// What the text finds.
     Search,
+    /// The Search button's page: the texts searched for lately, the offer to search the whole
+    /// computer when that is off, the network folders searched, the documents opened lately.
+    Find,
 }
 
 /// What a row does.
@@ -289,6 +316,8 @@ enum Action {
     Command(Command),
     /// Turn on the search of the whole computer.
     EnableIndex,
+    /// Search for this text again.
+    Query(String),
     /// Windows' own Start menu.
     WindowsStart,
     /// Make this role the current one.
@@ -321,6 +350,8 @@ pub(crate) struct Launcher {
     catalog: Entity<Catalog>,
     input: Entity<TextInput>,
     view: View,
+    /// What it opened on and goes back to: Home (Start) or Find (Search).
+    start: View,
     rows: Vec<Row>,
     /// The lit row, among the rows that do something: none until a search or an arrow key.
     lit: Option<usize>,
@@ -362,6 +393,7 @@ impl Launcher {
     fn new(
         services: Services,
         catalog: Entity<Catalog>,
+        start: View,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -378,12 +410,13 @@ impl Launcher {
         });
         let follow = cx.observe(&catalog, |this, _, cx| this.lay_out(cx));
         // Another window clicked: the launcher goes, as Start does.
-        let closes = cx.observe_window_activation(window, |_, window, cx| {
+        let closes = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 // Gone for a press on the taskbar (Start's own, say), not for Alt+Tab or a
                 // window that took the focus by itself.
                 if shell_desk::pointer_on_taskbar() {
-                    cx.set_global(LeftOnClick(Some(Instant::now())));
+                    let search = this.start == View::Find;
+                    cx.set_global(LeftOnClick(Some((Instant::now(), search))));
                 }
                 close(window, cx);
             }
@@ -394,7 +427,8 @@ impl Launcher {
             services,
             catalog,
             input,
-            view: View::Home,
+            view: start,
+            start,
             rows: Vec::new(),
             lit: None,
             tile_lit: None,
@@ -403,7 +437,7 @@ impl Launcher {
             enter_down: false,
             shown: false,
             rows_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(200.)),
-            rows_shape: (View::Home, String::new(), usize::MAX),
+            rows_shape: (start, String::new(), usize::MAX),
             found_files: Vec::new(),
             files_state: FilesState::Off,
             searching: None,
@@ -425,7 +459,7 @@ impl Launcher {
         let query = self.query(cx);
         if query.is_empty() {
             if self.view == View::Search {
-                self.view = View::Home;
+                self.view = self.start;
             }
             self.found_files.clear();
             self.searching = None;
@@ -507,6 +541,7 @@ impl Launcher {
             View::Power => self.power_rows(),
             View::Roles => Self::role_rows(cx),
             View::Search => self.search_rows(&query, cx),
+            View::Find => self.find_rows(cx),
         };
         let count = self.choosable().len();
         self.lit = self.lit.map(|lit| lit.min(count.saturating_sub(1)));
@@ -598,6 +633,38 @@ impl Launcher {
             }
         }
         picked
+    }
+
+    /// The Search button's page ([`View::Find`]).
+    fn find_rows(&self, cx: &App) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let searches = cx
+            .try_global::<Searches>()
+            .map_or_else(Vec::new, |s| s.0.clone());
+        if !searches.is_empty() {
+            rows.push(Row::Heading(t!("launcher.recent_searches").into()));
+            rows.extend(searches.into_iter().map(|text| Row::Item {
+                title: text.clone().into(),
+                detail: None,
+                picture: Picture::Glyph(Icon::Search),
+                highlights: Vec::new(),
+                action: Action::Query(text),
+            }));
+        }
+        let index_on = crate::global_search::GlobalSearch::global(cx)
+            .is_some_and(|_| crate::global_search::GlobalSearch::local_service(cx).is_some());
+        if !index_on {
+            rows.push(Row::Heading(t!("launcher.files").into()));
+            rows.push(Row::Item {
+                title: t!("launcher.index_off").into(),
+                detail: Some(t!("launcher.index_off_detail").into()),
+                picture: Picture::Glyph(Icon::Search),
+                highlights: Vec::new(),
+                action: Action::EnableIndex,
+            });
+        }
+        rows.extend(self.home_rows(cx));
+        rows
     }
 
     fn home_rows(&self, cx: &App) -> Vec<Row> {
@@ -1044,8 +1111,8 @@ impl Launcher {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.query(cx).is_empty() {
             self.input.update(cx, |input, cx| input.set_text("", cx));
-        } else if self.view != View::Home {
-            self.view = View::Home;
+        } else if self.view != self.start {
+            self.view = self.start;
             self.lit = None;
             self.lay_out(cx);
         } else {
@@ -1173,6 +1240,7 @@ impl Launcher {
         {
             self.catalog
                 .update(cx, |catalog, cx| catalog.teach(&typed, &target, cx));
+            remember_search(&typed, cx);
         }
         match action {
             // File Explorer is Prostor in Prostor's launcher: Windows may start File Explorer
@@ -1230,6 +1298,10 @@ impl Launcher {
                 crate::global_search::GlobalSearch::enable(cx);
                 self.typed(cx);
             }
+            Action::Query(text) => {
+                self.input.update(cx, |input, cx| input.set_text(text, cx));
+                self.typed(cx);
+            }
             Action::WindowsStart => {
                 close(window, cx);
                 shell_desk::open_panel(Panel::Start);
@@ -1244,6 +1316,16 @@ impl Launcher {
                 self.show(View::Home, cx);
             }
         }
+    }
+
+    /// Opened again by the other button: its page, with the box empty.
+    fn start_on(&mut self, search: bool, cx: &mut Context<Self>) {
+        self.start = if search { View::Find } else { View::Home };
+        self.input.update(cx, |input, cx| input.set_text("", cx));
+        self.found_files.clear();
+        self.searching = None;
+        self.tile_lit = None;
+        self.show(self.start, cx);
     }
 
     fn show(&mut self, view: View, cx: &mut Context<Self>) {
@@ -1442,6 +1524,20 @@ fn picture_of(catalog: &Catalog, target: &str, glyph: Icon) -> Picture {
     catalog
         .icon(target)
         .map_or(Picture::Glyph(glyph), Picture::Image)
+}
+
+/// Notes `text` as searched for (a result was opened for it): first on the Search button's page,
+/// once, whatever its case.
+fn remember_search(text: &str, cx: &mut App) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let searches = &mut cx.default_global::<Searches>().0;
+    let lower = text.to_lowercase();
+    searches.retain(|s| s.to_lowercase() != lower);
+    searches.insert(0, text.to_owned());
+    searches.truncate(SEARCHES_KEPT);
 }
 
 /// Closes the launcher's window; the resident Arke goes back to the background when no other
@@ -1771,7 +1867,7 @@ impl Launcher {
                 Some((t!("launcher.back").into(), View::Home)),
                 cx,
             )],
-            View::Search => Vec::new(),
+            View::Search | View::Find => Vec::new(),
         }
     }
 }

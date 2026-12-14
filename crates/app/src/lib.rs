@@ -646,13 +646,13 @@ fn app_main(mut args: Args) {
                     global_hotkey::LAUNCHER_ID,
                     {
                         let services = services.clone();
-                        move |cx| crate::launcher::toggle(&services, cx)
+                        move |cx| crate::launcher::toggle(&services, false, cx)
                     },
                     cx,
                 );
                 // The same from the command palette.
                 cx.on_action(move |_: &global_hotkey::OpenLauncher, cx| {
-                    crate::launcher::toggle(&services, cx);
+                    crate::launcher::toggle(&services, false, cx);
                 });
             }
         }

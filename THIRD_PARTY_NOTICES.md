@@ -104,6 +104,20 @@ installer puts beside `prostor.exe` as a program of its own, with its license
 (`unrar-license.txt`; `installer/unrar/`): its source is in no part of Prostor's code, which its
 license can't join, and it lets any package carry the program.
 
+## libheif 1.23.7 and libde265 1.1.3 (LGPL-3.0), built in
+
+- License: GNU Lesser General Public License 3.0 (`third_party/libheif/COPYING`,
+  `third_party/libde265/COPYING`)
+- Copyright © Dirk Farin, struktur AG and the libheif and libde265 contributors
+- Source: <https://github.com/strukturag/libheif> (release 1.23.7),
+  <https://github.com/strukturag/libde265> (release 1.1.3); what is kept and left out:
+  `third_party/libheif/PROSTOR.md`, `third_party/libde265/PROSTOR.md`
+
+Prostor builds both into the program (`crates/core/build.rs`) and decodes HEIC and HEIF pictures
+with them (`crates/core/src/heif.rs`) without the Windows extensions those need. Prostor's source,
+these libraries' and its build script with it, is public, so a changed copy of either library can
+be built into Prostor in their place, as the LGPL asks.
+
 ## Files app (MIT), design reference only
 
 The folder handler registration (`Folder\shell\open` / `explore` with an empty `DelegateExecute`, the

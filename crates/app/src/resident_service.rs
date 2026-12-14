@@ -134,11 +134,16 @@ pub(crate) fn start_resident_service(
                 }
                 #[cfg(windows)]
                 Request::Launcher => {
-                    crate::launcher::toggle(&services, cx);
+                    crate::launcher::toggle(&services, false, cx);
+                    true
+                }
+                #[cfg(windows)]
+                Request::LauncherSearch => {
+                    crate::launcher::toggle(&services, true, cx);
                     true
                 }
                 #[cfg(not(windows))]
-                Request::Launcher => false,
+                Request::Launcher | Request::LauncherSearch => false,
                 Request::Settings => crate::app_windows::open_settings(cx, &services),
                 Request::Report => crate::app_windows::open_report(cx, &services),
                 Request::Photo { path, order } => {

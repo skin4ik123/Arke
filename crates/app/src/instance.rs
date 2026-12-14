@@ -87,6 +87,8 @@ pub(crate) enum Request {
     Api(String),
     /// The taskbar's Start button: the launcher opens, or closes when it is open (`launcher.rs`).
     Launcher,
+    /// The taskbar's Search button: the launcher on its page of searches.
+    LauncherSearch,
     /// The taskbar's menu: Prostor's settings, in the window used last or a new one.
     Settings,
     /// The taskbar's menu: Settings › About with Report a problem open.
@@ -187,6 +189,7 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
     match req {
         Request::Quit => push_field(&mut w, &utf16("quit")),
         Request::Launcher => push_field(&mut w, &utf16("launcher")),
+        Request::LauncherSearch => push_field(&mut w, &utf16("launcher-search")),
         Request::Settings => push_field(&mut w, &utf16("settings")),
         Request::Report => push_field(&mut w, &utf16("report")),
         Request::Search(text) => {
@@ -297,6 +300,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
     match as_string(fields.next()?)?.as_str() {
         "quit" => Some(Request::Quit),
         "launcher" => Some(Request::Launcher),
+        "launcher-search" => Some(Request::LauncherSearch),
         "settings" => Some(Request::Settings),
         "report" => Some(Request::Report),
         "api" => Some(Request::Api(as_string(fields.next()?)?)),
@@ -594,6 +598,10 @@ mod tests {
     #[test]
     fn the_launcher_request_goes_through() {
         assert_eq!(decode(&encode(&Request::Launcher)), Some(Request::Launcher));
+        assert_eq!(
+            decode(&encode(&Request::LauncherSearch)),
+            Some(Request::LauncherSearch)
+        );
         assert_eq!(decode(&encode(&Request::Settings)), Some(Request::Settings));
         assert_eq!(decode(&encode(&Request::Report)), Some(Request::Report));
     }

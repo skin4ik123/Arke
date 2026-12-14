@@ -383,6 +383,7 @@ dependencies = [
  "aho-corasick",
  "arke-formats",
  "bzip2",
+ "cc",
  "cmake",
  "crc32fast",
  "flate2",

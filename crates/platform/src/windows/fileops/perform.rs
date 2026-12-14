@@ -141,7 +141,8 @@ fn tracked(
         recycle: false,
     } = op
     {
-        return (purge::purge(paths, progress), None);
+        let purged = purge::purge(paths, progress);
+        return (cloud_refusals_to_engine(purged, owner, progress), None);
     }
     // Fast Recycle Bin: what it can take goes there directly, the rest through
     // the engine below (windows/fast_recycle.rs). Items too big for their drive's bin stay where they
@@ -224,6 +225,54 @@ fn tracked(
         perform_recorded(op, owner, false, Some(Arc::clone(progress)), None, false);
     HIDE_PROGRESS.set(false);
     (with_too_big(result, too_big), with_fast(undo, fast))
+}
+
+/// Items a cloud sync client refused to Arke's own permanent delete (Nextcloud's filter answered
+/// "An invalid name request was made", `0x801F0005`, for all 45 files of a folder) are deleted
+/// again by Windows' engine, as File Explorer deletes them: through the shell, which the client's
+/// filter takes. What the engine can't delete either stays in the failures.
+fn cloud_refusals_to_engine(
+    purged: Result<OpOutcome, PlatformError>,
+    owner: Option<WindowRef>,
+    progress: &std::sync::Arc<crate::types::OpProgress>,
+) -> Result<OpOutcome, PlatformError> {
+    let Err(PlatformError::Items { failed }) = &purged else {
+        return purged;
+    };
+    let (cloud, rest): (Vec<ItemFailure>, Vec<ItemFailure>) = failed
+        .iter()
+        .cloned()
+        .partition(|f| f.code.is_some_and(is_cloud_refusal));
+    if cloud.is_empty() {
+        return purged;
+    }
+    log::info!(
+        "permanent delete: {} items a cloud client refused, again through the engine",
+        cloud.len()
+    );
+    progress.log.ran("engine for cloud files");
+    let again = FileOp::Delete {
+        paths: cloud.into_iter().map(|f| f.path).collect(),
+        recycle: false,
+    };
+    HIDE_PROGRESS.set(true);
+    let (result, _) = perform_recorded(
+        &again,
+        owner,
+        false,
+        Some(Arc::clone(progress)),
+        None,
+        false,
+    );
+    HIDE_PROGRESS.set(false);
+    with_failures(result, rest)
+}
+
+/// Whether an error code is a cloud sync client's refusal: a filter manager error (the
+/// `0x801F` facility: "An invalid name request was made") or one of the Cloud Files API's own
+/// (358 to 434: "The cloud file provider is not running", "The cloud operation is invalid"...).
+fn is_cloud_refusal(code: u32) -> bool {
+    code >> 16 == 0x801F || (358..=434).contains(&code)
 }
 
 /// Runs a copy or move whose name conflicts Arke has settled with the user ([`SettledOp`]), with
@@ -703,6 +752,18 @@ mod tests {
 
     use super::*;
     use crate::types::OpProgress;
+
+    /// Nextcloud's filter refused a delete with 0x801F0005; a file in use (32) or access denied
+    /// (5) is no cloud refusal: the engine would fail on it the same way.
+    #[test]
+    fn cloud_refusals_are_told_from_other_failures() {
+        assert!(is_cloud_refusal(0x801F_0005));
+        assert!(is_cloud_refusal(362));
+        assert!(is_cloud_refusal(380));
+        assert!(!is_cloud_refusal(32));
+        assert!(!is_cloud_refusal(5));
+        assert!(!is_cloud_refusal(0x8007_0005));
+    }
     use crate::windows::fast_copy::REFUSED;
 
     type Ran = (Result<OpOutcome, PlatformError>, Option<Undo>);

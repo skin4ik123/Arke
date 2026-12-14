@@ -3767,6 +3767,18 @@ launcher.recent:
   fr: "Documents ouverts récemment"
   ko: "최근에 연 문서"
   th: "Documents opened lately"
+launcher.recent_searches:
+  en: "Searched lately"
+  zh-TW: "最近的搜尋"
+  zh-CN: "最近的搜索"
+  de: "Zuletzt gesucht"
+  es: "Búsquedas recientes"
+  pt-BR: "Pesquisas recentes"
+  ja: "最近の検索"
+  ru: "Недавние поиски"
+  fr: "Recherches récentes"
+  ko: "최근 검색"
+  th: "ค้นหาล่าสุด"
 launcher.power:
   en: "Power"
   zh-TW: "電源"
