@@ -94,6 +94,7 @@ fn per_file_icon_types_are_asked_per_file() {
             );
             (ext == "dwf").then(|| "\"%1\"".to_owned())
         },
+        |_| true,
         move || {
             let _ = tx.send(());
         },
@@ -870,7 +871,8 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
     assert_eq!(ini, utf16(cover), "desktop.ini is left as it was");
 }
 
-/// Network locations get no thumbnails and no system icons (local disks only).
+/// With "thumbnails on network locations" off, network locations get no thumbnails and no system
+/// icons (local disks only).
 #[gpui::test]
 fn network_folders_get_no_thumbnails_or_system_icons(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -881,6 +883,10 @@ fn network_folders_get_no_thumbnails_or_system_icons(cx: &mut TestAppContext) {
     fs.set_content(r"\\server\share\a.png", png_bytes(10, 10));
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"\\server\share");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.network_thumbnails = false, cx));
+    });
     wait_until(cx, &view, "load", loaded(r"\\server\share"));
     cx.simulate_keystrokes("ctrl-shift-2");
     for _ in 0..20 {

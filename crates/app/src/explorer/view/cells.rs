@@ -12,6 +12,7 @@ use arke_core::Entry;
 use arke_core::filetype::{FileKind, file_kind};
 use arke_core::format::format_size;
 use arke_core::path::NameError;
+use arke_core::win11_icons::Art;
 use gpui::{
     AnyElement, App, Entity, MouseButton, ObjectFit, Pixels, RenderImage, SharedString, Window,
     anchored, deferred, div, img, prelude::*, px, svg,
@@ -519,19 +520,7 @@ pub(crate) fn known_folder_icon(kind: KnownFolder, size: Pixels) -> Option<gpui:
             .path(icon.path())
             .text_color(color)
     };
-    let base = div().relative().size(size).flex_none();
-    let (back, front) = theme::folder_colors();
-    let folder = if size <= small_icon() {
-        base.child(layer(Icon::FolderBack, back))
-            .child(layer(Icon::FolderFront, front))
-    } else {
-        let (deep, paper, lip) = theme::folder_depth_colors();
-        base.child(layer(Icon::FolderLgBack, deep))
-            .child(layer(Icon::FolderLgPaper, paper))
-            .child(layer(Icon::FolderLgFront, front))
-            .child(layer(Icon::FolderLgLip, lip))
-    };
-    Some(folder.child(layer(glyph, color)))
+    Some(win11_folder(size).child(layer(glyph, color)))
 }
 
 /// The play mark on a video's frame in the icons view (#481): a small round badge in the
@@ -632,26 +621,15 @@ fn plain_visual(
 
 /// A folder holding pictures in the icons view (#324): the large folder icon with its pictures,
 /// two small prints on a transparent square (`pictures`, made by the media cache), between the
-/// folder's back and its front flap, so they look tucked into it. They replace the sheet of paper
-/// the plain large folder shows.
+/// folder's back and its front, so they look tucked into it, as Windows 11 shows a folder's
+/// pictures.
 pub(crate) fn folder_with_pictures(pictures: Arc<RenderImage>, size: Pixels) -> AnyElement {
-    let layer = |icon: Icon, color: gpui::Rgba| {
-        svg()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size(size)
-            .path(icon.path())
-            .text_color(color)
-    };
-    let (deep, _, lip) = theme::folder_depth_colors();
-    let (_, front) = theme::folder_colors();
     div()
         .debug_selector(|| "folder-pictures".to_owned())
         .relative()
         .size(size)
         .flex_none()
-        .child(layer(Icon::FolderLgBack, deep))
+        .child(win11_art(Art::FolderBack, size).absolute().top_0().left_0())
         .child(
             img(pictures)
                 .absolute()
@@ -660,13 +638,63 @@ pub(crate) fn folder_with_pictures(pictures: Arc<RenderImage>, size: Pixels) -> 
                 .size(size)
                 .object_fit(ObjectFit::Contain),
         )
-        .child(layer(Icon::FolderLgFront, front))
-        .child(layer(Icon::FolderLgLip, lip))
+        .child(
+            win11_art(Art::FolderFront, size)
+                .absolute()
+                .top_0()
+                .left_0(),
+        )
         .into_any_element()
 }
 
-/// Layered kind icon: folders are two amber layers, files are white paper, outline and a colored
-/// glyph.
+/// Windows 11's folder ([`win11_art`]'s back and front) in a `size` square, as a box more can be
+/// laid on (a known folder's glyph).
+pub(crate) fn win11_folder(size: Pixels) -> gpui::Div {
+    div()
+        .relative()
+        .size(size)
+        .flex_none()
+        .child(win11_art(Art::FolderBack, size).absolute().top_0().left_0())
+        .child(
+            win11_art(Art::FolderFront, size)
+                .absolute()
+                .top_0()
+                .left_0(),
+        )
+}
+
+/// One of Windows 11's drawings ([`arke_core::win11_icons`]) in a `size` square, from a picture
+/// made for the physical pixels it covers: as crisp as Windows' own at any scale.
+pub(crate) fn win11_art(art: Art, size: Pixels) -> gpui::Canvas<()> {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let pixels = (f32::from(bounds.size.width) * window.scale_factor()).round() as u32;
+            let picture = WIN11_ART.with_borrow_mut(|made| {
+                made.entry((art, pixels))
+                    .or_insert_with(|| crate::media::to_render_image(art.draw(pixels)))
+                    .clone()
+            });
+            if let Some(picture) = picture {
+                let _ =
+                    window.paint_image(bounds, bounds, gpui::Corners::default(), picture, 0, false);
+            }
+        },
+    )
+    .size(size)
+    .flex_none()
+}
+
+/// [`win11_art`]'s pictures, by drawing and side in physical pixels (`None`: not made).
+type ArtMade = std::collections::HashMap<(Art, u32), Option<Arc<RenderImage>>>;
+
+thread_local! {
+    /// [`win11_art`]'s pictures: a few, one per drawing, icon size and screen scale in use.
+    static WIN11_ART: std::cell::RefCell<ArtMade> = std::cell::RefCell::default();
+}
+
+/// Kind icon: a folder is Windows 11's, a text file and one of no kind Prostor knows its
+/// document ([`win11_art`]); other files are white paper, outline and a colored glyph.
 pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
     let layer = |icon: Icon, color: gpui::Rgba| {
         svg()
@@ -679,23 +707,11 @@ pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
     };
     let base = div().relative().size(size).flex_none();
     let small = size <= small_icon();
-    if kind == FileKind::Folder {
-        let (back, front) = theme::folder_colors();
-        if small {
-            return base
-                .child(layer(Icon::FolderBack, back))
-                .child(layer(Icon::FolderFront, front))
-                .into_any_element();
-        }
-        // Large: a deeper back panel, a sheet of paper peeking out and a lit front flap edge, so
-        // the folder has depth next to thumbnails instead of being a flat block.
-        let (deep, paper, lip) = theme::folder_depth_colors();
-        return base
-            .child(layer(Icon::FolderLgBack, deep))
-            .child(layer(Icon::FolderLgPaper, paper))
-            .child(layer(Icon::FolderLgFront, front))
-            .child(layer(Icon::FolderLgLip, lip))
-            .into_any_element();
+    match kind {
+        FileKind::Folder => return win11_folder(size).into_any_element(),
+        FileKind::Text => return win11_art(Art::TextPage, size).into_any_element(),
+        FileKind::Other => return win11_art(Art::Page, size).into_any_element(),
+        _ => {}
     }
     let glyph = theme::file_glyph(kind);
     // Small icons: tint the paper with the kind color and enlarge the glyph around its center,

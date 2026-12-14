@@ -186,6 +186,19 @@ pub fn draws_windows_type(ext: &str) -> bool {
     )
 }
 
+/// Whether files of type `ext` (no dot; empty: none) are drawn in Prostor's (Windows 11's) look
+/// where Windows' own type icons are: a kind the theme draws whose registered icon
+/// (`default_icon`) is Windows' own ([`draws_windows_type`], [`icon_is_windows_own`]), or a type
+/// no program took (`registered` false), which Windows draws as its blank document and Prostor as
+/// its plain page.
+pub fn redraws_windows_type(ext: &str, default_icon: Option<&str>, registered: bool) -> bool {
+    match kind_for_extension(ext) {
+        FileKind::Executable | FileKind::Folder => false,
+        FileKind::Other => !registered,
+        _ => icon_is_windows_own(default_icon),
+    }
+}
+
 /// Whether a type's icon, as its registered `DefaultIcon` (`None`: none is registered) says, is
 /// one of Windows' own (a text file's, an archive's, the blank document) rather than a program's
 /// (Word's, a PDF reader's) or the file's own (`%1`): Windows 10 and 11 draw their own differently,
@@ -904,6 +917,21 @@ mod tests {
         )));
         assert!(!icon_is_windows_own(Some("%1")));
         assert!(!icon_is_windows_own(Some("\"%1\"")));
+    }
+
+    /// A type no program took is Windows' blank document, drawn as Prostor's page; one a program
+    /// took keeps the program's icon, and the kinds the theme draws follow their registered icon.
+    #[test]
+    fn types_no_program_took_are_redrawn() {
+        let notepad = Some(r"%SystemRoot%\system32\imageres.dll,-102");
+        let program = Some(r"C:\Program Files\Cad\cad.exe,0");
+        assert!(redraws_windows_type("pstn", None, false));
+        assert!(redraws_windows_type("", None, false));
+        assert!(!redraws_windows_type("dwg", program, true));
+        assert!(!redraws_windows_type("dwg", None, true));
+        assert!(redraws_windows_type("txt", notepad, true));
+        assert!(!redraws_windows_type("txt", program, true));
+        assert!(!redraws_windows_type("exe", None, false));
     }
 
     /// HEIC, HEIF and AVIF are pictures Arke can't decode: Windows is asked for them, never for

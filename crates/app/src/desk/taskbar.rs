@@ -3240,6 +3240,12 @@ impl Render for Bar {
             f32::from(window.bounds().size.height)
         };
         TILE.with(|t| t.set(tile_height(bar_h)));
+        // The icons read for the pixels they cover here.
+        let icon_px = (TILE_ICON * window.scale_factor()).round() as u32;
+        if self.tasks.read(cx).icon_px() < icon_px {
+            let tasks = self.tasks.clone();
+            cx.defer(move |cx| tasks.update(cx, |tasks, cx| tasks.icons_at(icon_px, cx)));
+        }
         self.sync_list(window, cx);
         let utc = crate::settings::SettingsStore::global(cx)
             .read(cx)

@@ -150,6 +150,7 @@ pub mod verify;
 pub mod watches;
 #[cfg(windows)]
 mod wide;
+pub mod win11_icons;
 #[cfg(windows)]
 mod winfs;
 

@@ -18,9 +18,6 @@ use crate::platform::desk::{
 };
 use crate::platform::types::WindowRef;
 
-/// The icons' side as read, in physical pixels: sharp up to twice the 24 pixels they are drawn.
-const ICON_PX: u32 = 48;
-
 /// How long after a failed read a button's icon is asked for again.
 const ICON_RETRY: Duration = Duration::from_secs(30);
 
@@ -86,6 +83,10 @@ pub(super) struct Tasks {
     /// Windows asking for attention, until they come to the front.
     pub(super) flashing: HashSet<WindowRef>,
     icons: HashMap<GroupKey, Arc<RenderImage>>,
+    /// The icons' side as read, in physical pixels: the side a bar draws them at, the largest when
+    /// bars are at different scales ([`Self::icons_at`]), so they are drawn 1:1, as sharp as
+    /// Windows' own (a picture the GPU shrinks loses its edges). 0 until a bar says.
+    icon_px: u32,
     asked: HashSet<GroupKey>,
     /// Buttons whose icon couldn't be read, and when: asked again after [`ICON_RETRY`].
     icon_failed: HashMap<GroupKey, Instant>,
@@ -131,6 +132,7 @@ impl Tasks {
             disk_looks: (0, 0),
             flashing: HashSet::new(),
             icons: HashMap::new(),
+            icon_px: 0,
             asked: HashSet::new(),
             icon_failed: HashMap::new(),
             clock: shell_desk::clock_face(),
@@ -151,6 +153,23 @@ impl Tasks {
     /// The icon of a button, once read.
     pub(super) fn icon(&self, key: &GroupKey) -> Option<Arc<RenderImage>> {
         self.icons.get(key).cloned()
+    }
+
+    /// The side, in physical pixels, the icons are read at (0: not yet known).
+    pub(super) const fn icon_px(&self) -> u32 {
+        self.icon_px
+    }
+
+    /// A bar draws the icons `px` physical pixels wide: read at that size when it is larger than
+    /// the one they are read at, all again (each shown as it was until its new one is in).
+    pub(super) fn icons_at(&mut self, px: u32, cx: &mut Context<Self>) {
+        if px <= self.icon_px {
+            return;
+        }
+        self.icon_px = px;
+        self.asked.clear();
+        self.icon_failed.clear();
+        self.read_icons(cx);
     }
 
     /// The windows of `group`, in the order they came.
@@ -385,6 +404,10 @@ impl Tasks {
     /// Reads the icons of buttons that have none yet, on a thread of its own at background
     /// priority (a pin's icon may come from a slow disk).
     fn read_icons(&mut self, cx: &mut Context<Self>) {
+        let px = self.icon_px;
+        if px == 0 {
+            return;
+        }
         let wanted: Vec<(GroupKey, IconSource)> = self
             .groups
             .iter()
@@ -410,9 +433,9 @@ impl Tasks {
                 .into_iter()
                 .filter_map(|(key, source)| {
                     let pixels = match source {
-                        IconSource::Link(link) => shell_desk::bare_icon(&link, ICON_PX),
+                        IconSource::Link(link) => shell_desk::bare_icon(&link, px),
                         IconSource::App(app, program) => {
-                            shell_desk::app_icon(&app, program.as_deref(), ICON_PX)
+                            shell_desk::app_icon(&app, program.as_deref(), px)
                         }
                     }?;
                     Some((key, crate::media::to_render_image(pixels)?))
@@ -425,6 +448,10 @@ impl Tasks {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
+                // Read at a size since given up: the read at the new one has them all.
+                if px != this.icon_px {
+                    return;
+                }
                 // The ones not read (a slow or unplugged disk, a program being installed) are
                 // asked for again later.
                 for key in keys {

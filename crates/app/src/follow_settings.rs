@@ -424,9 +424,13 @@ pub(crate) fn start_type_names(cx: &mut App) {
     arke_core::format::start_type_names(platform::sys::registered_type_name, move || {
         let _ = tx.try_send(());
     });
-    media::start_icon_probe(platform::sys::registered_default_icon, move || {
-        let _ = notify.try_send(());
-    });
+    media::start_icon_probe(
+        platform::sys::registered_default_icon,
+        platform::sys::extension_is_registered,
+        move || {
+            let _ = notify.try_send(());
+        },
+    );
     media::start_handler_probe(platform::sys::has_thumbnail_handler, move || {
         let _ = notify_handlers.try_send(());
     });

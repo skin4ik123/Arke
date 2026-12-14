@@ -374,10 +374,11 @@ fn content_thumbnail(
 const ITEMS_SETTLE: Duration = Duration::from_millis(800);
 
 /// On Windows 10, the extensions of `layout`'s files whose icon is one of Windows' own (of the
-/// older look) and that Prostor draws a kind of: drawn in Prostor's (Windows 11's) look. Reads the
-/// registry: a background thread's work.
+/// older look) and that Prostor draws a kind of, or that no program took (Windows' blank
+/// document): drawn in Prostor's (Windows 11's) look. Reads the registry: a background thread's
+/// work.
 fn own_types(layout: &DeskLayout) -> HashSet<String> {
-    use arke_core::filetype::{draws_windows_type, icon_is_windows_own};
+    use arke_core::filetype::redraws_windows_type;
     if !shell_desk::windows_10() {
         return HashSet::new();
     }
@@ -386,20 +387,29 @@ fn own_types(layout: &DeskLayout) -> HashSet<String> {
         .items
         .iter()
         .filter(|item| item.kind == shell_desk::ItemKind::Other)
-        .filter_map(|item| {
-            let ext = Path::new(&item.parsing)
-                .extension()?
-                .to_str()?
-                .to_ascii_lowercase();
-            seen.insert(ext.clone()).then_some(ext)
-        })
+        .filter_map(file_type)
+        .filter(|ext| seen.insert(ext.clone()))
         .filter(|ext| {
-            draws_windows_type(ext)
-                && icon_is_windows_own(
-                    crate::platform::sys::registered_default_icon(ext).as_deref(),
-                )
+            redraws_windows_type(
+                ext,
+                crate::platform::sys::registered_default_icon(ext).as_deref(),
+                crate::platform::sys::extension_is_registered(ext),
+            )
         })
         .collect()
+}
+
+/// The type of the file `item` is: its extension, lowercase, empty for a file without one.
+/// `None` for an item that is not a file (This PC, a library).
+fn file_type(item: &shell_desk::DeskItem) -> Option<String> {
+    let path = Path::new(&item.parsing);
+    if item.parsing.starts_with("::") || !path.is_absolute() {
+        return None;
+    }
+    Some(
+        path.extension()
+            .map_or_else(String::new, |e| e.to_string_lossy().to_ascii_lowercase()),
+    )
 }
 
 /// On Windows 10, `layout`'s shortcuts to folders that show the folder's own icon (the older
@@ -429,10 +439,10 @@ fn own_kind(
     own: &HashSet<String>,
 ) -> Option<arke_core::filetype::FileKind> {
     use arke_core::filetype::{FileKind, kind_for_extension};
-    let ext = Path::new(&item.parsing)
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase();
+    if item.kind != shell_desk::ItemKind::Other {
+        return None;
+    }
+    let ext = file_type(item)?;
     if !own.contains(&ext) {
         return None;
     }

@@ -1005,7 +1005,8 @@ pub(crate) struct Settings {
     pub(crate) show_extensions: bool,
     /// Thumbnails for images in grid view; type icons when off.
     pub(crate) show_thumbnails: bool,
-    /// Thumbnails on network locations too. Reads images from the server, off by default.
+    /// Thumbnails on network locations too, as File Explorer shows them (reads the pictures from
+    /// the server). On by default since settings version 3.
     pub(crate) network_thumbnails: bool,
     /// Files show the icon Windows has for their type (Word's for a document, the PDF reader's for
     /// a PDF), as in File Explorer, instead of the theme's drawing for the kind (Prostor's look).
@@ -1306,7 +1307,7 @@ impl Default for Settings {
             start_location: StartLocation::default(),
             show_extensions: true,
             show_thumbnails: true,
-            network_thumbnails: false,
+            network_thumbnails: true,
             sort_by: SortBy::default(),
             sort_descending: false,
             folders: FolderOrder::default(),
@@ -2164,15 +2165,18 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
 /// Schema version of the settings file, written in it as `version`. A file without one is version
 /// 0: written by 0.11.0 or earlier, or by any version that doesn't know the key and so drops it.
 /// Raising it means adding the step to [`MIGRATIONS`].
-const SETTINGS_VERSION: u32 = 2;
+const SETTINGS_VERSION: u32 = 3;
 
 /// The version of Prostor's own window layout ([`Settings::prostor_layout_once`]).
 const PROSTOR_LAYOUT: u32 = 4;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
-const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] =
-    [Settings::migrate_to_1, Settings::migrate_to_2];
+const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] = [
+    Settings::migrate_to_1,
+    Settings::migrate_to_2,
+    Settings::migrate_to_3,
+];
 
 /// Reads a settings file's contents (without a BOM): the fields, leniently, then the migrations
 /// from the file's version up to this one. Shared by the settings file and imported backups.
@@ -2279,6 +2283,13 @@ impl Settings {
                 *path = root;
             }
         }
+    }
+
+    /// Version 2 to 3: thumbnails on network locations, off by default until then, are on, as in
+    /// File Explorer: the large icons of a ship's shared folders showed none (14.12.2026). A file
+    /// that had them off had the old default; it is switched once, and stays as set after.
+    fn migrate_to_3(&mut self, _bytes: &[u8]) {
+        self.network_thumbnails = true;
     }
 
     /// Settings from before 0.7 kept one window's tabs (`session`) and the last placement: they
@@ -4176,7 +4187,7 @@ mod tests {
         assert_eq!(old.menu_pin_owners["x"], "");
         assert_eq!(old.version, SETTINGS_VERSION, "migrated to this version");
         let current = read(
-            br#"{"version": 2, "open_external_in_tab": false, "menu_pin_owners": {"x": "-"}}"#,
+            br#"{"version": 3, "open_external_in_tab": false, "menu_pin_owners": {"x": "-"}}"#,
         );
         assert!(current.single_window);
         assert_eq!(current.menu_pin_owners["x"], "-");
@@ -4188,6 +4199,16 @@ mod tests {
             "new settings"
         );
         assert_eq!(MIGRATIONS.len(), SETTINGS_VERSION as usize);
+    }
+
+    /// Thumbnails on network locations, off in a file of version 2 (the old default), are on once
+    /// it is read; a file of version 3 keeps them off when they were turned off.
+    #[test]
+    fn network_thumbnails_come_on_once() {
+        let read = |json: &[u8]| parse_settings(json, Path::new("settings.json")).unwrap();
+        assert!(read(br#"{"version": 2, "network_thumbnails": false}"#).network_thumbnails);
+        assert!(!read(br#"{"version": 3, "network_thumbnails": false}"#).network_thumbnails);
+        assert!(Settings::default().network_thumbnails);
     }
 
     /// Names saved under the path keys of version 1 (a drive root as `z:`, a `\\?\` path, letter

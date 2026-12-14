@@ -699,6 +699,11 @@ pub(crate) fn registered_default_icon(_ext: &str) -> Option<String> {
     None
 }
 
+/// Whether a program took files of type `ext`: taken as so here, so nothing is drawn instead.
+pub(crate) fn extension_is_registered(_ext: &str) -> bool {
+    true
+}
+
 /// Whether the system has a thumbnail provider for files of type `ext`: none known here.
 pub(crate) fn has_thumbnail_handler(_ext: &str) -> bool {
     false

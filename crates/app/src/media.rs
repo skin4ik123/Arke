@@ -145,7 +145,8 @@ pub(crate) struct MediaKey {
 struct PerFileIcons {
     known: HashMap<String, bool>,
     /// Per extension: its icon is one of Windows' own (not a program's), as far as the probe has
-    /// found out; drawn in Prostor's look where `own_for_windows_types` says so.
+    /// found out ([`arke_core::filetype::redraws_windows_type`]); drawn in Prostor's look where
+    /// `own_for_windows_types` says so.
     windows_own: HashMap<String, bool>,
     asked: HashSet<String>,
 }
@@ -270,8 +271,8 @@ const DEVICE_PX: u32 = 384;
 /// Largest side a folder's custom icon is asked at: an `.ico`'s largest frame.
 const FOLDER_ICON_MAX: u32 = 256;
 
-/// Whether the type `ext`'s icon is Windows' own (a text file's, an archive's, the blank
-/// document); `false` until the probe has answered, which redraws.
+/// Whether the type `ext`'s icon is Windows' own (a text file's, an archive's, the blank document
+/// of a type no program took); `false` until the probe has answered, which redraws.
 fn icon_is_windows_own(ext: &str) -> bool {
     if let Some(&known) = PER_FILE_ICONS.lock().windows_own.get(ext) {
         return known;
@@ -296,10 +297,11 @@ fn icon_is_per_file(ext: &str) -> bool {
 }
 
 /// Starts the thread that reads the `DefaultIcon` registered for each extension asked about
-/// (`source`; the registry is never read on the UI thread). `changed` runs after answers
-/// arrived, so views ask for the right icons.
+/// (`source`) and whether a program took it (`registered`; the registry is never read on the UI
+/// thread). `changed` runs after answers arrived, so views ask for the right icons.
 pub(crate) fn start_icon_probe(
     source: impl Fn(&str) -> Option<String> + Send + 'static,
+    registered: impl Fn(&str) -> bool + Send + 'static,
     changed: impl Fn() + Send + 'static,
 ) {
     let (tx, rx) = flume::unbounded::<String>();
@@ -314,7 +316,11 @@ pub(crate) fn start_icon_probe(
                 let per_file = icon
                     .as_deref()
                     .is_some_and(arke_core::filetype::default_icon_is_the_file);
-                let own = arke_core::filetype::icon_is_windows_own(icon.as_deref());
+                let own = arke_core::filetype::redraws_windows_type(
+                    &ext,
+                    icon.as_deref(),
+                    registered(&ext),
+                );
                 let mut state = PER_FILE_ICONS.lock();
                 state.windows_own.insert(ext.clone(), own);
                 state.known.insert(ext, per_file);
@@ -538,7 +544,6 @@ impl MediaKey {
         (shows_type_icon(entry)
             && (entry.is_cloud_placeholder() || !icon_is_per_file(entry.extension()))
             && !(arke_core::filetype::own_for_windows_types()
-                && arke_core::filetype::draws_windows_type(entry.extension())
                 && icon_is_windows_own(entry.extension())))
         .then(|| Self {
             path: PathBuf::from(format!("{TYPE_ICON_PREFIX}{}", entry.extension())),

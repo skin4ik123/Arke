@@ -221,8 +221,8 @@ fn type_name_if_registered(
 }
 
 /// Whether a program registered files with extension `ext`: a ProgID under `HKCR\.ext`, an entry
-/// in its `OpenWithProgids`, or a choice the user made.
-fn extension_is_registered(ext: &str) -> bool {
+/// in its `OpenWithProgids`, or a choice the user made. Read only. Background thread.
+pub fn extension_is_registered(ext: &str) -> bool {
     registry::classes_default(&format!(".{ext}")).is_some_and(|prog_id| !prog_id.is_empty())
         || registry::user_choice(ext).is_some()
         || registry::classes_key_exists(&format!(r".{ext}\OpenWithProgids"))

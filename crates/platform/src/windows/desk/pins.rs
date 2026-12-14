@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
 };
@@ -348,7 +349,26 @@ pub fn plain_folder_shortcut(link: &Path) -> bool {
     // SAFETY: a COM call on the loaded link; the buffer and index outlive it.
     let named =
         unsafe { shell_link.GetIconLocation(&mut icon, &raw mut index) }.is_ok() && icon[0] != 0;
-    !named && crate::windows::app_id::target_of(&shell_link).is_some_and(|t| t.is_dir())
+    // What the shortcut keeps of its target, never the target itself: one on a share out of
+    // reach, or on a drive gone, would hold the desktop's every read for half a minute (0.1.42
+    // asked, and the desktop showed a deleted shortcut gone that late). One that kept nothing
+    // keeps Windows' icon.
+    !named
+        && link_target_attributes(link)
+            .is_some_and(|attributes| attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0)
+}
+
+/// The attributes a shortcut file keeps of its target, as it was when the shortcut was made
+/// ([MS-SHLLINK] 2.1: `FileAttributes`, after the header's size, class id and flags). `None`
+/// when `link` is not a shortcut file.
+fn link_target_attributes(link: &Path) -> Option<u32> {
+    use std::io::Read;
+    const HEADER_SIZE: u32 = 0x4C;
+    let mut head = [0u8; 0x1C];
+    std::fs::File::open(link).ok()?.read_exact(&mut head).ok()?;
+    let size = u32::from_le_bytes(head[0..4].try_into().ok()?);
+    (size == HEADER_SIZE)
+        .then(|| u32::from_le_bytes([head[0x18], head[0x19], head[0x1A], head[0x1B]]))
 }
 
 /// The file or folder the shortcut `link` starts, if it starts one. Background thread.
