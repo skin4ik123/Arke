@@ -1383,6 +1383,19 @@ impl Desk {
                     return;
                 }
             }
+            // Screens seen before: the icons go back where they were in the shell's view too,
+            // not only on Prostor's desktop (Windows 11 left them laid out on the screens there
+            // were meanwhile, and its own desktop showed them so once Prostor's wasn't drawn).
+            if let Some(kept) = &kept {
+                let places: Vec<(String, (i32, i32))> = kept
+                    .items
+                    .iter()
+                    .map(|item| (item.parsing.clone(), item.at))
+                    .collect();
+                crate::platform::spawn_thread("desk-icons-back", move || {
+                    put_items_back(&places, ITEMS_WATCH);
+                });
+            }
             follow_shell(&this, change, kept, started, cx).await;
         })
         .detach();
