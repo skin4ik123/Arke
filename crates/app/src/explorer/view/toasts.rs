@@ -172,7 +172,13 @@ impl Explorer {
         let total = progress.work_total.load(Ordering::Relaxed);
         let so_far = progress.work_done.load(Ordering::Relaxed);
         let cancelling = progress.cancel.load(Ordering::Relaxed);
-        let op = t!(verb);
+        // A paste is named once the clipboard is read (a cut pasted: Move): the operation
+        // center's name, as the progress window shows it, not the "Paste" it started as.
+        let named = crate::op_center::OpCenter::jobs(cx)
+            .iter()
+            .find(|job| Arc::ptr_eq(&job.progress, progress))
+            .map(|job| job.verb);
+        let op = t!(named.unwrap_or(verb));
         // If the operation center has this job, use its text (percent, speed, time left) and
         // progress so both match: what is done beside Cancel, and the time left and the speed on
         // a line of their own under it, so neither is cut off in a long language. The second line
