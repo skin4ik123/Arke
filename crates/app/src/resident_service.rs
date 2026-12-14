@@ -124,6 +124,9 @@ pub(crate) fn start_resident_service(
                     crate::photos::open(path, order, services.clone(), cx);
                     true
                 }
+                Request::Archive { act, folder, items } => {
+                    crate::open_request::archive_items(cx, &services, act, &folder, &items)
+                }
                 // Answered on the pipe thread.
                 Request::Api(_) => false,
             });

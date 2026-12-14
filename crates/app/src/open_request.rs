@@ -549,6 +549,66 @@ pub(crate) fn select_items(
     )
 }
 
+/// How long the desktop's archive request waits for its folder to be listed, and how often it
+/// looks.
+const ARCHIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+const ARCHIVE_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The desktop's menu (`Request::Archive`): `items` of `folder` compressed, or the archives among
+/// them extracted, in a window showing the folder with them selected. The job runs as from the
+/// explorer's own menu once the folder is listed, so its progress, a password it needs and what
+/// came of it show there. Whether a window took the request.
+pub(crate) fn archive_items(
+    cx: &mut App,
+    services: &Services,
+    act: crate::instance::ArchiveAct,
+    folder: &Path,
+    items: &[PathBuf],
+) -> bool {
+    if items.is_empty() || !select_items(cx, services, folder, items) {
+        return false;
+    }
+    let (folder, items) = (folder.to_path_buf(), items.to_vec());
+    cx.spawn(async move |cx| {
+        let started = std::time::Instant::now();
+        while started.elapsed() < ARCHIVE_WAIT {
+            cx.background_executor().timer(ARCHIVE_LOOK).await;
+            if cx.update(|cx| run_archive_act(cx, act, &folder, &items)) {
+                return;
+            }
+        }
+        log::warn!(
+            "desktop's archive request: {} wasn't listed in time",
+            folder.display()
+        );
+    })
+    .detach();
+    true
+}
+
+/// Runs `act` in the first window whose active tab has `folder` listed; whether one had.
+fn run_archive_act(
+    cx: &mut App,
+    act: crate::instance::ArchiveAct,
+    folder: &Path,
+    items: &[PathBuf],
+) -> bool {
+    for handle in cx.windows().into_iter().rev() {
+        let Some(workspace) = handle.downcast::<Workspace>() else {
+            continue;
+        };
+        let ran = workspace.update(cx, |workspace, _, cx| {
+            workspace
+                .active_view()
+                .update(cx, |view, cx| view.archive_act(act, folder, items, cx))
+        });
+        if matches!(ran, Ok(true)) {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

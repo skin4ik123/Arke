@@ -93,6 +93,8 @@ pub(super) enum Act {
     CopyPath,
     /// Empty the Recycle Bin (Windows asks first).
     EmptyBin,
+    /// Compress the items or extract the archive, in Prostor's explorer (`Request::Archive`).
+    Archive(crate::instance::ArchiveAct),
     /// A row that does nothing (Windows' entries still being read).
     Nothing,
 }
@@ -648,6 +650,7 @@ impl Desk {
             ));
         }
         if files {
+            rows.extend(archive_rows(names));
             rows.push(Row::Line);
             rows.push(Row::item(
                 t!("menu.copy_as_path").into(),
@@ -799,6 +802,7 @@ impl Desk {
             Act::Delete => self.delete_selected(false, cx),
             Act::Paste => self.paste_here(cx),
             Act::ChooseApp | Act::CopyPath | Act::EmptyBin => self.item_act(&act, &names, cx),
+            Act::Archive(archive) => archive_in_prostor(archive, &names),
             Act::Nothing => {}
             Act::Settings(uri) => {
                 cx.background_executor()
@@ -1480,6 +1484,88 @@ fn measured(
 }
 
 /// "Show more options" with `rows` (Windows' entries, or a row saying they are being read).
+/// The folder all of `names` are in, when they share one (the user's desktop or the public one).
+fn one_folder(names: &[String]) -> Option<PathBuf> {
+    let folder = std::path::Path::new(names.first()?).parent()?;
+    names
+        .iter()
+        .all(|n| std::path::Path::new(n).parent() == Some(folder))
+        .then(|| folder.to_path_buf())
+}
+
+/// The files' menu's archive rows for the desktop's items `names` (files, not the shell's own
+/// items): extract the archive, compress to zip and to 7z, "Compress…". Run by Prostor's
+/// explorer ([`archive_in_prostor`]).
+fn archive_rows(names: &[String]) -> Vec<Row> {
+    use crate::instance::ArchiveAct as A;
+    let Some(folder) = one_folder(names) else {
+        return Vec::new();
+    };
+    let mut rows = vec![Row::Line];
+    if let [one] = names {
+        let path = std::path::Path::new(one);
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        if let Some(kind) = arke_core::archive::archive_kind(&name)
+            && !path.is_dir()
+        {
+            if !kind.single() {
+                let folder = arke_core::archive::folder_name_for(&name);
+                rows.push(Row::item(
+                    t!("menu.extract_to", name = folder).into(),
+                    Icon::Zip,
+                    Act::Archive(A::ExtractTo),
+                ));
+            }
+            rows.push(Row::item(
+                t!("menu.extract_here").into(),
+                Icon::Zip,
+                Act::Archive(A::ExtractHere),
+            ));
+        }
+    }
+    let targets: Vec<(PathBuf, bool)> = names
+        .iter()
+        .map(|n| (PathBuf::from(n), std::path::Path::new(n).is_dir()))
+        .collect();
+    let stem = crate::explorer::zip_stem_for_targets(Some(&folder), &targets);
+    rows.push(Row::item(
+        t!("menu.compress", name = format!("{stem}.zip")).into(),
+        Icon::Zip,
+        Act::Archive(A::Zip),
+    ));
+    rows.push(Row::item(
+        t!("menu.compress", name = format!("{stem}.7z")).into(),
+        Icon::Zip,
+        Act::Archive(A::SevenZip),
+    ));
+    rows.push(Row::item(
+        t!("menu.compress_with").into(),
+        Icon::Zip,
+        Act::Archive(A::Choose),
+    ));
+    rows
+}
+
+/// Hands the archive row's `act` on the desktop's items `names` to the resident Prostor, which
+/// runs it in a window showing their folder (`open_request::archive_items`). Off the UI thread:
+/// the pipe can wait.
+fn archive_in_prostor(act: crate::instance::ArchiveAct, names: &[String]) {
+    use crate::instance::{CLIENT_TIMEOUT, Request, SendOutcome, send};
+    let Some(folder) = one_folder(names) else {
+        return;
+    };
+    let items: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+    crate::platform::spawn_thread("desk-archive", move || {
+        let request = Request::Archive { act, folder, items };
+        let outcome = send(&request, CLIENT_TIMEOUT);
+        if outcome != SendOutcome::Delivered {
+            log::warn!("desktop: Prostor didn't take the archive request ({outcome:?})");
+        }
+    });
+}
+
 fn more_options(rows: Vec<Row>) -> Row {
     Row::Sub {
         label: t!("menu.more_options").into(),

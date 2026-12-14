@@ -91,6 +91,53 @@ pub(crate) enum Request {
         path: PathBuf,
         order: Vec<PathBuf>,
     },
+    /// The desktop's menu: compress `items` of `folder`, or extract the archives among them, in a
+    /// window showing the folder with them selected (`open_request::archive_items`).
+    Archive {
+        act: ArchiveAct,
+        folder: PathBuf,
+        items: Vec<PathBuf>,
+    },
+}
+
+/// What [`Request::Archive`] does: the rows of the files' menu that make or open archives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArchiveAct {
+    /// "Compress to «name.zip»".
+    Zip,
+    /// "Compress to «name.7z»".
+    SevenZip,
+    /// "Compress…": the dialog with the format, level, password and volumes.
+    Choose,
+    /// "Extract here".
+    ExtractHere,
+    /// "Extract to «name»\".
+    ExtractTo,
+}
+
+impl ArchiveAct {
+    const ALL: [Self; 5] = [
+        Self::Zip,
+        Self::SevenZip,
+        Self::Choose,
+        Self::ExtractHere,
+        Self::ExtractTo,
+    ];
+
+    /// Its word on the pipe.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Zip => "zip",
+            Self::SevenZip => "7z",
+            Self::Choose => "choose",
+            Self::ExtractHere => "extract-here",
+            Self::ExtractTo => "extract-to",
+        }
+    }
+
+    fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|act| act.word() == word)
+    }
 }
 
 /// The status byte that answers [`Request::Quit`] when file operations are running: Arke quits
@@ -146,6 +193,20 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
                 &crate::platform::sys::os_str_to_wide(path.as_os_str()),
             );
             for item in order {
+                push_field(
+                    &mut w,
+                    &crate::platform::sys::os_str_to_wide(item.as_os_str()),
+                );
+            }
+        }
+        Request::Archive { act, folder, items } => {
+            push_field(&mut w, &utf16("archive"));
+            push_field(&mut w, &utf16(act.word()));
+            push_field(
+                &mut w,
+                &crate::platform::sys::os_str_to_wide(folder.as_os_str()),
+            );
+            for item in items {
                 push_field(
                     &mut w,
                     &crate::platform::sys::os_str_to_wide(item.as_os_str()),
@@ -245,6 +306,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
             let path = as_path(fields.next()?)?;
             let order: Vec<PathBuf> = fields.filter_map(as_path).collect();
             Some(Request::Photo { path, order })
+        }
+        "archive" => {
+            let act = ArchiveAct::from_word(&as_string(fields.next()?)?)?;
+            let folder = as_path(fields.next()?)?;
+            let items: Vec<PathBuf> = fields.filter_map(as_path).collect();
+            Some(Request::Archive { act, folder, items })
         }
         "select" => {
             let folder = as_path(fields.next()?)?;
@@ -418,6 +485,22 @@ mod tests {
             ],
         };
         assert_eq!(decode(&encode(&req)), Some(req));
+    }
+
+    /// The desktop's archive rows reach the resident Prostor, each act and every item.
+    #[test]
+    fn archive_requests_round_trip() {
+        for act in ArchiveAct::ALL {
+            let req = Request::Archive {
+                act,
+                folder: PathBuf::from(r"C:\Users\me\Desktop"),
+                items: vec![
+                    PathBuf::from(r"C:\Users\me\Desktop\b c.txt"),
+                    PathBuf::from(r"C:\Users\me\Desktop\Папка"),
+                ],
+            };
+            assert_eq!(decode(&encode(&req)), Some(req));
+        }
     }
 
     #[test]

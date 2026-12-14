@@ -59,10 +59,13 @@ Deflate), password (AES-256 for both; 7z can hide the names too), split into vol
    archive of that one file: it opens as a folder, copies out, and "Extract here" puts the file
    beside it (never in a folder of one file). Several gzip members or zstd frames read as one.
    Read-only. A plain `.gz` keeps its own preview (the text inside). 0.1.35.
+6. Prostor's desktop menu has the files' archive rows (extract to a folder, extract here,
+   compress to zip and 7z, "Compress…"): the desktop asks the resident Prostor
+   (`Request::Archive`), which opens a window on the items' folder with them selected and runs
+   the row there once it is listed, so the progress, a password and the result show as from the
+   explorer's own menu (Windows' "Extract all" shows the files the same way). 0.1.35.
 
 ## Still to do
 
-- Prostor's desktop menu: Compress to zip / 7z, Compress…, Extract (the desktop opens archives
-  as folders since 0.1.33).
 - RAR through 7-Zip / WinRAR is tested with fort's 7-Zip (Linux, no RAR codec) only; on Windows
   it waits for a PC with one installed (the shared test VM takes no installs).

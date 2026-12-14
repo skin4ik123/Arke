@@ -129,6 +129,61 @@ fn outcome(
 }
 
 impl Explorer {
+    /// The desktop's menu (`Request::Archive`, `open_request::archive_items`): `act` on `items`
+    /// once this tab has `folder` listed, as the files' menu runs it. Whether it ran (`false`:
+    /// another folder, or not listed yet).
+    pub(crate) fn archive_act(
+        &mut self,
+        act: crate::instance::ArchiveAct,
+        folder: &Path,
+        items: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::instance::ArchiveAct as A;
+        let listed = self.pending.is_none()
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|m| m.complete && arke_core::path::same(&m.path, folder));
+        let (true, Some(view)) = (listed, self.view()) else {
+            return false;
+        };
+        // What the listing knows of each item; one that is gone meanwhile is left out.
+        let targets: Vec<(PathBuf, bool)> = items
+            .iter()
+            .filter_map(|item| {
+                let name = item.file_name()?.to_string_lossy();
+                view.iter()
+                    .find(|e| e.name.eq_ignore_ascii_case(&name))
+                    .map(|e| (folder.join(&*e.name), e.is_dir_like()))
+            })
+            .collect();
+        if targets.is_empty() {
+            return true;
+        }
+        match act {
+            A::Zip => self.start_compress(&targets, cx),
+            A::SevenZip => {
+                let settings = arke_core::archive::create::Settings::plain(
+                    arke_core::archive::create::Format::SevenZip,
+                );
+                self.start_compress_as(&targets, settings, None, cx);
+            }
+            A::Choose => {
+                let stem = zip_stem_for_targets(Some(folder), &targets);
+                cx.emit(crate::explorer::ExplorerEvent::CompressAsk { targets, stem });
+            }
+            A::ExtractHere | A::ExtractTo => {
+                for (path, dir) in &targets {
+                    if !dir && is_archive(path) {
+                        self.extract_archive(path.clone(), act == A::ExtractHere, None, cx);
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Extracts `archive_path` into a new folder next to it, or `here`; `password` for a
     /// protected zip or 7z (#346), asked for after a first try without one. Waits for this tab's
     /// extraction or compression running now, if any (#407).
@@ -662,7 +717,7 @@ fn zip_stem_for_selection(dir: &std::path::Path, targets: &[(PathBuf, bool)]) ->
 
 /// The archive name (without `.zip`) for `targets` compressed in `dir`: what the menu label says
 /// and what [`Explorer::start_compress`] uses. `targets` is not empty.
-pub(super) fn zip_stem_for_targets(
+pub(crate) fn zip_stem_for_targets(
     dir: Option<&std::path::Path>,
     targets: &[(PathBuf, bool)],
 ) -> String {
