@@ -77,6 +77,7 @@ actions!(
     workspace,
     [
         OpenSettings,
+        OpenReport,
         CloseSettings,
         DropdownUp,
         DropdownDown,
@@ -423,6 +424,19 @@ impl Workspace {
         // Open in a new tab as Files does, keeping the folder tab.
         self.open_page_tab(window, cx);
         self.show_settings(window, cx);
+    }
+
+    /// Settings › About with Report a problem open (the taskbar's menu, `Request::Report`).
+    pub(super) fn open_report(
+        &mut self,
+        _: &OpenReport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some(page) = &self.pages.settings {
+            page.panel.update(cx, SettingsPanel::show_report);
+        }
     }
 
     /// Draws the Settings page over the active tab, which was opened for it (a new tab, or one the
@@ -963,6 +977,15 @@ impl SettingsPanel {
         } else {
             window.focus(&self.nav_focus, cx);
         }
+    }
+
+    /// About, with Report a problem open.
+    fn show_report(&mut self, cx: &mut Context<Self>) {
+        if let Some(ix) = PAGES.iter().position(|p| p.id == registry::PageId::About) {
+            self.show_category(ix, cx);
+        }
+        self.expanded.insert("report");
+        cx.notify();
     }
 
     /// Shows category `ix` from its top, ending a search.

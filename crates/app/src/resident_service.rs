@@ -120,6 +120,7 @@ pub(crate) fn start_resident_service(
                 #[cfg(not(windows))]
                 Request::Launcher => false,
                 Request::Settings => crate::app_windows::open_settings(cx, &services),
+                Request::Report => crate::app_windows::open_report(cx, &services),
                 Request::Photo { path, order } => {
                     crate::photos::open(path, order, services.clone(), cx);
                     true

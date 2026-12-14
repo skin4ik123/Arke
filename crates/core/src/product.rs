@@ -22,6 +22,10 @@ pub const APP_ID: &str = "ArturAndClaude.Prostor";
 /// Its COM class, which the shell calls for the folder verbs when folders open in it.
 pub const CLSID: &str = "{681A8A85-5893-4FFC-8138-9DF50482B318}";
 
+/// Where Settings › About › Report a problem offers to write: Arke's makers support Arke, not
+/// Prostor, so none; a Prostor report is saved or copied for whoever looks after the computers.
+pub const SUPPORT_EMAIL: Option<&str> = None;
+
 // Its index service is `ProstorIndex` ("Prostor Index" in Services), at
 // `%ProgramFiles%\Prostor\prostor-indexd.exe` (`arke-indexd`'s `proto.rs` and `install.rs`, a crate
 // of its own).

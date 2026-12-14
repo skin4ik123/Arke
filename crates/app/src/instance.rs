@@ -85,6 +85,8 @@ pub(crate) enum Request {
     Launcher,
     /// The taskbar's menu: Prostor's settings, in the window used last or a new one.
     Settings,
+    /// The taskbar's menu: Settings › About with Report a problem open.
+    Report,
     /// A picture opened on Prostor's desktop: the photo viewer, stepping through `order` (the
     /// desktop's pictures, `path` among them).
     Photo {
@@ -178,6 +180,7 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
         Request::Quit => push_field(&mut w, &utf16("quit")),
         Request::Launcher => push_field(&mut w, &utf16("launcher")),
         Request::Settings => push_field(&mut w, &utf16("settings")),
+        Request::Report => push_field(&mut w, &utf16("report")),
         Request::Search(text) => {
             push_field(&mut w, &utf16("search"));
             push_field(&mut w, &utf16(text));
@@ -273,6 +276,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
         "quit" => Some(Request::Quit),
         "launcher" => Some(Request::Launcher),
         "settings" => Some(Request::Settings),
+        "report" => Some(Request::Report),
         "api" => Some(Request::Api(as_string(fields.next()?)?)),
         "search" => Some(Request::Search(as_string(fields.next()?)?)),
         "open" => {
@@ -535,6 +539,7 @@ mod tests {
     fn the_launcher_request_goes_through() {
         assert_eq!(decode(&encode(&Request::Launcher)), Some(Request::Launcher));
         assert_eq!(decode(&encode(&Request::Settings)), Some(Request::Settings));
+        assert_eq!(decode(&encode(&Request::Report)), Some(Request::Report));
     }
 
     #[test]

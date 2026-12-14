@@ -997,7 +997,7 @@ impl Bar {
                         // Its settings with no Prostor running: it is started, then asked again
                         // once it answers.
                         if sent == SendOutcome::NoServer
-                            && request == Request::Settings
+                            && matches!(request, Request::Settings | Request::Report)
                             && let Ok(exe) = std::env::current_exe()
                             && std::process::Command::new(exe).spawn().is_ok()
                         {
@@ -1505,6 +1505,15 @@ impl Bar {
                 bold: false,
                 lit: false,
                 act: Act::Ask(Request::Settings),
+                closes: None,
+            },
+            Row::Item {
+                label: t!("report.title").into(),
+                glyph: Some(Icon::Info),
+                image: None,
+                bold: false,
+                lit: false,
+                act: Act::Ask(Request::Report),
                 closes: None,
             },
             Row::Item {

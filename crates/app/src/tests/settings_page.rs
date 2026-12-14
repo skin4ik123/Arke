@@ -492,10 +492,10 @@ fn the_settings_file_is_shown_in_arke(cx: &mut TestAppContext) {
     );
 }
 
-/// Settings › About › Report a problem: Copy next to the e-mail address puts the address on the
-/// clipboard, off the UI thread.
+/// Settings › About › Report a problem: Prostor offers no address to write to (Arke's makers
+/// support Arke, not Prostor): a report is saved or copied for whoever looks after the computers.
 #[gpui::test]
-fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
+fn the_report_card_offers_no_one_elses_address(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
@@ -505,18 +505,12 @@ fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     settings_category(cx, &t!("settings.about"));
-    // The report is there already: written in the background, it would move the button when it
-    // comes in.
     cx.update(|_, cx| Workspace::set_report_text_for_test("report".to_owned(), cx));
     expand_card(cx, &t!("report.title"));
-    let copy = cx
-        .debug_bounds("report-email-copy")
-        .expect("the address has a Copy button");
-    cx.simulate_click(copy.center(), gpui::Modifiers::none());
-    wait_shell_in(cx, "the copy", || shell.clipboard_text.lock().is_some());
-    assert_eq!(
-        shell.clipboard_text.lock().as_deref(),
-        Some("service@koimsurai.com")
+    assert!(cx.debug_bounds("report-save").is_some(), "the card is open");
+    assert!(
+        cx.debug_bounds("report-email-copy").is_none(),
+        "no address to copy"
     );
 }
 

@@ -127,6 +127,16 @@ pub(crate) fn home_folder() -> PathBuf {
 /// Prostor's settings, in front: in the window used last, else in a new one. Whether a window
 /// shows them.
 pub(crate) fn open_settings(cx: &mut App, services: &Services) -> bool {
+    open_settings_with(cx, services, Box::new(workspace::OpenSettings))
+}
+
+/// Settings › About with Report a problem open, as [`open_settings`] opens Settings (the
+/// taskbar's menu).
+pub(crate) fn open_report(cx: &mut App, services: &Services) -> bool {
+    open_settings_with(cx, services, Box::new(workspace::OpenReport))
+}
+
+fn open_settings_with(cx: &mut App, services: &Services, action: Box<dyn gpui::Action>) -> bool {
     let window = last_window(cx).or_else(|| {
         open_explorer(cx, services, None, None, Instant::now())
             .then(|| last_window(cx))
@@ -137,7 +147,7 @@ pub(crate) fn open_settings(cx: &mut App, services: &Services) -> bool {
     };
     let shown = window.update(cx, |_, window, cx| {
         bring_to_front(window, None);
-        window.dispatch_action(Box::new(workspace::OpenSettings), cx);
+        window.dispatch_action(action, cx);
     });
     cx.activate(true);
     shown.is_ok()
