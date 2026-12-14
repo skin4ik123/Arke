@@ -18,6 +18,10 @@ use super::{
 /// gzip keep it nowhere sure); bigger ones show the size gzip keeps, or none.
 const SIZE_DECODE_MAX: u64 = 8 * 1024 * 1024;
 
+/// The most decoded to tell a size: a small file that decodes to more (a decompression bomb, or
+/// just very repetitive data) shows no size rather than keep the listing waiting.
+const SIZE_DECODED_MAX: u64 = 64 * 1024 * 1024;
+
 /// The decoded content of `raw`, the bytes of a file compressed as `kind` (`packed` of them).
 pub(super) fn decoder<R: Read + 'static>(
     kind: ArchiveKind,
@@ -60,14 +64,18 @@ pub(super) fn item_name(path: &Path) -> String {
     super::folder_name_for(&name)
 }
 
-/// The one item's size: decoded through for a small file, gzip's own note of it (its size below
-/// 4 GiB) for a bigger one; 0 when it can't be told without decoding everything.
+/// The one item's size: decoded through for a small file (up to [`SIZE_DECODED_MAX`]), gzip's own
+/// note of it (its last member's size below 4 GiB) for a bigger one; 0 when it can't be told
+/// without decoding everything.
 pub(super) fn item_size(kind: ArchiveKind, path: &Path) -> u64 {
     let packed = fs::metadata(path).map_or(0, |m| m.len());
     if packed <= SIZE_DECODE_MAX {
         return open_decoded(kind, path)
             .ok()
-            .and_then(|mut decoded| io::copy(&mut decoded, &mut io::sink()).ok())
+            .and_then(|decoded| {
+                io::copy(&mut decoded.take(SIZE_DECODED_MAX + 1), &mut io::sink()).ok()
+            })
+            .filter(|&size| size <= SIZE_DECODED_MAX)
             .unwrap_or(0);
     }
     if kind != ArchiveKind::Gz {
