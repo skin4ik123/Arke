@@ -96,6 +96,11 @@ pub(super) fn toggle(shared: &Shared, cx: &mut App) {
         }
         return;
     }
+    open_overview(shared, cx);
+}
+
+/// Opens the overview on every screen, with that screen's windows.
+fn open_overview(shared: &Shared, cx: &mut App) {
     let (tasks, bars) = {
         let shared = shared.borrow();
         let bars: Vec<_> = shared.bars.iter().map(|(_, bar)| *bar).collect();
@@ -173,6 +178,150 @@ pub(super) fn toggle(shared: &Shared, cx: &mut App) {
         });
     }
     shared.borrow_mut().overview = Some(session);
+}
+
+/// Alt+Tab while Alt is held: the windows in the order they were last used (the one in front
+/// first), and the one chosen.
+pub(super) struct Switcher {
+    order: Vec<WindowRef>,
+    at: usize,
+    /// The overview opened for it (Alt held a moment): the chosen one is lit there.
+    shown: bool,
+}
+
+/// How long Alt+Tab is held before the overview opens for it: a quick Alt+Tab only switches to
+/// the window used before, as Windows' does, with nothing flying.
+const SWITCH_SHOWS_AFTER: Duration = Duration::from_millis(180);
+
+/// Alt+Tab (`back`: Alt+Shift+Tab): a step through the windows in the order they were used. Held
+/// a moment, the overview opens with the chosen one lit, and each Tab lights the next.
+pub(super) fn switch(shared: &Shared, back: bool, cx: &mut App) {
+    if shared.borrow().switcher.is_none() {
+        let order = used_order(shared, cx);
+        if order.is_empty() {
+            return;
+        }
+        let at = if back {
+            order.len() - 1
+        } else {
+            1.min(order.len() - 1)
+        };
+        shared.borrow_mut().switcher = Some(Switcher {
+            order,
+            at,
+            shown: false,
+        });
+        let weak = Rc::downgrade(shared);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(SWITCH_SHOWS_AFTER).await;
+            cx.update(|cx| {
+                if let Some(shared) = weak.upgrade() {
+                    show_switcher(&shared, cx);
+                }
+            });
+        })
+        .detach();
+        return;
+    }
+    let lit = {
+        let mut bars = shared.borrow_mut();
+        let Some(switcher) = bars.switcher.as_mut() else {
+            return;
+        };
+        let count = switcher.order.len();
+        switcher.at = if back {
+            (switcher.at + count - 1) % count
+        } else {
+            (switcher.at + 1) % count
+        };
+        switcher.shown.then(|| switcher.order[switcher.at])
+    };
+    if let Some(window) = lit {
+        light(shared, window, cx);
+    }
+}
+
+/// The taskbar's windows, the one in front first, then as they were last used.
+fn used_order(shared: &Shared, cx: &App) -> Vec<WindowRef> {
+    let tasks = shared.borrow().tasks.clone();
+    let tasks = tasks.read(cx);
+    let listed: Vec<WindowRef> = tasks.windows.iter().map(|w| w.window).collect();
+    let mut order: Vec<WindowRef> = tasks
+        .recent
+        .iter()
+        .copied()
+        .filter(|w| listed.contains(w))
+        .collect();
+    for window in listed {
+        if !order.contains(&window) {
+            order.push(window);
+        }
+    }
+    if let Some(front) = shell_desk::foreground()
+        && let Some(ix) = order.iter().position(|w| *w == front)
+    {
+        let front = order.remove(ix);
+        order.insert(0, front);
+    }
+    order
+}
+
+/// Alt+Tab held a moment: the overview opens (or the one open already is the switcher's), the
+/// chosen window lit.
+fn show_switcher(shared: &Shared, cx: &mut App) {
+    let chosen = {
+        let mut bars = shared.borrow_mut();
+        let Some(switcher) = bars.switcher.as_mut().filter(|s| !s.shown) else {
+            return;
+        };
+        switcher.shown = true;
+        switcher.order[switcher.at]
+    };
+    let open = shared.borrow().overview.clone();
+    if open.is_none_or(|o| o.borrow().over()) {
+        open_overview(shared, cx);
+    }
+    light(shared, chosen, cx);
+}
+
+/// Lights `window`'s picture in the overview (on its screen; the others' light goes out).
+fn light(shared: &Shared, window: WindowRef, cx: &mut App) {
+    let open = shared.borrow().overview.clone();
+    let Some(open) = open else {
+        return;
+    };
+    let views = open.borrow().views.clone();
+    for view in views {
+        let _ = view.update(cx, |this, _, cx| {
+            this.lit = this.tiles.iter().position(|t| t.window == window);
+            cx.notify();
+        });
+    }
+}
+
+/// Alt came up: the chosen window comes forward, flying back out of the overview when it opened.
+pub(super) fn switch_end(shared: &Shared, cx: &mut App) {
+    let switcher = shared.borrow_mut().switcher.take();
+    let Some(switcher) = switcher else {
+        return;
+    };
+    let chosen = switcher.order[switcher.at];
+    let open = shared.borrow().overview.clone();
+    match open.filter(|_| switcher.shown) {
+        Some(open) => close(&open, Some(chosen), cx),
+        None => shell_desk::bring_forward(chosen),
+    }
+}
+
+/// Esc while Alt is held: the switcher closes, nothing chosen.
+pub(super) fn switch_cancel(shared: &Shared, cx: &mut App) {
+    let switcher = shared.borrow_mut().switcher.take();
+    let open = shared.borrow().overview.clone();
+    if let (Some(switcher), Some(open)) = (switcher, open)
+        && switcher.shown
+    {
+        close(&open, None, cx);
+    }
 }
 
 /// The screen most of `place` is on (a minimized window: where it comes back to).

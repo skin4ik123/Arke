@@ -118,6 +118,8 @@ pub(super) struct Taskbars {
     native_hidden: bool,
     /// The overview of the windows (Win+Tab), while it is open or closing.
     overview: Option<overview::Open>,
+    /// Alt+Tab, while Alt is held (`overview::switch`).
+    switcher: Option<overview::Switcher>,
 }
 
 /// The taskbars, shared with what follows the desktop's changes.
@@ -131,6 +133,7 @@ pub(super) fn start(cx: &mut App) -> Shared {
         bars: Vec::new(),
         native_hidden: false,
         overview: None,
+        switcher: None,
     }));
     // Where the desktop's icons are before Windows' taskbar gives its strip up and Prostor's
     // takes one: the change of the work area between can move icons, all of them on some PCs, and
@@ -159,7 +162,8 @@ pub(super) fn start(cx: &mut App) -> Shared {
     let tasks = shared.borrow().tasks.clone();
     tasks.update(cx, |tasks, cx| tasks.follow_tray(icons, cx));
     // The Windows key alone opens the launcher, as Start's button does; Win+Tab the overview of
-    // the windows, instead of Windows' Task View.
+    // the windows, instead of Windows' Task View; Alt+Tab Prostor's switcher, which shows the
+    // overview too when Alt is held a moment.
     let presses = shell_desk::watch_start_key();
     let for_keys = Rc::downgrade(&shared);
     cx.spawn(async move |cx| {
@@ -169,6 +173,21 @@ pub(super) fn start(cx: &mut App) -> Shared {
                 StartKey::Overview => {
                     if let Some(shared) = for_keys.upgrade() {
                         overview::toggle(&shared, cx);
+                    }
+                }
+                StartKey::Switch { back } => {
+                    if let Some(shared) = for_keys.upgrade() {
+                        overview::switch(&shared, back, cx);
+                    }
+                }
+                StartKey::SwitchEnd => {
+                    if let Some(shared) = for_keys.upgrade() {
+                        overview::switch_end(&shared, cx);
+                    }
+                }
+                StartKey::SwitchCancel => {
+                    if let Some(shared) = for_keys.upgrade() {
+                        overview::switch_cancel(&shared, cx);
                     }
                 }
             });

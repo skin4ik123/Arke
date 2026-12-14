@@ -49,6 +49,10 @@ use windows::core::{PCWSTR, w};
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
 const VK_TAB: u32 = 0x09;
+const VK_LSHIFT: u32 = 0xA0;
+const VK_RSHIFT: u32 = 0xA1;
+const VK_LMENU: u32 = 0xA4;
+const VK_RMENU: u32 = 0xA5;
 const VK_ESCAPE: u16 = 0x1B;
 
 /// Marks the keys Arke sends (their `dwExtraInfo`): the hook lets them go straight on, and
@@ -94,6 +98,10 @@ const REINSTALL_MS: u32 = 30 * 1000;
 
 /// What the hook knows of the keys: a Windows key is down, and nothing else came since.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a key held or a shortcut under way: what the hook has to remember"
+)]
 struct Keys {
     win: Option<u32>,
     alone: bool,
@@ -101,6 +109,14 @@ struct Keys {
     last: u32,
     /// Tab went down with a Windows key (the overview) and its up is held back too.
     tab: bool,
+    /// An Alt key is down.
+    alt: bool,
+    /// A Shift key is down (Alt+Shift+Tab goes back).
+    shift: bool,
+    /// Alt+Tab is choosing a window (Prostor's switcher), until Alt comes up or Esc.
+    switching: bool,
+    /// Esc went down to cancel the switcher, and its up is held back too.
+    esc: bool,
 }
 
 /// A Windows key going down this long after its last down is a new press, not a repeat: its
@@ -120,11 +136,79 @@ enum Verdict {
     Overview,
     /// Hold it back (Tab's repeats and its up after Win+Tab).
     Swallow,
+    /// Alt+Tab (`back`: with Shift): hold the Tab back and step Prostor's switcher; the `first`
+    /// of a press of Alt also sends the mask key, so Alt's up is a shortcut's and no program's
+    /// menu bar takes the keys.
+    Switch { back: bool, first: bool },
+    /// Alt came up while switching: the chosen window comes forward; the key goes on.
+    SwitchEnd,
+    /// Esc while switching: the switcher closes, nothing chosen; the key is held back.
+    SwitchCancel,
+}
+
+/// Alt+Tab, Prostor's switcher (`decide`'s first look): the keys it takes and the state of Alt
+/// and Shift. `None`: not its key, or it goes on to `decide`.
+fn decide_switch(keys: Keys, vk: u32, down: bool) -> (Keys, Option<Verdict>) {
+    match vk {
+        VK_LSHIFT | VK_RSHIFT => (
+            Keys {
+                shift: down,
+                ..keys
+            },
+            None,
+        ),
+        VK_LMENU | VK_RMENU if down => (Keys { alt: true, ..keys }, None),
+        VK_LMENU | VK_RMENU => {
+            let verdict = keys.switching.then_some(Verdict::SwitchEnd);
+            let keys = Keys {
+                alt: false,
+                switching: false,
+                ..keys
+            };
+            (keys, verdict)
+        }
+        // With a Windows key it is Win+Tab's (the overview).
+        VK_TAB if keys.alt && keys.win.is_none() => {
+            if down {
+                let verdict = Verdict::Switch {
+                    back: keys.shift,
+                    first: !keys.switching,
+                };
+                (
+                    Keys {
+                        switching: true,
+                        ..keys
+                    },
+                    Some(verdict),
+                )
+            } else if keys.switching {
+                (keys, Some(Verdict::Swallow))
+            } else {
+                (keys, None)
+            }
+        }
+        k if k == u32::from(VK_ESCAPE) && down && keys.switching => (
+            Keys {
+                switching: false,
+                esc: true,
+                ..keys
+            },
+            Some(Verdict::SwitchCancel),
+        ),
+        k if k == u32::from(VK_ESCAPE) && !down && keys.esc => {
+            (Keys { esc: false, ..keys }, Some(Verdict::Swallow))
+        }
+        _ => (keys, None),
+    }
 }
 
 /// The hook's decision for key `vk` going down or up at `time` (the event's milliseconds), given
 /// what it knew; the new state.
 fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
+    let (keys, switch) = decide_switch(keys, vk, down);
+    if let Some(verdict) = switch {
+        return (keys, verdict);
+    }
     if vk == VK_TAB {
         if down && keys.win.is_some() {
             let verdict = if keys.tab {
@@ -148,7 +232,7 @@ fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
         win: Some(vk),
         alone: true,
         last: time,
-        tab: keys.tab,
+        ..keys
     };
     match (is_win, down, keys.win) {
         // A Windows key goes down.
@@ -182,15 +266,19 @@ fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
                 Verdict::Pass
             };
             let rest = Keys {
-                tab: keys.tab,
-                ..Keys::default()
+                win: None,
+                alone: false,
+                last: 0,
+                ..keys
             };
             (rest, verdict)
         }
         (true, false, _) => (
             Keys {
-                tab: keys.tab,
-                ..Keys::default()
+                win: None,
+                alone: false,
+                last: 0,
+                ..keys
             },
             Verdict::Pass,
         ),
@@ -205,6 +293,10 @@ thread_local! {
             alone: false,
             last: 0,
             tab: false,
+            alt: false,
+            shift: false,
+            switching: false,
+            esc: false,
         })
     };
     static THREAD: Cell<u32> = const { Cell::new(0) };
@@ -220,6 +312,15 @@ pub enum StartKey {
     Launcher,
     /// Win+Tab: the overview of the windows.
     Overview,
+    /// Alt+Tab (again): Prostor's switcher, a step on.
+    Switch {
+        /// Alt+Shift+Tab: a step back.
+        back: bool,
+    },
+    /// Alt came up: the window chosen comes forward.
+    SwitchEnd,
+    /// Esc with Alt held: the switcher closes, nothing chosen.
+    SwitchCancel,
 }
 
 /// Starts following the Windows key; a press of it alone, and Win+Tab, arrive on the returned
@@ -364,6 +465,22 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                     return LRESULT(1);
                 }
                 Verdict::Swallow => return LRESULT(1),
+                Verdict::Switch { back, first } => {
+                    if first {
+                        let thread = THREAD.with(Cell::get);
+                        // SAFETY: posts to this hook's own thread; nothing is waited for.
+                        let _ = unsafe {
+                            PostThreadMessageW(thread, WM_MASK_ONLY, WPARAM(0), LPARAM(0))
+                        };
+                    }
+                    launch(StartKey::Switch { back });
+                    return LRESULT(1);
+                }
+                Verdict::SwitchEnd => launch(StartKey::SwitchEnd),
+                Verdict::SwitchCancel => {
+                    launch(StartKey::SwitchCancel);
+                    return LRESULT(1);
+                }
                 Verdict::Pass | Verdict::Launch(_) => {}
             }
         }
@@ -648,5 +765,77 @@ mod tests {
             (VK_TAB, false),
         ]);
         assert_eq!(&verdicts[4..], [Verdict::Pass, Verdict::Pass]);
+    }
+
+    /// Alt+Tab steps Prostor's switcher, each Tab held back; the first sends the mask key (so
+    /// Alt's up opens no menu bar); Alt's up chooses and goes on to the program.
+    #[test]
+    fn alt_tab_steps_the_switcher_and_alt_up_chooses() {
+        let verdicts = run_keys(&[
+            (VK_LMENU, true),
+            (VK_TAB, true),
+            (VK_TAB, false),
+            (VK_TAB, true),
+            (VK_TAB, false),
+            (VK_LMENU, false),
+        ]);
+        assert_eq!(
+            verdicts,
+            [
+                Verdict::Pass,
+                Verdict::Switch {
+                    back: false,
+                    first: true
+                },
+                Verdict::Swallow,
+                Verdict::Switch {
+                    back: false,
+                    first: false
+                },
+                Verdict::Swallow,
+                Verdict::SwitchEnd,
+            ]
+        );
+    }
+
+    /// Alt+Shift+Tab goes back; Esc cancels (its key held back), and Alt's up then chooses
+    /// nothing; a Tab after is typed.
+    #[test]
+    fn alt_shift_tab_goes_back_and_esc_cancels() {
+        let verdicts = run_keys(&[
+            (VK_RMENU, true),
+            (VK_LSHIFT, true),
+            (VK_TAB, true),
+            (VK_TAB, false),
+            (u32::from(VK_ESCAPE), true),
+            (u32::from(VK_ESCAPE), false),
+            (VK_LSHIFT, false),
+            (VK_RMENU, false),
+            (VK_TAB, true),
+        ]);
+        assert_eq!(
+            verdicts,
+            [
+                Verdict::Pass,
+                Verdict::Pass,
+                Verdict::Switch {
+                    back: true,
+                    first: true
+                },
+                Verdict::Swallow,
+                Verdict::SwitchCancel,
+                Verdict::Swallow,
+                Verdict::Pass,
+                Verdict::Pass,
+                Verdict::Pass,
+            ]
+        );
+    }
+
+    /// With a Windows key held, Tab is Win+Tab's (the overview), Alt or not.
+    #[test]
+    fn win_alt_tab_is_the_overview() {
+        let verdicts = run_keys(&[(VK_LMENU, true), (VK_LWIN, true), (VK_TAB, true)]);
+        assert_eq!(verdicts[2], Verdict::Overview);
     }
 }
