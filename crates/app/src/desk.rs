@@ -414,6 +414,29 @@ fn file_type(item: &shell_desk::DeskItem) -> Option<String> {
     )
 }
 
+/// On Windows 10, `layout`'s plain folders ([`items::plain_folder`]), drawn as Windows 11's
+/// folder: not one with an icon of its own (its `desktop.ini` names one, as Properties ›
+/// Customize › Change Icon writes it), which keeps it. Reads the `desktop.ini` of each folder
+/// Windows would read one of: a background thread's work.
+fn own_folders(layout: &DeskLayout) -> HashSet<String> {
+    use std::os::windows::fs::MetadataExt as _;
+    if !shell_desk::windows_10() {
+        return HashSet::new();
+    }
+    layout
+        .items
+        .iter()
+        .filter(|item| items::plain_folder(item))
+        .filter(|item| {
+            let path = Path::new(&item.parsing);
+            std::fs::metadata(path).map_or(true, |meta| {
+                !crate::localized::has_own_icon(path, meta.file_attributes())
+            })
+        })
+        .map(|item| item.parsing.clone())
+        .collect()
+}
+
 /// On Windows 10, `layout`'s shortcuts to folders that show the folder's own icon (the older
 /// look): drawn as Prostor's folder with the shortcut's arrow. Reads each one: a background
 /// thread's work.
@@ -1043,6 +1066,8 @@ struct Desk {
     own_types: HashSet<String>,
     /// Shortcuts drawn as Prostor's folder with the shortcut's arrow ([`folder_links`]).
     folder_links: HashSet<String>,
+    /// Folders drawn as Prostor's folder ([`own_folders`]).
+    own_folders: HashSet<String>,
 }
 
 impl Desk {
@@ -1121,6 +1146,7 @@ impl Desk {
             keys_seen: 0,
             own_types: HashSet::new(),
             folder_links: HashSet::new(),
+            own_folders: HashSet::new(),
         };
         this.reload(cx);
         Self::follow_taskbar_edge(cx);
@@ -1444,7 +1470,11 @@ impl Desk {
             let layout = shell_desk::layout()?;
             let view = shell_desk::view_state();
             let stamps = cache::stamps(&shell_desk::desktop_folders());
-            let own = (own_types(&layout), folder_links(&layout));
+            let own = (
+                own_types(&layout),
+                folder_links(&layout),
+                own_folders(&layout),
+            );
             Some((layout, view, stamps, own))
         });
         // A newer read replaces one still under way (a copy of many files is one read).
@@ -1466,7 +1496,7 @@ impl Desk {
             };
             let _ = this.update(cx, |this, cx| {
                 this.failed_reads = 0;
-                (this.own_types, this.folder_links) = own;
+                (this.own_types, this.folder_links, this.own_folders) = own;
                 this.take_layout(layout, view, stamps, cx);
             });
         }));
@@ -1982,6 +2012,8 @@ impl Desk {
                     bin_full: self.shown.bin_full,
                     own_kind: if self.folder_links.contains(&item.parsing) {
                         Some((arke_core::filetype::FileKind::Folder, true))
+                    } else if self.own_folders.contains(&item.parsing) {
+                        Some((arke_core::filetype::FileKind::Folder, false))
                     } else {
                         own_kind(item, &self.own_types).map(|kind| (kind, false))
                     },

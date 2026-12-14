@@ -148,9 +148,10 @@ pub(super) struct Look {
     pub(super) fading: Option<u64>,
     /// The Recycle Bin holds something (its full icon).
     pub(super) bin_full: bool,
-    /// Drawn as this kind in Prostor's (Windows 11's) look instead of Windows' own icon.
-    /// With the shortcut's arrow: a shortcut to a folder showing the folder's own (older, on
-    /// Windows 10) icon, drawn as Prostor's folder.
+    /// Drawn as this kind in Prostor's (Windows 11's) look instead of Windows' own icon: a folder
+    /// ([`super::own_folders`]), a file of a type Windows draws ([`super::own_types`]). With the
+    /// shortcut's arrow: a shortcut to a folder showing the folder's own (older, on Windows 10)
+    /// icon, drawn as Prostor's folder.
     pub(super) own_kind: Option<(arke_core::filetype::FileKind, bool)>,
 }
 
@@ -188,10 +189,10 @@ fn own_picture(item: &DeskItem, bin_full: bool) -> Option<std::sync::Arc<gpui::I
         .then(|| std::sync::Arc::clone(&THIS_PC))
 }
 
-/// Whether `item` is a plain folder drawn as Prostor draws folders, as Windows 11's, on Windows 10
-/// (whose own folder icons are of the older look); a folder that is an archive or a shortcut keeps
-/// its own icon, and so does every item on Windows 11.
-fn own_folder(item: &DeskItem) -> bool {
+/// Whether `item` is a folder Prostor may draw as Windows 11's, on Windows 10 (whose own folder
+/// icons are of the older look): not an archive or a shortcut the shell lists as a folder, nor a
+/// folder of the shell's. Every item keeps Windows' icon on Windows 11.
+pub(super) fn plain_folder(item: &DeskItem) -> bool {
     const NOT_FOLDERS: [&str; 7] = ["zip", "cab", "7z", "rar", "lnk", "url", "library-ms"];
     item.kind == ItemKind::Folder
         && shell_desk::windows_10()
@@ -300,11 +301,6 @@ impl Desk {
                             } else {
                                 icon
                             })
-                        } else if own_folder(item) {
-                            d.child(crate::explorer::kind_icon(
-                                arke_core::filetype::FileKind::Folder,
-                                geometry.icon,
-                            ))
                         } else {
                             d.children(image.map(|image| {
                                 let drawn = geometry.drawn(&image);

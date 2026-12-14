@@ -51,6 +51,22 @@ pub(crate) fn read_look(
     Some((icon_in(&ini), name_in(&ini)))
 }
 
+/// Whether the folder `dir`, with the attributes `attributes`, shows an icon of its own: Windows
+/// reads its `desktop.ini` ([`may_have_name`]) and that names an icon, not one Windows gives the
+/// folders it makes (Documents, Pictures...). Reads the disk: background thread.
+pub(crate) fn has_own_icon(dir: &Path, attributes: u32) -> bool {
+    use std::io::Read as _;
+    if !may_have_name(attributes) {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(dir.join("desktop.ini"))
+        .and_then(|file| file.take(MAX_INI).read_to_end(&mut bytes));
+    read.is_ok()
+        && icon_in(&decode(&bytes, ANSI).0)
+            .is_some_and(|spec| known_by_icon(Path::new(&spec.file), spec.index).is_none())
+}
+
 /// The icons Windows writes in the `desktop.ini` of the folders it makes, by library and
 /// resource id, as Windows 11 writes them (`IconResource`) and older Windows did (`IconFile` and
 /// `IconIndex`, in shell32). Only those Arke has an icon for (#915).
@@ -366,6 +382,32 @@ fn resolve(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder keeps an icon of its own (Change Icon) on the desktop; one Windows gives the
+    /// folders it makes, a `desktop.ini` without an icon, or one Windows wouldn't read, doesn't.
+    #[test]
+    fn a_folder_with_an_icon_of_its_own_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("desktop.ini");
+        let read_only = 0x1;
+        std::fs::write(
+            &ini,
+            "[.ShellClassInfo]\r\nIconResource=C:\\Icons\\ship.ico,0\r\n",
+        )
+        .unwrap();
+        assert!(has_own_icon(dir.path(), read_only));
+        assert!(!has_own_icon(dir.path(), 0), "not read by Windows");
+        std::fs::write(
+            &ini,
+            "[.ShellClassInfo]\r\nIconResource=%SystemRoot%\\system32\\imageres.dll,-112\r\n",
+        )
+        .unwrap();
+        assert!(!has_own_icon(dir.path(), read_only), "Documents' own");
+        std::fs::write(&ini, "[.ShellClassInfo]\r\nLocalizedResourceName=Ship\r\n").unwrap();
+        assert!(!has_own_icon(dir.path(), read_only));
+        std::fs::remove_file(&ini).unwrap();
+        assert!(!has_own_icon(dir.path(), read_only));
+    }
 
     #[test]
     fn the_name_is_read_from_the_shell_class_info_section() {
