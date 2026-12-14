@@ -55,3 +55,12 @@ Deflate), password (AES-256 for both; 7z can hide the names too), split into vol
    (0.1.33). RAR and the xz/bz2/zst tars stay read-only.
 4. Encrypted RAR (and RAR on Windows 10) through an installed 7-Zip, NanaZip or WinRAR, when
    there is one; else a clear message naming what is needed.
+
+## Still to do
+
+- Single compressed files (`x.txt.gz`, `.xz`, `.bz2`, `.zst`): "Extract here" (the preview reads
+  `.gz` already).
+- Prostor's desktop menu: Compress to zip / 7z, Compress…, Extract (the desktop opens archives
+  as folders since 0.1.33).
+- RAR through 7-Zip / WinRAR is tested with fort's 7-Zip (Linux, no RAR codec) only; on Windows
+  it waits for a PC with one installed (the shared test VM takes no installs).
