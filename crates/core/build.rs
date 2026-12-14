@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// libarchive's switches: the library alone, read and write code for every format it has, none
 /// of the libraries it can use, no programs, tests, install or warnings-as-errors.
-const LIBARCHIVE_OPTIONS: [(&str, &str); 28] = [
+const LIBARCHIVE_OPTIONS: [(&str, &str); 27] = [
     ("BUILD_SHARED_LIBS", "OFF"),
     ("ENABLE_TAR", "OFF"),
     ("ENABLE_CPIO", "OFF"),
@@ -38,8 +38,6 @@ const LIBARCHIVE_OPTIONS: [(&str, &str); 28] = [
     ("ENABLE_ICONV", "OFF"),
     ("ENABLE_ACL", "OFF"),
     ("ENABLE_XATTR", "OFF"),
-    // Rust links the C runtime as a DLL (/MD); the library must too.
-    ("MSVC_USE_STATIC_CRT", "OFF"),
 ];
 
 fn main() {
@@ -57,6 +55,12 @@ fn build_libarchive() {
     for (option, value) in LIBARCHIVE_OPTIONS {
         config.define(option, value);
     }
+    // The C runtime the way Rust links it here (`.cargo/config.toml`: `+crt-static`, the static
+    // one, /MT): a library built for the other fails to link on MSVC.
+    let static_crt = std::env::var("CARGO_CFG_TARGET_FEATURE")
+        .is_ok_and(|features| features.split(',').any(|f| f == "crt-static"));
+    config.define("MSVC_USE_STATIC_CRT", if static_crt { "ON" } else { "OFF" });
+    config.static_crt(static_crt);
     // Optimized whatever the Rust profile: a debug libarchive reads a big RAR slowly.
     let built = config
         .profile("Release")
