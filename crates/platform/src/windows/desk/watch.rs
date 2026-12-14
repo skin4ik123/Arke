@@ -60,12 +60,80 @@ thread_local! {
 /// Starts watching; changes arrive on the returned channel.
 pub fn watch() -> flume::Receiver<DeskChange> {
     let (tx, rx) = flume::unbounded();
+    let wallpapers = tx.clone();
     crate::spawn_thread("desk-watch", move || {
         if let Err(err) = run(tx) {
             log::warn!("desktop: changes unheard: {err}");
         }
     });
+    crate::spawn_thread("desk-wallpaper-watch", move || {
+        watch_wallpaper_keys(&wallpapers);
+    });
     rx
+}
+
+/// Where Windows keeps the desktop's picture (`WallPaper`, the picture it composed) and the
+/// pictures used lately: written whichever way the picture is set. The shell's "Set as desktop
+/// background" (Explorer's menu, File Explorer's or Prostor's) sends no `SPI_SETDESKWALLPAPER`
+/// notice, and Prostor's desktop kept the old picture (Artur, 14.12).
+const WALLPAPER_KEYS: [windows::core::PCWSTR; 2] = [
+    w!(r"Control Panel\Desktop"),
+    w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers"),
+];
+
+/// Waits on [`WALLPAPER_KEYS`] (a value set in them or under them) and tells of a wallpaper change
+/// each time; the desktop reads the wallpaper again and draws it only when it differs. Nothing is
+/// polled. Ends when the channel's receiver is gone.
+fn watch_wallpaper_keys(changes: &flume::Sender<DeskChange>) {
+    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RegNotifyChangeKeyValue,
+        RegOpenKeyExW,
+    };
+    use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForMultipleObjects};
+    use windows::core::Owned;
+    let mut watched: Vec<(Owned<HKEY>, Owned<HANDLE>)> = Vec::new();
+    for name in WALLPAPER_KEYS {
+        let mut key = HKEY::default();
+        // SAFETY: a static name; `key` is a valid out pointer.
+        let opened =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, name, None, KEY_NOTIFY, &raw mut key) };
+        if opened.is_err() {
+            continue;
+        }
+        // SAFETY: RegOpenKeyExW just opened this key for us; Owned closes it once.
+        let key = unsafe { Owned::new(key) };
+        // SAFETY: an unnamed auto-reset event, no security attributes.
+        let Ok(event) = (unsafe { CreateEventW(None, false, false, None) }) else {
+            continue;
+        };
+        // SAFETY: CreateEventW made this handle for us; Owned closes it once.
+        let event = unsafe { Owned::new(event) };
+        watched.push((key, event));
+    }
+    let arm = |key: HKEY, event: HANDLE| {
+        // SAFETY: an open key and a live event; the call returns at once (asynchronous) and sets
+        // the event on the next change.
+        unsafe { RegNotifyChangeKeyValue(key, true, REG_NOTIFY_CHANGE_LAST_SET, Some(event), true) }
+            .is_ok()
+    };
+    watched.retain(|(key, event)| arm(**key, **event));
+    if watched.is_empty() {
+        log::warn!("desktop: the wallpaper's settings can't be watched");
+        return;
+    }
+    let events: Vec<HANDLE> = watched.iter().map(|(_, event)| **event).collect();
+    loop {
+        // SAFETY: live events, kept by `watched` for this whole loop.
+        let woke = unsafe { WaitForMultipleObjects(&events, false, INFINITE) };
+        let index = woke.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+        let Some((key, event)) = watched.get(index) else {
+            return;
+        };
+        if !arm(**key, **event) || changes.send(DeskChange::Wallpaper).is_err() {
+            return;
+        }
+    }
 }
 
 fn run(changes: flume::Sender<DeskChange>) -> windows::core::Result<()> {

@@ -888,6 +888,21 @@ fn follow_changes(current: Current, desktop: bool, bars: Option<taskbar::Shared>
 const READ_TRIES: u32 = 60;
 const READ_AGAIN: Duration = Duration::from_secs(2);
 
+/// When each screen's picture file of `wallpaper` was last written (`None`: no picture, or not
+/// read). A background thread's work.
+fn picture_stamps(wallpaper: &Wallpaper) -> Vec<Option<std::time::SystemTime>> {
+    wallpaper
+        .screens
+        .iter()
+        .map(|screen| {
+            screen
+                .picture
+                .as_ref()
+                .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        })
+        .collect()
+}
+
 /// When the shell's layout is read again while it lacks an item of the desktop folders: the shell
 /// hears of a new file on its own, a moment after the notice the desktop read at (in a slow
 /// virtual machine the file showed only with the next change, up to half a minute later).
@@ -1042,6 +1057,9 @@ struct Desk {
     drop_spots: Vec<((i32, i32, i32, i32), String)>,
     layout: DeskLayout,
     wallpaper: Wallpaper,
+    /// When each screen's picture file was last written, as read with [`Self::wallpaper`]: a
+    /// slideshow puts its next picture in the same file.
+    wallpaper_stamps: Vec<Option<std::time::SystemTime>>,
     /// Each screen's picture size (physical pixels), for the placings that draw it at its own
     /// size (Center, Tile); in the order of `wallpaper.screens`.
     picture_sizes: Vec<Option<(u32, u32)>>,
@@ -1133,6 +1151,7 @@ impl Desk {
             })
             .collect();
         let wallpaper = shell_desk::wallpaper().unwrap_or_default();
+        let wallpaper_stamps = picture_stamps(&wallpaper);
         let origin = shell_desk::client_origin(view).unwrap_or((0, 0));
         let icon_px = icon_px_of(&layout, scale);
         let mut this = Self {
@@ -1152,6 +1171,7 @@ impl Desk {
             icon_px,
             layout,
             wallpaper,
+            wallpaper_stamps,
             origin,
             focus: cx.focus_handle(),
             pick: Pick::default(),
@@ -1392,12 +1412,14 @@ impl Desk {
             // Asked of Explorer off the UI thread: Explorer busy laying the icons out after a
             // monitor woke kept the desktop (and the taskbars) still for up to 14 s, drawn at the
             // old screens' size, while the call waited.
-            let read = cx
-                .background_executor()
-                .spawn(async { shell_desk::wallpaper().unwrap_or_default() });
+            let read = cx.background_executor().spawn(async {
+                let wallpaper = shell_desk::wallpaper().unwrap_or_default();
+                let stamps = picture_stamps(&wallpaper);
+                (wallpaper, stamps)
+            });
             self.reading_wallpaper = Some(cx.spawn(async move |this, cx| {
-                let wallpaper = read.await;
-                let _ = this.update(cx, |this, cx| this.take_wallpaper(wallpaper, cx));
+                let (wallpaper, stamps) = read.await;
+                let _ = this.update(cx, |this, cx| this.take_wallpaper(wallpaper, stamps, cx));
             }));
         }
         if changes
@@ -1413,8 +1435,22 @@ impl Desk {
     }
 
     /// The wallpaper as Windows has it now (`changed`).
-    fn take_wallpaper(&mut self, wallpaper: Wallpaper, cx: &mut Context<Self>) {
+    fn take_wallpaper(
+        &mut self,
+        wallpaper: Wallpaper,
+        stamps: Vec<Option<std::time::SystemTime>>,
+        cx: &mut Context<Self>,
+    ) {
         self.reading_wallpaper = None;
+        // The same pictures, unchanged (the settings it is read on change for other reasons
+        // too): nothing is scaled again.
+        if wallpaper == self.wallpaper
+            && stamps == self.wallpaper_stamps
+            && !self.pictures.is_empty()
+        {
+            return;
+        }
+        self.wallpaper_stamps = stamps;
         // Another picture, placing or set of screens: the old pictures don't belong to these
         // screens; the color shows until the new ones are made.
         if wallpaper != self.wallpaper {

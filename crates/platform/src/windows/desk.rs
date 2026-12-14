@@ -919,6 +919,27 @@ pub fn layout() -> Option<DeskLayout> {
     })
 }
 
+/// Makes `path` the desktop's picture on every screen, as Windows' "Set as desktop background"
+/// does, and tells every window (Prostor's desktop among them) with Windows' own notice of it:
+/// the shell's menu command left Prostor's desktop showing the old one (Artur, 14.12), and ran
+/// through a menu that could expire. Whether Windows took it.
+pub fn set_wallpaper(path: &std::path::Path) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
+    };
+    let mut wide = arke_core::wide(path.as_os_str());
+    // SAFETY: `wide` is a NUL-terminated path that outlives the call, which only reads it.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            Some(wide.as_mut_ptr().cast()),
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        )
+    }
+    .is_ok()
+}
+
 /// The wallpaper: every screen with its picture, how the pictures are placed, and the background
 /// color. When Windows composes a screen's picture itself (Windows spotlight, a slideshow), the
 /// composed file it shows (`TranscodedWallpaper`) stands in for it.

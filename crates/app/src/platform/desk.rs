@@ -48,8 +48,8 @@ pub(crate) use arke_platform::windows::desk::{
     Wallpaper, WallpaperFit, client_origin, client_size, delete_items, desk_view,
     desktop_at_cursor, desktop_folder, desktop_folders, edit_name, embed, fit_into_view,
     has_keyboard, keep_keyboard, layout, open, open_as_admin, open_uri, open_volume_flyout,
-    open_with_files, place_items, rename, set_icon_size, set_view_switch, sort_by, take_keyboard,
-    translucent_marquee, view_state, wallpaper, watch, windows_10,
+    open_with_files, place_items, rename, set_icon_size, set_view_switch, set_wallpaper, sort_by,
+    take_keyboard, translucent_marquee, view_state, wallpaper, watch, windows_10,
 };
 pub(crate) use arke_platform::windows::icons::{bare_icon, file_icon};
 

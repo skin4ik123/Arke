@@ -949,6 +949,29 @@ impl PhotoViewer {
         .detach();
     }
 
+    /// The picture shown becomes the desktop's, set with Windows' own call (not the shell's menu
+    /// command, which expired at times and left Prostor's desktop on the old picture).
+    fn set_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.current().cloned() else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let target = path.clone();
+            let set = cx
+                .background_executor()
+                .spawn(async move { set_wallpaper(&target) })
+                .await;
+            if !set {
+                log::info!("photos: {} didn't become the wallpaper", path.display());
+                let _ = this.update(cx, |this, cx| {
+                    this.note = Some(t!("photos.cant_do").into_owned().into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Sends the picture shown to the Recycle Bin and shows the next one.
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.current().cloned() else {
@@ -1054,10 +1077,12 @@ impl PhotoViewer {
     )]
     fn bar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::components::{IconButton, IconButtonSize};
+        // Each with its name as a tip too (Artur: no tips on the viewer's buttons).
         let tool = |id: &'static str, icon: Icon, label: SharedString| {
-            IconButton::new(id, icon, label)
+            IconButton::new(id, icon, label.clone())
                 .size(IconButtonSize::Medium)
                 .quiet()
+                .tooltip(crate::workspace::tooltip(label))
                 .into_div()
         };
         let place = format!("{} / {}", self.index + 1, self.files.len());
@@ -1197,7 +1222,7 @@ impl PhotoViewer {
                         )
                         .on_click(cx.listener(
                             |this, _: &gpui::ClickEvent, window, cx| {
-                                this.picture_verb("setdesktopwallpaper", window, cx);
+                                this.set_background(window, cx);
                             },
                         )),
                     )
@@ -1481,6 +1506,18 @@ impl Render for PhotoViewer {
             .children(title)
             .child(stage_view)
     }
+}
+
+/// Windows' "set as desktop background" ([`crate::platform::desk::set_wallpaper`]); elsewhere the
+/// shell's own command is the way.
+#[cfg(windows)]
+fn set_wallpaper(path: &Path) -> bool {
+    crate::platform::desk::set_wallpaper(path)
+}
+
+#[cfg(not(windows))]
+fn set_wallpaper(_path: &Path) -> bool {
+    false
 }
 
 #[cfg(test)]
