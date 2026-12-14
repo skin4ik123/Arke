@@ -178,9 +178,11 @@ fn build_libheif() {
         .profile("Release")
         .out_dir(out.join("libde265"))
         .build();
+    // libde265 names itself "lib…" on Windows whatever the compiler: libde265.lib with MSVC.
+    let de265_name = if msvc { "libde265" } else { "de265" };
     let de265_library = de265
         .join("lib")
-        .join(if msvc { "de265.lib" } else { "libde265.a" });
+        .join(if msvc { "libde265.lib" } else { "libde265.a" });
 
     let heif_source = third_party.join("libheif");
     println!("cargo:rerun-if-changed={}", heif_source.display());
@@ -206,7 +208,7 @@ fn build_libheif() {
         de265.join("lib").display()
     );
     println!("cargo:rustc-link-lib=static=heif");
-    println!("cargo:rustc-link-lib=static=de265");
+    println!("cargo:rustc-link-lib=static={de265_name}");
     link_cxx_runtime(msvc);
 }
 
