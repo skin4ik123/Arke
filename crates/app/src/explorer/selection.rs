@@ -736,6 +736,12 @@ impl Explorer {
             crate::photos::open(path, order, self.services.clone(), cx);
             return;
         }
+        self.open_in_default_app(path);
+    }
+
+    /// Opens with the program Windows has for it (an archive Arke can't read: "Open with the
+    /// default app"), never in Prostor's own viewer or as a folder.
+    pub(in crate::explorer) fn open_in_default_app(&self, path: PathBuf) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         let shortcut = path
