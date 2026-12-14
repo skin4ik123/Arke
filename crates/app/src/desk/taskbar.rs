@@ -179,7 +179,7 @@ pub(super) fn start(cx: &mut App) -> Shared {
     let for_keys = Rc::downgrade(&shared);
     cx.spawn(async move |cx| {
         while let Ok(key) = presses.recv_async().await {
-            if !matches!(key, StartKey::Launcher) {
+            if !matches!(key, StartKey::Launcher | StartKey::InputKeys) {
                 log::info!("taskbar: {key:?}");
             }
             cx.update(|cx| match key {
@@ -205,6 +205,12 @@ pub(super) fn start(cx: &mut App) -> Shared {
                 StartKey::SwitchCancel => {
                     if let Some(shared) = for_keys.upgrade() {
                         overview::switch_cancel(&shared, cx);
+                    }
+                }
+                StartKey::InputKeys => {
+                    if let Some(shared) = for_keys.upgrade() {
+                        let tasks = shared.borrow().tasks.clone();
+                        tasks.update(cx, Tasks::input_soon);
                     }
                 }
             });

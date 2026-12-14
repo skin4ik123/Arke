@@ -44,8 +44,13 @@ const STATUS_CHECK: Duration = Duration::from_secs(2);
 /// once, as on Windows' own. A cheap read (no window is asked).
 const INPUT_CHECK: Duration = Duration::from_millis(250);
 
-/// After the shell says the keyboard language changed, how long until it is read again.
-const INPUT_SETTLE: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(200)];
+/// After the keyboard language may have changed ([`Tasks::input_soon`]), the waits between the
+/// reads of it.
+const INPUT_SETTLE: [Duration; 3] = [
+    Duration::from_millis(30),
+    Duration::from_millis(90),
+    Duration::from_millis(250),
+];
 
 /// The languages set up are read again every this many [`INPUT_CHECK`]s (and at once when the
 /// window in front has one not among them).
@@ -281,27 +286,7 @@ impl Tasks {
                         rescan |= self.unheard(window);
                     }
                 }
-                // Shown at once, then once more as the window takes it (the event can come a
-                // moment before it has).
-                TaskEvent::Language => {
-                    self.input_heard();
-                    cx.spawn(async move |this, cx| {
-                        for wait in INPUT_SETTLE {
-                            cx.background_executor().timer(wait).await;
-                            if this
-                                .update(cx, |this, cx| {
-                                    if this.input_heard() {
-                                        cx.notify();
-                                    }
-                                })
-                                .is_err()
-                            {
-                                return;
-                            }
-                        }
-                    })
-                    .detach();
-                }
+                TaskEvent::Language => self.input_soon(cx),
                 TaskEvent::Flashing(window) => {
                     if self.active != Some(window) {
                         self.flashing.insert(window);
@@ -316,6 +301,28 @@ impl Tasks {
             self.rescan_soon(cx);
         }
         cx.notify();
+    }
+
+    /// The keyboard language may have changed (the shell said so, or keys that switch it came
+    /// up): read at once, then a few times more as the window in front takes it (Windows switches
+    /// it a moment after the keys).
+    pub(super) fn input_soon(&mut self, cx: &mut Context<Self>) {
+        if self.input_heard() {
+            cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            for wait in INPUT_SETTLE {
+                cx.background_executor().timer(wait).await;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if this.input_heard() {
+                        cx.notify();
+                    }
+                }) else {
+                    return;
+                };
+            }
+        })
+        .detach();
     }
 
     /// The keyboard language of the window in front, read now: shown when it is one of those set

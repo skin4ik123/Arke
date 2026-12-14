@@ -324,6 +324,19 @@ pub enum StartKey {
     SwitchEnd,
     /// Esc with Alt held: the switcher closes, nothing chosen.
     SwitchCancel,
+    /// A key of those that switch the keyboard language came up (Alt+Shift, Ctrl+Shift,
+    /// Win+Space): the language of the window in front is read at once, not at the next look.
+    InputKeys,
+}
+
+/// Whether `vk` is one of the keys Windows' shortcuts that switch the keyboard language end with:
+/// Shift, Alt, Ctrl (either side), the space bar (Win+Space) and the grave accent (Ctrl+`, some
+/// set it up).
+const fn ends_language_switch(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x10 | 0x11 | 0x12 | 0x20 | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5 | 0xC0
+    )
 }
 
 /// Starts following the Windows key; a press of it alone, and Win+Tab, arrive on the returned
@@ -501,6 +514,9 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                     return LRESULT(1);
                 }
                 Verdict::Pass | Verdict::Launch(_) => {}
+            }
+            if up && ends_language_switch(info.vkCode) {
+                launch(StartKey::InputKeys);
             }
         }
     }
