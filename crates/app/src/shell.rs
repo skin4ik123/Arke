@@ -135,6 +135,11 @@ pub(crate) fn set_locked_drives(roots: Vec<PathBuf>) {
     *LOCKED_DRIVES.lock() = roots;
 }
 
+/// The drive at `root` was unlocked: it opens as any other now.
+pub(crate) fn forget_locked_drive(root: &Path) {
+    LOCKED_DRIVES.lock().retain(|r| r != root);
+}
+
 /// Whether the drive at `root` was locked by BitLocker when the places were last read: This PC
 /// draws its lock.
 pub(crate) fn drive_shown_locked(root: &Path) -> bool {

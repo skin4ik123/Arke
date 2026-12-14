@@ -376,6 +376,24 @@ impl Workspace {
         if self.home_opens_elsewhere(event, window, cx) {
             return;
         }
+        // A drive BitLocker keeps locked: Windows' window to unlock it, Home staying; once it is
+        // unlocked it opens as if picked then.
+        if let HomeEvent::OpenFolder(path) = event
+            && let Some(root) = crate::explorer::on_locked_drive(path)
+        {
+            let shell = Arc::clone(&self.services.shell);
+            let event = event.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let executor = cx.background_executor().clone();
+                if crate::explorer::unlock_and_wait(shell, root, executor).await {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.run_home_event(&event, window, cx);
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
         // Home yields and the folder opens in the same tab, even if the tab was created for Home.
         // Back from that folder brings Home back: the history has Home as the place it came from.
         self.take_home_here();

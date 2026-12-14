@@ -54,6 +54,7 @@ mod localized_names;
 mod markdown_view;
 mod marquee;
 mod navigation;
+pub(crate) use navigation::{on_locked_drive, unlock_and_wait};
 mod op_view;
 pub(crate) mod ops;
 mod paste_data;

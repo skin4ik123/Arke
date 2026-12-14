@@ -27,6 +27,44 @@ const LOCKED_PROBE_WAIT: Duration = Duration::from_millis(500);
 const UNLOCK_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
 const UNLOCK_LOOKS: u32 = 300;
 
+/// Windows' window to unlock the drive at `root` (`Shell::unlock_drive`), then a look every
+/// second, for a few minutes, until it answers. Whether it was unlocked; it opens as any other
+/// drive from then on (`shell::forget_locked_drive`).
+pub(crate) async fn unlock_and_wait(
+    shell: Arc<dyn crate::shell::Shell>,
+    root: PathBuf,
+    executor: gpui::BackgroundExecutor,
+) -> bool {
+    let asked = {
+        let (shell, root) = (Arc::clone(&shell), root.clone());
+        executor
+            .spawn(async move { shell.unlock_drive(&root) })
+            .await
+    };
+    if let Err(e) = asked {
+        log::warn!("unlock {}: {e}", root.display());
+        return false;
+    }
+    for _ in 0..UNLOCK_LOOKS {
+        executor.timer(UNLOCK_LOOK).await;
+        let (shell, looked) = (Arc::clone(&shell), root.clone());
+        if !executor
+            .spawn(async move { shell.drive_locked(&looked) })
+            .await
+        {
+            crate::shell::forget_locked_drive(&root);
+            log::info!("{} unlocked", root.display());
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `path` is on a drive BitLocker keeps locked (as the places were last read): its root.
+pub(crate) fn on_locked_drive(path: &Path) -> Option<PathBuf> {
+    drive_root(path).filter(|root| crate::shell::drive_shown_locked(root))
+}
+
 /// The root of the local drive `path` is on (`E:\`); `None` for a network or remote path.
 pub(crate) fn drive_root(path: &Path) -> Option<PathBuf> {
     match path.components().next()? {
@@ -123,6 +161,12 @@ impl Explorer {
         // Remote URLs in one spelling (`Path::join` adds backslashes), so history and the
         // sidebar compare them right.
         let path = arke_core::remote::canonical(path);
+        // A drive BitLocker keeps locked: Windows' window to unlock it first, as File Explorer
+        // asks, and the drive opens once it is; nothing fails meanwhile.
+        if kind != NavKind::Refresh && on_locked_drive(&path).is_some() {
+            self.unlock_and_open(path, cx);
+            return;
+        }
         // A pinned tab keeps its folder (QTTabBar's locked tabs): somewhere else opens beside it.
         if kind != NavKind::Refresh && self.locked_elsewhere(&path) {
             cx.emit(ExplorerEvent::LockedNav { path, select });
@@ -361,34 +405,15 @@ impl Explorer {
 
     /// Windows' window to unlock the BitLocker drive `path` is on, then, once the drive is open
     /// (looked at every second, for a few minutes: the password may take a while), `path` again.
-    fn unlock_and_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn unlock_and_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(root) = drive_root(&path) else {
             return;
         };
         let shell = Arc::clone(&self.services.shell);
         cx.spawn(async move |this, cx| {
-            let asked_root = root.clone();
-            let asking = Arc::clone(&shell);
-            let asked = cx
-                .background_executor()
-                .spawn(async move { asking.unlock_drive(&asked_root) })
-                .await;
-            if let Err(e) = asked {
-                log::warn!("unlock {}: {e}", root.display());
-                return;
-            }
-            for _ in 0..UNLOCK_LOOKS {
-                cx.background_executor().timer(UNLOCK_LOOK).await;
-                let looked_root = root.clone();
-                let looking = Arc::clone(&shell);
-                let locked = cx
-                    .background_executor()
-                    .spawn(async move { looking.drive_locked(&looked_root) })
-                    .await;
-                if !locked {
-                    let _ = this.update(cx, |this, cx| this.retry(path, cx));
-                    return;
-                }
+            let executor = cx.background_executor().clone();
+            if unlock_and_wait(shell, root, executor).await {
+                let _ = this.update(cx, |this, cx| this.retry(path, cx));
             }
         })
         .detach();
