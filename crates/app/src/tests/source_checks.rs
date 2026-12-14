@@ -1371,6 +1371,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
          never drawn",
     ),
     (
+        "launcher.rs Searches",
+        "the texts searched for lately, read when the Search button's page is laid out; changed \
+         only as a result is opened, which closes the launcher",
+    ),
+    (
         "launcher/catalog.rs Kept",
         "keeps the launcher's catalog between openings; the launcher observes the catalog itself",
     ),
