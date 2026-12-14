@@ -533,49 +533,68 @@ impl Workspace {
     /// Workspaces button and the tab layout button; or (`in_title`) just the tabs, for the title
     /// row that has the rest (`title_bar.rs`), where they shrink further before the "All tabs"
     /// list takes over from the scroll buttons.
+    /// Tab `ix` on the strip, at its width (`in_title`: in the title bar); `growing` (0 to 1): just
+    /// opened, it grows out of nothing to that width as it fades in.
+    fn strip_tab(
+        &self,
+        ix: usize,
+        in_title: bool,
+        growing: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Pinned tabs are narrow and don't shrink, like a browser's.
+        let pinned = self.tabs[ix].pinned;
+        let full = if pinned {
+            crate::theme::scaled_px(tabstrip::PINNED_TAB_W)
+        } else {
+            self.unpinned_tab_width()
+        };
+        div()
+            .when(pinned && !in_title, |d| d.w(full).flex_none())
+            // Down to a width that keeps the titles apart (#533); past that the strip scrolls.
+            .when(!pinned && !in_title, |d| {
+                d.w(full)
+                    .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
+                    .flex_shrink(1.)
+            })
+            // In the title bar every tab gives way, down to its icon, before the "All tabs" list
+            // shows (U-2-4).
+            .when(in_title, |d| {
+                d.w(full)
+                    .min_w(crate::theme::scaled_px(tabstrip::TITLE_TAB_MIN_W))
+                    .flex_shrink(1.)
+            })
+            // Last: while it grows, nothing holds it wider.
+            .when_some(growing, |d, g| {
+                d.min_w(px(0.))
+                    .max_w(full * g.clamp(0., 1.))
+                    .overflow_hidden()
+                    .opacity((g * 2.).min(1.))
+            })
+            .child({
+                let strip_close = self.strip_close_shown(ix);
+                self.sidebar
+                    .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
+            })
+            .into_any_element()
+    }
+
     pub(super) fn render_tab_strip(
         &self,
         in_title: bool,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // The active tab's highlight travels to the new one when it changes (#605).
         let active = self.tabs.get(self.active).map(|t| t.id);
         self.sidebar.read(cx).tabs_glide.target(active.as_ref());
+        let ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+        let grown = self.strip.births.borrow_mut().grown(&ids);
+        if grown.iter().any(Option::is_some) {
+            window.request_animation_frame();
+        }
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
-            .map(|ix| {
-                // Pinned tabs are narrow and don't shrink, like a browser's.
-                let pinned = self.tabs[ix].pinned;
-                div()
-                    .when(pinned && !in_title, |d| {
-                        d.w(crate::theme::scaled_px(tabstrip::PINNED_TAB_W))
-                            .flex_none()
-                    })
-                    // Down to a width that keeps the titles apart (#533); past that the strip
-                    // scrolls.
-                    .when(!pinned && !in_title, |d| {
-                        d.w(self.unpinned_tab_width())
-                            .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
-                            .flex_shrink(1.)
-                    })
-                    // In the title bar every tab gives way, down to its icon, before the "All
-                    // tabs" list shows (U-2-4).
-                    .when(in_title, |d| {
-                        d.w(if pinned {
-                            crate::theme::scaled_px(tabstrip::PINNED_TAB_W)
-                        } else {
-                            self.unpinned_tab_width()
-                        })
-                            .min_w(crate::theme::scaled_px(tabstrip::TITLE_TAB_MIN_W))
-                            .flex_shrink(1.)
-                    })
-                    .child({
-                        let strip_close = self.strip_close_shown(ix);
-                        self.sidebar
-                            .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
-                    })
-                    .into_any_element()
-            })
+            .map(|ix| self.strip_tab(ix, in_title, grown.get(ix).copied().flatten(), cx))
             .collect();
         // The active tab is scrolled into view each time it changes (opened, switched to with keys).
         let scroll = &self.strip.scroll;

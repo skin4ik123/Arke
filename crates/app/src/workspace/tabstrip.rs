@@ -146,6 +146,50 @@ pub(super) struct Strip {
     /// leaves the strip (#488), as in Chrome: the next tab's close button comes under the
     /// pointer, so several can be closed in a row.
     pub(super) hold: std::cell::Cell<Option<Pixels>>,
+    /// The tabs as last drawn, and when each one new since came (`grown`).
+    pub(super) births: std::cell::RefCell<Births>,
+}
+
+/// Which tabs are new on the strip: a tab opened (or brought from another window) grows out of
+/// nothing to its width as it fades in, over [`crate::motion::BASE`]-ish, as a browser's and
+/// Windows 11's tabs do. The tabs a window opens with, or a session brings back, are there at
+/// once.
+#[derive(Default)]
+pub(super) struct Births {
+    seen: std::collections::HashSet<u64>,
+    born: std::collections::HashMap<u64, std::time::Instant>,
+    /// The strip was drawn before: the tabs at its first drawing aren't new.
+    drawn: bool,
+}
+
+/// How long a new tab takes to grow to its width.
+const TAB_GROW: std::time::Duration = std::time::Duration::from_millis(240);
+
+impl Births {
+    /// Notes the tabs `ids` drawn now; how far each has grown (0 to 1), `None` once grown.
+    pub(super) fn grown(&mut self, ids: &[u64]) -> Vec<Option<f32>> {
+        let now = std::time::Instant::now();
+        if self.drawn && crate::motion::enabled() {
+            for id in ids {
+                if !self.seen.contains(id) {
+                    self.born.insert(*id, now);
+                }
+            }
+        }
+        self.drawn = true;
+        self.seen = ids.iter().copied().collect();
+        self.born
+            .retain(|id, at| self.seen.contains(id) && now.duration_since(*at) < TAB_GROW);
+        ids.iter()
+            .map(|id| {
+                self.born.get(id).map(|at| {
+                    crate::motion::spring_soft(
+                        now.duration_since(*at).as_secs_f32() / TAB_GROW.as_secs_f32(),
+                    )
+                })
+            })
+            .collect()
+    }
 }
 
 /// Whether the tabs overflow the strip and which ways it can scroll, as last laid out.
