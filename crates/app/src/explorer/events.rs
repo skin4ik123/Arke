@@ -693,9 +693,6 @@ impl Explorer {
             return;
         }
         self.error_action = Some(ErrorAction::Unlock(path.to_path_buf()));
-        // Windows' window to unlock it comes at once, as opening a locked drive in File Explorer
-        // asks (the Unlock button stays for after it is closed).
-        self.unlock_drive(path.to_path_buf());
         cx.notify();
     }
 
@@ -718,7 +715,6 @@ impl Explorer {
             reason: t!("error.drive_locked").into_owned(),
         });
         self.error_action = Some(ErrorAction::Unlock(path.to_path_buf()));
-        self.unlock_drive(path.to_path_buf());
         cx.emit(ExplorerEvent::Navigated {
             path: path.to_path_buf(),
             stepped,

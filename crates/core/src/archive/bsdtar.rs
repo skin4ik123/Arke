@@ -501,10 +501,12 @@ pub(super) fn extract_staged(
     // one): one made beforehand under the name, or a link put there, could take the files
     // elsewhere, and its removal after would go there too.
     let staging = Staging(
-        super::browse::fresh_folder(dest, ".arke-tar-").map_err(|source| ArchiveError::Create {
-            path: dest.to_path_buf(),
-            source,
-        })?,
+        fs::create_dir_all(dest)
+            .and_then(|()| super::browse::fresh_folder(dest, ".arke-tar-"))
+            .map_err(|source| ArchiveError::Create {
+                path: dest.to_path_buf(),
+                source,
+            })?,
     );
     let mut decoder = Decoder::spawn_with(tar, archive, |tar, file| {
         extract_command(tar, file, &staging.0)

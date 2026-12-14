@@ -694,14 +694,13 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("brand.rs LARGE", "the logo, decoded once; never changes"),
     (
+        "platform/windows.rs ASKED",
+        "the drives whose unlock window is up, so no second one opens; never drawn",
+    ),
+    (
         "explorer/view/cells.rs WIN11_ART",
         "Windows 11's folder and documents, each drawn once per size; never changes what a view \
          shows",
-    ),
-    (
-        "shell.rs LOCKED_DRIVES",
-        "the drives BitLocker keeps locked as the places were last read, for opening one; the \
-         places themselves are drawn from the places list, which notifies",
     ),
     (
         "brand.rs PROSTOR",
@@ -861,10 +860,6 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "media.rs CACHE",
         "thumbnail cache; loads reach the views through the media store's events",
-    ),
-    (
-        "media.rs LOGGED",
-        "the types Windows made no thumbnail of, logged once each; never drawn",
     ),
     (
         "media.rs NO_PREVIEW",

@@ -748,7 +748,7 @@ mod tests {
     fn a_report_names_where_arke_was_installed_from() {
         assert_eq!(installed_from(Some(PackageManager::Aur)), "AUR");
         assert_eq!(installed_from(Some(PackageManager::Apt)), "APT");
-        assert_eq!(installed_from(None), "Arke's download (updates itself)");
+        assert_eq!(installed_from(None), "Prostor's installer");
     }
 
     #[test]

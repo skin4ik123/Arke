@@ -78,6 +78,7 @@ ctx.extract_all:
   ru: "Извлечь всё"
   fr: "Tout extraire"
   ko: "모두 압축 풀기"
+  th: Extract all
 ctx.new_folder:
   en: New folder
   zh-TW: "新增資料夾"
@@ -209,6 +210,7 @@ menu.set_background:
   ru: "Сделать фоном Простора"
   fr: "Définir comme arrière-plan d'Prostor"
   ko: "Prostor 배경으로 설정"
+  th: Set as Prostor background
 menu.import_settings:
   en: Import as Prostor settings
   zh-TW: 匯入 Prostor 設定
@@ -220,6 +222,7 @@ menu.import_settings:
   ru: "Импортировать как параметры Простора"
   fr: "Importer comme paramètres d'Prostor"
   ko: "Prostor 설정으로 가져오기"
+  th: Import as Prostor settings
 openwith.title:
   en: Open with
   zh-TW: 「以…開啟」的程式
@@ -845,6 +848,7 @@ menu.print:
   ru: "Печать"
   fr: "Imprimer"
   ko: "인쇄"
+  th: "Print"
 menu.copy_to_drive:
   en: "Copy to %{drive}"
   zh-TW: "複製到 %{drive}"
@@ -856,6 +860,7 @@ menu.copy_to_drive:
   ru: "Копировать на %{drive}"
   fr: "Copier sur %{drive}"
   ko: "%{drive}(으)로 복사"
+  th: "Copy to %{drive}"
 menu.move_to_other_pane:
   en: Move to other pane
   zh-TW: 移到另一個窗格
@@ -1121,6 +1126,7 @@ tray.takeover:
   ru: "Открывать папки в Просторе"
   fr: "Ouvrir les dossiers dans Prostor"
   ko: "Prostor에서 폴더 열기"
+  th: Open folders in Prostor
 tray.quit:
   en: Quit Prostor
   zh-TW: 結束 Prostor
@@ -1132,6 +1138,7 @@ tray.quit:
   ru: "Выйти из Простора"
   fr: "Quitter Prostor"
   ko: "Prostor 종료"
+  th: Quit Prostor
 tray.update:
   en: "Update to Prostor %{version}"
   zh-TW: "更新到 Prostor %{version}"
@@ -1143,6 +1150,7 @@ tray.update:
   ru: "Обновить до Простора %{version}"
   fr: "Mettre à jour vers Prostor %{version}"
   ko: "Prostor %{version}(으)로 업데이트"
+  th: "Update to Prostor %{version}"
 menu.host_blocked:
   en: "The Windows menu was blocked (usually by antivirus)"
   zh-TW: "Windows 選單遭到封鎖（通常是防毒軟體）"
@@ -1430,6 +1438,7 @@ menu.compress_with:
   ru: "Сжать…"
   fr: "Compresser…"
   ko: "압축…"
+  th: "Compress…"
 menu.compress:
   en: "Compress to “%{name}”"
   zh-TW: "壓縮成「%{name}」"
@@ -2989,6 +2998,7 @@ access.empty_bin:
   ru: "К"
   fr: "V"
   ko: "E"
+  th: "E"
 desk.share:
   en: "Share"
   zh-TW: "共用"
@@ -3000,6 +3010,7 @@ desk.share:
   ru: "Поделиться"
   fr: "Partager"
   ko: "공유"
+  th: "Share"
 desk.icons_large:
   en: "Large icons"
   zh-TW: "大圖示"
@@ -3011,6 +3022,7 @@ desk.icons_large:
   ru: "Крупные значки"
   fr: "Grandes icônes"
   ko: "큰 아이콘"
+  th: "Large icons"
 desk.icons_medium:
   en: "Medium icons"
   zh-TW: "中圖示"
@@ -3022,6 +3034,7 @@ desk.icons_medium:
   ru: "Обычные значки"
   fr: "Icônes moyennes"
   ko: "보통 아이콘"
+  th: "Medium icons"
 desk.icons_small:
   en: "Small icons"
   zh-TW: "小圖示"
@@ -3033,6 +3046,7 @@ desk.icons_small:
   ru: "Мелкие значки"
   fr: "Petites icônes"
   ko: "작은 아이콘"
+  th: "Small icons"
 desk.auto_arrange:
   en: "Auto arrange icons"
   zh-TW: "自動排列圖示"
@@ -3044,6 +3058,7 @@ desk.auto_arrange:
   ru: "Упорядочить значки автоматически"
   fr: "Réorganiser automatiquement les icônes"
   ko: "아이콘 자동 정렬"
+  th: "Auto arrange icons"
 desk.align_to_grid:
   en: "Align icons to grid"
   zh-TW: "將圖示貼齊格線"
@@ -3055,6 +3070,7 @@ desk.align_to_grid:
   ru: "Выровнять значки по сетке"
   fr: "Aligner les icônes sur la grille"
   ko: "아이콘을 격자에 맞춤"
+  th: "Align icons to grid"
 desk.show_icons:
   en: "Show desktop icons"
   zh-TW: "顯示桌面圖示"
@@ -3066,6 +3082,7 @@ desk.show_icons:
   ru: "Отображать значки рабочего стола"
   fr: "Afficher les icônes du Bureau"
   ko: "바탕 화면 아이콘 표시"
+  th: "Show desktop icons"
 desk.sort_by:
   en: "Sort by"
   zh-TW: "排序方式"
@@ -3077,6 +3094,7 @@ desk.sort_by:
   ru: "Сортировка"
   fr: "Trier par"
   ko: "정렬 기준"
+  th: "Sort by"
 desk.sort_name:
   en: "Name"
   zh-TW: "名稱"
@@ -3088,6 +3106,7 @@ desk.sort_name:
   ru: "Имя"
   fr: "Nom"
   ko: "이름"
+  th: "Name"
 desk.sort_size:
   en: "Size"
   zh-TW: "大小"
@@ -3099,6 +3118,7 @@ desk.sort_size:
   ru: "Размер"
   fr: "Taille"
   ko: "크기"
+  th: "Size"
 desk.sort_type:
   en: "Item type"
   zh-TW: "項目類型"
@@ -3110,6 +3130,7 @@ desk.sort_type:
   ru: "Тип элемента"
   fr: "Type d’élément"
   ko: "항목 유형"
+  th: "Item type"
 desk.sort_modified:
   en: "Date modified"
   zh-TW: "修改日期"
@@ -3121,6 +3142,7 @@ desk.sort_modified:
   ru: "Дата изменения"
   fr: "Date de modification"
   ko: "수정한 날짜"
+  th: "Date modified"
 desk.display_settings:
   en: "Display settings"
   zh-TW: "顯示設定"
@@ -3132,6 +3154,7 @@ desk.display_settings:
   ru: "Параметры экрана"
   fr: "Paramètres d’affichage"
   ko: "디스플레이 설정"
+  th: "Display settings"
 desk.personalize:
   en: "Personalize"
   zh-TW: "個人化"
@@ -3143,6 +3166,7 @@ desk.personalize:
   ru: "Персонализация"
   fr: "Personnaliser"
   ko: "개인 설정"
+  th: "Personalize"
 taskbar.search:
   en: "Search"
   zh-TW: "搜尋"
@@ -3154,6 +3178,7 @@ taskbar.search:
   ru: "Поиск"
   fr: "Rechercher"
   ko: "검색"
+  th: "Search"
 taskbar.side_by_side:
   en: "Side by side"
   zh-TW: "並排"
@@ -3165,6 +3190,7 @@ taskbar.side_by_side:
   ru: "Окна рядом"
   fr: "Côte à côte"
   ko: "나란히"
+  th: "Side by side"
 taskbar.utc:
   en: "UTC"
   zh-TW: "UTC"
@@ -3176,6 +3202,7 @@ taskbar.utc:
   ru: "UTC"
   fr: "UTC"
   ko: "UTC"
+  th: "UTC"
 taskbar.input_settings:
   en: "Language preferences"
   zh-TW: "語言喜好設定"
@@ -3187,6 +3214,7 @@ taskbar.input_settings:
   ru: "Языковые параметры"
   fr: "Préférences linguistiques"
   ko: "언어 기본 설정"
+  th: "Language preferences"
 taskbar.tip_internet:
   en: "Internet access"
   zh-TW: "可存取網際網路"
@@ -3198,6 +3226,7 @@ taskbar.tip_internet:
   ru: "Доступ к Интернету"
   fr: "Accès à Internet"
   ko: "인터넷 액세스"
+  th: "Internet access"
 taskbar.tip_local:
   en: "No internet access"
   zh-TW: "無網際網路存取"
@@ -3209,6 +3238,7 @@ taskbar.tip_local:
   ru: "Без доступа к Интернету"
   fr: "Pas d’accès à Internet"
   ko: "인터넷 액세스 없음"
+  th: "No internet access"
 taskbar.tip_offline:
   en: "Not connected"
   zh-TW: "未連線"
@@ -3220,6 +3250,7 @@ taskbar.tip_offline:
   ru: "Нет подключения"
   fr: "Non connecté"
   ko: "연결되지 않음"
+  th: "Not connected"
 taskbar.tip_volume:
   en: "Volume: %{percent}%"
   zh-TW: "音量：%{percent}%"
@@ -3231,6 +3262,7 @@ taskbar.tip_volume:
   ru: "Громкость: %{percent}%"
   fr: "Volume : %{percent} %"
   ko: "볼륨: %{percent}%"
+  th: "Volume: %{percent}%"
 taskbar.tip_muted:
   en: "Sound off"
   zh-TW: "已靜音"
@@ -3242,6 +3274,7 @@ taskbar.tip_muted:
   ru: "Звук выключен"
   fr: "Son coupé"
   ko: "음소거"
+  th: "Sound off"
 taskbar.tip_battery:
   en: "Battery: %{percent}%"
   zh-TW: "電池：%{percent}%"
@@ -3253,6 +3286,7 @@ taskbar.tip_battery:
   ru: "Батарея: %{percent}%"
   fr: "Batterie : %{percent} %"
   ko: "배터리: %{percent}%"
+  th: "Battery: %{percent}%"
 taskbar.tip_battery_plugged:
   en: "Battery: %{percent}%, plugged in"
   zh-TW: "電池：%{percent}%，已接上電源"
@@ -3264,6 +3298,7 @@ taskbar.tip_battery_plugged:
   ru: "Батарея: %{percent}%, подключено к сети"
   fr: "Batterie : %{percent} %, branchée"
   ko: "배터리: %{percent}%, 전원 연결됨"
+  th: "Battery: %{percent}%, plugged in"
 taskbar.overview_empty:
   en: "No open windows"
   zh-TW: "沒有開啟的視窗"
@@ -3275,6 +3310,7 @@ taskbar.overview_empty:
   ru: "Открытых окон нет"
   fr: "Aucune fenêtre ouverte"
   ko: "열린 창이 없습니다"
+  th: "No open windows"
 photos.back:
   en: "Previous"
   zh-TW: "上一張"
@@ -3286,6 +3322,7 @@ photos.back:
   ru: "Назад"
   fr: "Précédente"
   ko: "이전"
+  th: "Previous"
 photos.next:
   en: "Next"
   zh-TW: "下一張"
@@ -3297,6 +3334,7 @@ photos.next:
   ru: "Вперёд"
   fr: "Suivante"
   ko: "다음"
+  th: "Next"
 photos.slide_show:
   en: "Slide show (F5)"
   zh-TW: "投影片放映 (F5)"
@@ -3308,6 +3346,7 @@ photos.slide_show:
   ru: "Показ слайдов (F5)"
   fr: "Diaporama (F5)"
   ko: "슬라이드 쇼 (F5)"
+  th: "Slide show (F5)"
 photos.set_background:
   en: "Set as desktop background"
   zh-TW: "設定為桌面背景"
@@ -3319,6 +3358,7 @@ photos.set_background:
   ru: "Сделать фоновым изображением рабочего стола"
   fr: "Choisir comme arrière-plan du Bureau"
   ko: "바탕 화면 배경으로 설정"
+  th: "Set as desktop background"
 photos.print:
   en: "Print"
   zh-TW: "列印"
@@ -3330,6 +3370,7 @@ photos.print:
   ru: "Печать"
   fr: "Imprimer"
   ko: "인쇄"
+  th: "Print"
 photos.cant_do:
   en: "Windows didn't do that for this picture"
   zh-TW: "Windows 未能對此圖片執行此操作"
@@ -3341,6 +3382,7 @@ photos.cant_do:
   ru: "Windows не выполнила это для этого изображения"
   fr: "Windows n'a pas fait cela pour cette image"
   ko: "Windows에서 이 사진에 대해 실행하지 않았습니다"
+  th: "Windows didn't do that for this picture"
 photos.crop:
   en: "Crop (C)"
   zh-TW: "裁剪 (C)"
@@ -3352,6 +3394,7 @@ photos.crop:
   ru: "Обрезать (C)"
   fr: "Rogner (C)"
   ko: "자르기 (C)"
+  th: "Crop (C)"
 photos.save_copy:
   en: "Save a copy"
   zh-TW: "另存副本"
@@ -3363,6 +3406,7 @@ photos.save_copy:
   ru: "Сохранить копию"
   fr: "Enregistrer une copie"
   ko: "사본 저장"
+  th: "Save a copy"
 photos.cropped_suffix:
   en: "cropped"
   zh-TW: "已裁剪"
@@ -3374,6 +3418,7 @@ photos.cropped_suffix:
   ru: "обрезка"
   fr: "rognée"
   ko: "잘림"
+  th: "cropped"
 photos.cropped_saved:
   en: "Saved as %{name}"
   zh-TW: "已另存為 %{name}"
@@ -3385,6 +3430,7 @@ photos.cropped_saved:
   ru: "Сохранено: %{name}"
   fr: "Enregistrée sous %{name}"
   ko: "%{name}(으)로 저장했습니다"
+  th: "Saved as %{name}"
 photos.cant_crop:
   en: "This picture can't be cropped here"
   zh-TW: "無法在此裁剪這張圖片"
@@ -3396,6 +3442,7 @@ photos.cant_crop:
   ru: "Это изображение нельзя обрезать здесь"
   fr: "Cette image ne peut pas être rognée ici"
   ko: "이 사진은 여기서 자를 수 없습니다"
+  th: "This picture can't be cropped here"
 photos.turn_left:
   en: "Rotate left"
   zh-TW: "向左旋轉"
@@ -3407,6 +3454,7 @@ photos.turn_left:
   ru: "Повернуть влево"
   fr: "Faire pivoter à gauche"
   ko: "왼쪽으로 회전"
+  th: "Rotate left"
 photos.turn_right:
   en: "Rotate right"
   zh-TW: "向右旋轉"
@@ -3418,6 +3466,7 @@ photos.turn_right:
   ru: "Повернуть вправо"
   fr: "Faire pivoter à droite"
   ko: "오른쪽으로 회전"
+  th: "Rotate right"
 photos.delete:
   en: "Delete"
   zh-TW: "刪除"
@@ -3429,6 +3478,7 @@ photos.delete:
   ru: "Удалить"
   fr: "Supprimer"
   ko: "삭제"
+  th: "Delete"
 photos.full_screen:
   en: "Full screen"
   zh-TW: "全螢幕"
@@ -3440,6 +3490,7 @@ photos.full_screen:
   ru: "Во весь экран"
   fr: "Plein écran"
   ko: "전체 화면"
+  th: "Full screen"
 photos.cant_turn:
   en: "This picture can't be rotated"
   zh-TW: "無法旋轉此圖片"
@@ -3451,6 +3502,7 @@ photos.cant_turn:
   ru: "Эту картинку нельзя повернуть"
   fr: "Impossible de faire pivoter cette image"
   ko: "이 그림은 회전할 수 없습니다"
+  th: "This picture can't be rotated"
 photos.cant_show:
   en: "This picture can't be shown"
   zh-TW: "無法顯示此圖片"
@@ -3462,6 +3514,7 @@ photos.cant_show:
   ru: "Эту картинку не удалось показать"
   fr: "Impossible d’afficher cette image"
   ko: "이 그림을 표시할 수 없습니다"
+  th: "This picture can't be shown"
 photos.info:
   en: "Details"
   zh-TW: "詳細資料"
@@ -3473,6 +3526,7 @@ photos.info:
   ru: "Сведения"
   fr: "Détails"
   ko: "세부 정보"
+  th: "Details"
 taskbar.close_window:
   en: "Close window"
   zh-TW: "關閉視窗"
@@ -3484,6 +3538,7 @@ taskbar.close_window:
   ru: "Закрыть окно"
   fr: "Fermer la fenêtre"
   ko: "창 닫기"
+  th: "Close window"
 taskbar.close_all_windows:
   en: "Close all windows"
   zh-TW: "關閉所有視窗"
@@ -3495,6 +3550,7 @@ taskbar.close_all_windows:
   ru: "Закрыть все окна"
   fr: "Fermer toutes les fenêtres"
   ko: "모든 창 닫기"
+  th: "Close all windows"
 taskbar.pin:
   en: "Pin to taskbar"
   zh-TW: "釘選到工作列"
@@ -3506,6 +3562,7 @@ taskbar.pin:
   ru: "Закрепить на панели задач"
   fr: "Épingler à la barre des tâches"
   ko: "작업 표시줄에 고정"
+  th: "Pin to taskbar"
 taskbar.unpin:
   en: "Unpin from taskbar"
   zh-TW: "從工作列取消釘選"
@@ -3517,6 +3574,7 @@ taskbar.unpin:
   ru: "Открепить от панели задач"
   fr: "Détacher de la barre des tâches"
   ko: "작업 표시줄에서 제거"
+  th: "Unpin from taskbar"
 taskbar.date_time_settings:
   en: "Adjust date and time"
   zh-TW: "調整日期和時間"
@@ -3528,6 +3586,7 @@ taskbar.date_time_settings:
   ru: "Настройка даты и времени"
   fr: "Ajuster la date et l’heure"
   ko: "날짜 및 시간 조정"
+  th: "Adjust date and time"
 taskbar.other_clocks:
   en: "Clocks for other time zones"
   zh-TW: "其他時區的時鐘"
@@ -3539,6 +3598,7 @@ taskbar.other_clocks:
   ru: "Часы других часовых поясов"
   fr: "Horloges d’autres fuseaux horaires"
   ko: "다른 표준 시간대의 시계"
+  th: "Clocks for other time zones"
 taskbar.copy_date_time:
   en: "Copy date and time"
   zh-TW: "複製日期和時間"
@@ -3550,6 +3610,7 @@ taskbar.copy_date_time:
   ru: "Копировать дату и время"
   fr: "Copier la date et l’heure"
   ko: "날짜 및 시간 복사"
+  th: "Copy date and time"
 taskbar.copy_utc:
   en: "Copy UTC time"
   zh-TW: "複製 UTC 時間"
@@ -3561,6 +3622,7 @@ taskbar.copy_utc:
   ru: "Копировать время UTC"
   fr: "Copier l’heure UTC"
   ko: "UTC 시간 복사"
+  th: "Copy UTC time"
 taskbar.prostor_settings:
   en: "Prostor settings"
   zh-TW: "Prostor 設定"
@@ -3572,6 +3634,7 @@ taskbar.prostor_settings:
   ru: "Параметры Простора"
   fr: "Paramètres de Prostor"
   ko: "Prostor 설정"
+  th: "Prostor settings"
 taskbar.quit_prostor:
   en: "Quit Prostor"
   zh-TW: "結束 Prostor"
@@ -3583,6 +3646,7 @@ taskbar.quit_prostor:
   ru: "Выйти из Простора"
   fr: "Quitter Prostor"
   ko: "Prostor 종료"
+  th: "Quit Prostor"
 taskbar.today:
   en: "Today"
   zh-TW: "今天"
@@ -3594,6 +3658,7 @@ taskbar.today:
   ru: "Сегодня"
   fr: "Aujourd’hui"
   ko: "오늘"
+  th: "Today"
 taskbar.quit_confirm:
   en: "Click again to quit Prostor"
   zh-TW: "再按一次以結束 Prostor"
@@ -3605,6 +3670,7 @@ taskbar.quit_confirm:
   ru: "Нажмите ещё раз, чтобы выйти из Простора"
   fr: "Cliquez de nouveau pour quitter Prostor"
   ko: "Prostor를 종료하려면 한 번 더 클릭하세요"
+  th: "Click again to quit Prostor"
 taskbar.task_manager:
   en: "Task Manager"
   zh-TW: "工作管理員"
@@ -3616,6 +3682,7 @@ taskbar.task_manager:
   ru: "Диспетчер задач"
   fr: "Gestionnaire des tâches"
   ko: "작업 관리자"
+  th: "Task Manager"
 taskbar.task_view:
   en: "Task view and desktops"
   zh-TW: "工作檢視與桌面"
@@ -3627,6 +3694,7 @@ taskbar.task_view:
   ru: "Представление задач и рабочие столы"
   fr: "Vue des tâches et bureaux"
   ko: "작업 보기 및 데스크톱"
+  th: "Task view and desktops"
 taskbar.show_desktop:
   en: "Show the desktop"
   zh-TW: "顯示桌面"
@@ -3638,6 +3706,7 @@ taskbar.show_desktop:
   ru: "Показать рабочий стол"
   fr: "Afficher le Bureau"
   ko: "바탕 화면 보기"
+  th: "Show the desktop"
 launcher.placeholder:
   en: "Find a program, a file or a setting"
   zh-TW: "尋找程式、檔案或設定"
@@ -3649,6 +3718,7 @@ launcher.placeholder:
   ru: "Найти программу, файл или настройку"
   fr: "Trouver un programme, un fichier ou un paramètre"
   ko: "프로그램, 파일 또는 설정 찾기"
+  th: "Find a program, a file or a setting"
 launcher.at_hand:
   en: "At hand"
   zh-TW: "常用"
@@ -3660,6 +3730,7 @@ launcher.at_hand:
   ru: "Под рукой"
   fr: "À portée de main"
   ko: "자주 쓰는 항목"
+  th: "At hand"
 launcher.all_programs:
   en: "All programs"
   zh-TW: "所有程式"
@@ -3671,6 +3742,7 @@ launcher.all_programs:
   ru: "Все программы"
   fr: "Tous les programmes"
   ko: "모든 프로그램"
+  th: "All programs"
 launcher.back:
   en: "Back"
   zh-TW: "返回"
@@ -3682,6 +3754,7 @@ launcher.back:
   ru: "Назад"
   fr: "Retour"
   ko: "뒤로"
+  th: "Back"
 launcher.recent:
   en: "Documents opened lately"
   zh-TW: "最近開啟的文件"
@@ -3693,6 +3766,7 @@ launcher.recent:
   ru: "Недавние документы"
   fr: "Documents ouverts récemment"
   ko: "최근에 연 문서"
+  th: "Documents opened lately"
 launcher.power:
   en: "Power"
   zh-TW: "電源"
@@ -3704,6 +3778,7 @@ launcher.power:
   ru: "Питание"
   fr: "Alimentation"
   ko: "전원"
+  th: "Power"
 launcher.confirm:
   en: "Click again or press Enter to do it"
   zh-TW: "再按一次或按 Enter 以執行"
@@ -3715,6 +3790,7 @@ launcher.confirm:
   ru: "Нажмите ещё раз или Enter, чтобы выполнить"
   fr: "Cliquez de nouveau ou appuyez sur Entrée pour le faire"
   ko: "실행하려면 한 번 더 클릭하거나 Enter를 누르세요"
+  th: "Click again or press Enter to do it"
 launcher.calculator:
   en: "Calculator"
   zh-TW: "計算機"
@@ -3726,6 +3802,7 @@ launcher.calculator:
   ru: "Калькулятор"
   fr: "Calculatrice"
   ko: "계산기"
+  th: "Calculator"
 launcher.copy_result:
   en: "Enter copies the result"
   zh-TW: "按 Enter 複製結果"
@@ -3737,6 +3814,7 @@ launcher.copy_result:
   ru: "Enter — скопировать результат"
   fr: "Entrée copie le résultat"
   ko: "Enter를 누르면 결과가 복사됩니다"
+  th: "Enter copies the result"
 launcher.programs:
   en: "Programs"
   zh-TW: "程式"
@@ -3748,6 +3826,7 @@ launcher.programs:
   ru: "Программы"
   fr: "Programmes"
   ko: "프로그램"
+  th: "Programs"
 launcher.settings:
   en: "Settings and Control Panel"
   zh-TW: "設定與控制台"
@@ -3759,6 +3838,7 @@ launcher.settings:
   ru: "Настройки и панель управления"
   fr: "Paramètres et Panneau de configuration"
   ko: "설정 및 제어판"
+  th: "Settings and Control Panel"
 launcher.commands:
   en: "Commands"
   zh-TW: "命令"
@@ -3770,6 +3850,7 @@ launcher.commands:
   ru: "Команды"
   fr: "Commandes"
   ko: "명령"
+  th: "Commands"
 launcher.files:
   en: "Files and folders"
   zh-TW: "檔案和資料夾"
@@ -3781,6 +3862,7 @@ launcher.files:
   ru: "Файлы и папки"
   fr: "Fichiers et dossiers"
   ko: "파일 및 폴더"
+  th: "Files and folders"
 launcher.index_off:
   en: "Search files on this computer too"
   zh-TW: "也搜尋這台電腦上的檔案"
@@ -3792,6 +3874,7 @@ launcher.index_off:
   ru: "Искать и файлы на этом компьютере"
   fr: "Rechercher aussi les fichiers de cet ordinateur"
   ko: "이 컴퓨터의 파일도 검색"
+  th: "Search files on this computer too"
 launcher.index_off_detail:
   en: "Prostor lists the names of the files once, in the background, and keeps the list up to date"
   zh-TW: "Prostor 會在背景中整理一次檔名清單並保持更新"
@@ -3803,6 +3886,7 @@ launcher.index_off_detail:
   ru: "Простор один раз соберёт имена файлов в фоне и будет держать список свежим"
   fr: "Prostor relève une fois le nom des fichiers, en arrière-plan, et tient la liste à jour"
   ko: "Prostor가 백그라운드에서 파일 이름을 한 번 모으고 목록을 최신으로 유지합니다"
+  th: "Prostor lists the names of the files once, in the background, and keeps the list up to date"
 launcher.index_building:
   en: "The list of files is being made: files show here in a moment"
   zh-TW: "正在建立檔案清單，稍後即會顯示"
@@ -3814,6 +3898,7 @@ launcher.index_building:
   ru: "Список файлов составляется — файлы скоро появятся здесь"
   fr: "La liste des fichiers est en cours : ils apparaîtront ici dans un instant"
   ko: "파일 목록을 만드는 중입니다. 곧 여기에 표시됩니다"
+  th: "The list of files is being made: files show here in a moment"
 launcher.pin:
   en: "Pin to Start"
   zh-TW: "釘選到 [開始]"
@@ -3825,6 +3910,7 @@ launcher.pin:
   ru: "Закрепить в «Пуске»"
   fr: "Épingler à l’écran de démarrage"
   ko: "시작 화면에 고정"
+  th: "Pin to Start"
 launcher.unpin:
   en: "Unpin from Start"
   zh-TW: "從 [開始] 取消釘選"
@@ -3836,6 +3922,7 @@ launcher.unpin:
   ru: "Открепить от «Пуска»"
   fr: "Détacher de l’écran de démarrage"
   ko: "시작 화면에서 제거"
+  th: "Unpin from Start"
 launcher.enter:
   en: "Enter"
   zh-TW: "Enter"
@@ -3847,6 +3934,7 @@ launcher.enter:
   ru: "Enter"
   fr: "Entrée"
   ko: "Enter"
+  th: "Enter"
 launcher.windows_start:
   en: "Windows' Start"
   zh-TW: "Windows 開始"
@@ -3858,6 +3946,7 @@ launcher.windows_start:
   ru: "«Пуск» Windows"
   fr: "Démarrer de Windows"
   ko: "Windows 시작"
+  th: "Windows' Start"
 launcher.hint:
   en: "Just type to search"
   zh-TW: "直接輸入即可搜尋"
@@ -3869,6 +3958,7 @@ launcher.hint:
   ru: "Начните печатать — поиск начнётся сразу"
   fr: "Tapez pour rechercher"
   ko: "입력하면 바로 검색합니다"
+  th: "Just type to search"
 launcher.lock:
   en: "Lock"
   zh-TW: "鎖定"
@@ -3880,6 +3970,7 @@ launcher.lock:
   ru: "Заблокировать"
   fr: "Verrouiller"
   ko: "잠금"
+  th: "Lock"
 launcher.sleep:
   en: "Sleep"
   zh-TW: "睡眠"
@@ -3891,6 +3982,7 @@ launcher.sleep:
   ru: "Спящий режим"
   fr: "Veille"
   ko: "절전"
+  th: "Sleep"
 launcher.switch_user:
   en: "Switch user"
   zh-TW: "切換使用者"
@@ -3902,6 +3994,7 @@ launcher.switch_user:
   ru: "Сменить пользователя"
   fr: "Changer d’utilisateur"
   ko: "사용자 전환"
+  th: "Switch user"
 launcher.sign_out:
   en: "Sign out"
   zh-TW: "登出"
@@ -3913,6 +4006,7 @@ launcher.sign_out:
   ru: "Выйти из учётной записи"
   fr: "Se déconnecter"
   ko: "로그아웃"
+  th: "Sign out"
 launcher.restart:
   en: "Restart"
   zh-TW: "重新啟動"
@@ -3924,6 +4018,7 @@ launcher.restart:
   ru: "Перезагрузить"
   fr: "Redémarrer"
   ko: "다시 시작"
+  th: "Restart"
 launcher.shut_down:
   en: "Shut down"
   zh-TW: "關機"
@@ -3935,6 +4030,7 @@ launcher.shut_down:
   ru: "Выключить компьютер"
   fr: "Arrêter"
   ko: "시스템 종료"
+  th: "Shut down"
 launcher.no_match:
   en: "Nothing found. Check the spelling, or search for part of the name"
   zh-TW: "找不到結果。請檢查拼字，或搜尋名稱的一部分"
@@ -3946,6 +4042,7 @@ launcher.no_match:
   ru: "Ничего не найдено. Проверьте написание или найдите по части имени"
   fr: "Rien trouvé. Vérifiez l'orthographe, ou cherchez une partie du nom"
   ko: "찾은 항목이 없습니다. 철자를 확인하거나 이름의 일부로 검색하세요"
+  th: "Nothing found. Check the spelling, or search for part of the name"
 launcher.empty_recycle_bin:
   en: "Empty the Recycle Bin"
   zh-TW: "清理資源回收筒"
@@ -3957,6 +4054,7 @@ launcher.empty_recycle_bin:
   ru: "Очистить корзину"
   fr: "Vider la Corbeille"
   ko: "휴지통 비우기"
+  th: "Empty the Recycle Bin"
 launcher.shares:
   en: "Network folders"
   zh-TW: "網路資料夾"
@@ -3968,6 +4066,7 @@ launcher.shares:
   ru: "Сетевые папки"
   fr: "Dossiers réseau"
   ko: "네트워크 폴더"
+  th: "Network folders"
 launcher.share_ready:
   en: "The server answers · names in the search: %{count}"
   zh-TW: "伺服器可連線 · 搜尋中的名稱：%{count}"
@@ -3979,6 +4078,7 @@ launcher.share_ready:
   ru: "Сервер доступен · имён в поиске: %{count}"
   fr: "Le serveur répond · noms dans la recherche : %{count}"
   ko: "서버가 응답합니다 · 검색 대상 이름: %{count}"
+  th: "The server answers · names in the search: %{count}"
 launcher.share_offline:
   en: "The server doesn't answer · searched in the saved list: %{count}"
   zh-TW: "伺服器沒有回應 · 改搜尋已儲存的清單：%{count}"
@@ -3990,6 +4090,7 @@ launcher.share_offline:
   ru: "Сервер не отвечает · поиск по сохранённому списку: %{count}"
   fr: "Le serveur ne répond pas · recherche dans la liste enregistrée : %{count}"
   ko: "서버가 응답하지 않습니다 · 저장된 목록에서 검색: %{count}"
+  th: "The server doesn't answer · searched in the saved list: %{count}"
 launcher.share_building:
   en: "The list of its files is being made"
   zh-TW: "正在建立其檔案清單"
@@ -4001,6 +4102,7 @@ launcher.share_building:
   ru: "Список файлов составляется"
   fr: "La liste de ses fichiers est en cours"
   ko: "파일 목록을 만드는 중입니다"
+  th: "The list of its files is being made"
 taskbar.low_disk_detail:
   en: "%{drive} is short of room: %{free} free of %{total}"
   zh-TW: "%{drive} 空間不足：可用 %{free}，共 %{total}"
@@ -4012,6 +4114,7 @@ taskbar.low_disk_detail:
   ru: "Мало места на %{drive}: свободно %{free} из %{total}"
   fr: "Peu d'espace sur %{drive} : %{free} libres sur %{total}"
   ko: "%{drive} 공간 부족: %{total} 중 %{free} 사용 가능"
+  th: "%{drive} is short of room: %{free} free of %{total}"
 taskbar.empty_bin:
   en: "Empty Recycle Bin"
   zh-TW: "清理資源回收筒"
@@ -4023,6 +4126,7 @@ taskbar.empty_bin:
   ru: "Очистить корзину"
   fr: "Vider la Corbeille"
   ko: "휴지통 비우기"
+  th: "Empty Recycle Bin"
 taskbar.bin_empty:
   en: "The Recycle Bin is empty"
   zh-TW: "資源回收筒是空的"
@@ -4034,6 +4138,7 @@ taskbar.bin_empty:
   ru: "Корзина пуста"
   fr: "La Corbeille est vide"
   ko: "휴지통이 비어 있습니다"
+  th: "The Recycle Bin is empty"
 taskbar.empty_bin_holds:
   en: "Empty Recycle Bin (%{size})"
   zh-TW: "清理資源回收筒 (%{size})"
@@ -4045,6 +4150,7 @@ taskbar.empty_bin_holds:
   ru: "Очистить корзину (%{size})"
   fr: "Vider la Corbeille (%{size})"
   ko: "휴지통 비우기 (%{size})"
+  th: "Empty Recycle Bin (%{size})"
 taskbar.disk_cleanup:
   en: "Disk Cleanup"
   zh-TW: "磁碟清理"
@@ -4056,6 +4162,7 @@ taskbar.disk_cleanup:
   ru: "Очистка диска"
   fr: "Nettoyage de disque"
   ko: "디스크 정리"
+  th: "Disk Cleanup"
 launcher.roles:
   en: "Roles"
   zh-TW: "角色"
@@ -4067,6 +4174,7 @@ launcher.roles:
   ru: "Роли"
   fr: "Rôles"
   ko: "역할"
+  th: "Roles"
 launcher.role_current:
   en: "Now"
   zh-TW: "目前"
@@ -4078,6 +4186,7 @@ launcher.role_current:
   ru: "Сейчас"
   fr: "Actuel"
   ko: "현재"
+  th: "Now"
 launcher.role_line:
   en: "Role: %{name}"
   zh-TW: "角色：%{name}"
@@ -4089,6 +4198,7 @@ launcher.role_line:
   ru: "Роль: %{name}"
   fr: "Rôle : %{name}"
   ko: "역할: %{name}"
+  th: "Role: %{name}"
 launcher.pick_role:
   en: "Pick a role"
   zh-TW: "選擇角色"
@@ -4100,6 +4210,7 @@ launcher.pick_role:
   ru: "Выберите роль"
   fr: "Choisir un rôle"
   ko: "역할 선택"
+  th: "Pick a role"
 launcher.taught:
   en: "Opened before for this"
   zh-TW: "之前以此開啟"

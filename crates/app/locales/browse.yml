@@ -2272,6 +2272,7 @@ list.blank_disc_hint:
   ru: "Простор пока не умеет записывать диски."
   fr: "Prostor ne peut pas encore graver de disques."
   ko: "Prostor는 아직 디스크에 쓸 수 없습니다."
+  th: Prostor can't burn discs yet.
 list.burn_in_explorer:
   en: Burn with File Explorer
   zh-TW: 用檔案總管燒錄
@@ -3185,6 +3186,7 @@ col.filter:
   ru: "Фильтр: %{column}"
   fr: "Filtrer par %{column}"
   ko: "%{column}(으)로 필터링"
+  th: "Filter by %{column}"
 doc.title:
   en: Title
   zh-TW: 標題
@@ -3196,6 +3198,7 @@ doc.title:
   ru: "Название"
   fr: "Titre"
   ko: "제목"
+  th: Title
 doc.authors:
   en: Authors
   zh-TW: 作者
@@ -3207,6 +3210,7 @@ doc.authors:
   ru: "Авторы"
   fr: "Auteurs"
   ko: "만든 이"
+  th: Authors
 doc.tags:
   en: Tags
   zh-TW: 標籤
@@ -3218,6 +3222,7 @@ doc.tags:
   ru: "Теги"
   fr: "Mots clés"
   ko: "태그"
+  th: Tags
 doc.comments:
   en: Comments
   zh-TW: 註解
@@ -3229,6 +3234,7 @@ doc.comments:
   ru: "Комментарии"
   fr: "Commentaires"
   ko: "설명"
+  th: Comments
 doc.rating:
   en: Rating
   zh-TW: 分級
@@ -3240,6 +3246,7 @@ doc.rating:
   ru: "Оценка"
   fr: "Classement"
   ko: "등급"
+  th: Rating
 doc.add:
   en: Add…
   zh-TW: 新增…
@@ -3251,6 +3258,7 @@ doc.add:
   ru: "Добавить…"
   fr: "Ajouter…"
   ko: "추가…"
+  th: Add…
 doc.stars:
   en: "%{count} of 5 stars"
   zh-TW: "%{count} 顆星 (共 5 顆)"
@@ -3262,6 +3270,7 @@ doc.stars:
   ru: "%{count} из 5 звёзд"
   fr: "%{count} étoiles sur 5"
   ko: "별 5개 중 %{count}개"
+  th: "%{count} of 5 stars"
 doc.not_saved:
   en: "The file didn't take the change (it may be open in another program or read-only)."
   zh-TW: "檔案未接受變更 (可能在其他程式中開啟或為唯讀)。"
@@ -3273,6 +3282,7 @@ doc.not_saved:
   ru: "Файл не принял изменение (возможно, он открыт в другой программе или только для чтения)."
   fr: "Le fichier n’a pas accepté la modification (il est peut-être ouvert dans un autre programme ou en lecture seule)."
   ko: "파일에 변경 내용을 저장하지 못했습니다(다른 프로그램에서 열려 있거나 읽기 전용일 수 있음)."
+  th: "The file didn't take the change (it may be open in another program or read-only)."
 windows.security_page:
   en: "Security"
   zh-TW: "安全性"
@@ -3284,6 +3294,7 @@ windows.security_page:
   ru: "Безопасность"
   fr: "Sécurité"
   ko: "보안"
+  th: "Security"
 props.security:
   en: Security…
   zh-TW: 安全性…
@@ -3295,6 +3306,7 @@ props.security:
   ru: "Безопасность…"
   fr: "Sécurité…"
   ko: "보안…"
+  th: Security…
 props.used_of:
   en: "%{used} used of %{total}"
   zh-TW: "已使用 %{used}，共 %{total}"
@@ -3860,6 +3872,7 @@ search.service_install:
   ru: "Обновления в реальном времени: установите фоновую службу, чтобы учитывались и изменения, сделанные при закрытом Просторе (требуется разрешение администратора)"
   fr: "Mises à jour en direct : installez un service en arrière-plan pour que les modifications faites pendant qu'Prostor est fermé soient aussi prises en compte (nécessite l'approbation d'un administrateur)"
   ko: "실시간 업데이트: 백그라운드 서비스를 설치하면 Prostor가 닫혀 있는 동안의 변경 사항도 반영됩니다(관리자 승인 필요)"
+  th: "Live updates: install a background service so changes made while Prostor is closed are picked up too (needs administrator approval)"
 search.service_live:
   en: "Updating live. Click to remove the background service."
   zh-TW: "即時更新中。按一下移除背景服務。"

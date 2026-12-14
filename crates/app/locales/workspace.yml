@@ -705,6 +705,7 @@ home.drive_locked:
   ru: "Заблокирован BitLocker: откройте, чтобы разблокировать"
   fr: "Verrouillé par BitLocker : ouvrez pour déverrouiller"
   ko: "BitLocker로 잠김: 열어서 잠금 해제"
+  th: "Locked by BitLocker: open to unlock"
 home.space:
   en: "%{free} free of %{total}"
   zh-TW: 剩餘 %{free}，共 %{total}
@@ -1767,6 +1768,7 @@ cmd.global_search:
   ru: "Вывести Простор на передний план и искать на этом компьютере"
   fr: "Mettre Prostor au premier plan et rechercher dans ce PC"
   ko: "Prostor를 앞으로 가져와 내 PC 검색"
+  th: Bring Prostor forward and search this PC
 cmd.open_launcher:
   en: Open the Prostor launcher
   zh-TW: 開啟 Prostor 啟動器
@@ -1778,6 +1780,7 @@ cmd.open_launcher:
   ru: "Открыть меню запуска Простора"
   fr: "Ouvrir le lanceur de Prostor"
   ko: "Prostor 실행기 열기"
+  th: Open the Prostor launcher
 cmd.refresh:
   en: Refresh
   zh-TW: 重新整理

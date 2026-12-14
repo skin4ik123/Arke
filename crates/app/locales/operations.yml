@@ -365,6 +365,7 @@ error.print_failed:
   ru: "Не удалось напечатать %{name}: %{error}"
   fr: "Impossible d’imprimer %{name} : %{error}"
   ko: "%{name}을(를) 인쇄할 수 없습니다: %{error}"
+  th: "Couldn't print %{name}: %{error}"
 error.cloud_pin_failed:
   en: "Couldn't change how these files are kept: %{error}"
   zh-TW: 無法變更這些檔案的保留方式：%{error}
@@ -412,6 +413,7 @@ archive_password.open:
   ru: "Открыть"
   fr: Ouvrir
   ko: 열기
+  th: Open
 archive_password.ok:
   en: Extract
   zh-TW: 解壓縮
@@ -1180,6 +1182,7 @@ ops.crashed:
   ru: "Внутри Простора что-то пошло не так; больше ничего не выполнено"
   fr: "Un problème est survenu dans Prostor ; rien de plus n'a été fait"
   ko: "Prostor 내부에서 문제가 발생했습니다. 더 이상 작업을 진행하지 않았습니다"
+  th: "Something went wrong inside Prostor; nothing more was done"
 error.command_failed:
   en: "Couldn't run “%{name}”: %{error}"
   zh-TW: 無法執行「%{name}」：%{error}
@@ -1312,6 +1315,7 @@ error.opens_with_arke:
   ru: "Windows открывает файлы этого типа в Просторе. Выберите другое приложение в меню «Открыть с помощью»"
   fr: "Windows ouvre ce type de fichier avec Prostor. Choisissez une autre application dans Ouvrir avec"
   ko: "Windows가 이 형식의 파일을 Prostor로 열도록 설정되어 있습니다. [연결 프로그램]에서 다른 앱을 선택하세요"
+  th: "Windows opens this type of file with Prostor. Choose another app under Open with"
 error.no_app:
   th: "ไม่มีแอปที่ตั้งค่าให้เปิดไฟล์ชนิดนี้"
 error.no_terminal:
@@ -1508,6 +1512,7 @@ clip.remote_too_large:
   ru: "Более 512 МБ нельзя скачать в буфер обмена. Вместо этого перетащите элементы в папку в Просторе"
   fr: "Plus de 512 Mo ne peuvent pas être téléchargés pour le Presse-papiers. Faites plutôt glisser les éléments dans un dossier dans Prostor"
   ko: "512 MB를 넘는 항목은 클립보드용으로 다운로드할 수 없습니다. 대신 항목을 Prostor의 폴더로 끌어 놓으세요"
+  th: More than 512 MB can't be downloaded for the clipboard. Drag the items into a folder in Prostor instead
 clip.busy:
   en: The clipboard is being used by another program
   zh-TW: 剪貼簿正被其他程式使用
@@ -1723,6 +1728,7 @@ compress.title:
   ru: "Сжатие"
   fr: "Compresser"
   ko: "압축"
+  th: "Compress"
 compress.name:
   en: "Archive name"
   zh-TW: "壓縮檔名稱"
@@ -1734,6 +1740,7 @@ compress.name:
   ru: "Имя архива"
   fr: "Nom de l'archive"
   ko: "압축 파일 이름"
+  th: "Archive name"
 compress.format:
   en: "Format"
   zh-TW: "格式"
@@ -1745,6 +1752,7 @@ compress.format:
   ru: "Формат"
   fr: "Format"
   ko: "형식"
+  th: "Format"
 compress.tar_with:
   en: "Compressed with"
   zh-TW: "壓縮方式"
@@ -1756,6 +1764,7 @@ compress.tar_with:
   ru: "Сжатие tar"
   fr: "Compressé avec"
   ko: "압축 방식"
+  th: "Compressed with"
 compress.tar_plain:
   en: "None"
   zh-TW: "無"
@@ -1767,6 +1776,7 @@ compress.tar_plain:
   ru: "Без сжатия"
   fr: "Aucun"
   ko: "없음"
+  th: "None"
 compress.level:
   en: "Level"
   zh-TW: "壓縮等級"
@@ -1778,6 +1788,7 @@ compress.level:
   ru: "Степень сжатия"
   fr: "Niveau"
   ko: "수준"
+  th: "Level"
 compress.level_store:
   en: "Store"
   zh-TW: "僅儲存"
@@ -1789,6 +1800,7 @@ compress.level_store:
   ru: "Без сжатия"
   fr: "Stocker"
   ko: "저장"
+  th: "Store"
 compress.level_fastest:
   en: "Fastest"
   zh-TW: "最快"
@@ -1800,6 +1812,7 @@ compress.level_fastest:
   ru: "Скоростное"
   fr: "Le plus rapide"
   ko: "가장 빠름"
+  th: "Fastest"
 compress.level_fast:
   en: "Fast"
   zh-TW: "快速"
@@ -1811,6 +1824,7 @@ compress.level_fast:
   ru: "Быстрое"
   fr: "Rapide"
   ko: "빠름"
+  th: "Fast"
 compress.level_normal:
   en: "Normal"
   zh-TW: "標準"
@@ -1822,6 +1836,7 @@ compress.level_normal:
   ru: "Обычное"
   fr: "Normal"
   ko: "보통"
+  th: "Normal"
 compress.level_max:
   en: "Maximum"
   zh-TW: "最大"
@@ -1833,6 +1848,7 @@ compress.level_max:
   ru: "Максимальное"
   fr: "Maximum"
   ko: "최대"
+  th: "Maximum"
 compress.level_ultra:
   en: "Ultra"
   zh-TW: "極限"
@@ -1844,6 +1860,7 @@ compress.level_ultra:
   ru: "Ультра"
   fr: "Ultra"
   ko: "울트라"
+  th: "Ultra"
 compress.method:
   en: "Method"
   zh-TW: "方法"
@@ -1855,6 +1872,7 @@ compress.method:
   ru: "Метод"
   fr: "Méthode"
   ko: "방법"
+  th: "Method"
 compress.password:
   en: "Password (optional)"
   zh-TW: "密碼 (選用)"
@@ -1866,6 +1884,7 @@ compress.password:
   ru: "Пароль (необязательно)"
   fr: "Mot de passe (facultatif)"
   ko: "암호(선택)"
+  th: "Password (optional)"
 compress.password_again:
   en: "Password again"
   zh-TW: "再次輸入密碼"
@@ -1877,6 +1896,7 @@ compress.password_again:
   ru: "Пароль ещё раз"
   fr: "Confirmer le mot de passe"
   ko: "암호 확인"
+  th: "Password again"
 compress.passwords_differ:
   en: "The passwords don't match"
   zh-TW: "兩次輸入的密碼不一致"
@@ -1888,6 +1908,7 @@ compress.passwords_differ:
   ru: "Пароли не совпадают"
   fr: "Les mots de passe ne correspondent pas"
   ko: "암호가 일치하지 않습니다"
+  th: "The passwords don't match"
 compress.hide_names:
   en: "Hide the file names too"
   zh-TW: "同時隱藏檔案名稱"
@@ -1899,6 +1920,7 @@ compress.hide_names:
   ru: "Скрыть и имена файлов"
   fr: "Masquer aussi les noms des fichiers"
   ko: "파일 이름도 숨기기"
+  th: "Hide the file names too"
 compress.split:
   en: "Split into parts"
   zh-TW: "分割成多個部分"
@@ -1910,6 +1932,7 @@ compress.split:
   ru: "Разбить на части"
   fr: "Diviser en parties"
   ko: "여러 부분으로 분할"
+  th: "Split into parts"
 compress.volume_none:
   en: "Don't split"
   zh-TW: "不分割"
@@ -1921,6 +1944,7 @@ compress.volume_none:
   ru: "Не разбивать"
   fr: "Ne pas diviser"
   ko: "분할 안 함"
+  th: "Don't split"
 compress.mb:
   en: "MB"
   zh-TW: "MB"
@@ -1932,6 +1956,7 @@ compress.mb:
   ru: "МБ"
   fr: "Mo"
   ko: "MB"
+  th: "MB"
 compress.gb:
   en: "GB"
   zh-TW: "GB"
@@ -1943,6 +1968,7 @@ compress.gb:
   ru: "ГБ"
   fr: "Go"
   ko: "GB"
+  th: "GB"
 compress.ok:
   en: "Compress"
   zh-TW: "壓縮"
@@ -1954,6 +1980,7 @@ compress.ok:
   ru: "Сжать"
   fr: "Compresser"
   ko: "압축"
+  th: "Compress"
 compress.cancelled:
   en: "Compression cancelled; the partial file was removed"
   zh-TW: "已取消壓縮，未完成的檔案已刪除"
@@ -2253,6 +2280,7 @@ toast.archive_password:
   ru: "Ввести пароль…"
   fr: "Saisir le mot de passe…"
   ko: "암호 입력…"
+  th: Enter the password…
 toast.login:
   en: Sign in…
   zh-TW: 登入…
@@ -2747,6 +2775,7 @@ title.admin:
   ru: "Запущено от имени администратора: каждая папка, открытая другой программой, получает отдельное окно. Чтобы этого не было, запустите Простор обычным образом."
   fr: "Exécuté en tant qu'administrateur : chaque dossier ouvert par un autre programme a sa propre fenêtre. Démarrez Prostor normalement pour l'éviter."
   ko: "관리자 권한으로 실행 중: 다른 프로그램이 여는 폴더마다 창이 따로 열립니다. Prostor를 일반 모드로 시작하면 이런 일이 없습니다."
+  th: "Running as administrator: folders opened by other programs each get their own window. Start Prostor normally to avoid this."
 ops.center_title:
   en: "File operations"
   zh-TW: "檔案操作"
@@ -4080,6 +4109,7 @@ opwin.title:
   ru: "Операции с файлами"
   fr: "Opérations sur les fichiers"
   ko: "파일 작업"
+  th: "File operations"
 opwin.complete:
   en: "%{percent}% complete"
   zh-TW: "已完成 %{percent}%"
@@ -4091,6 +4121,7 @@ opwin.complete:
   ru: "Выполнено: %{percent}%"
   fr: "%{percent} % terminé"
   ko: "%{percent}% 완료"
+  th: "%{percent}% complete"
 elevate.no_prompt:
   en: "This system can't ask for administrator permission (pkexec or a polkit authentication agent is missing)"
   zh-TW: "這個系統無法要求系統管理員權限（缺少 pkexec 或 polkit 驗證代理程式）"

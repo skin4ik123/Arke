@@ -603,6 +603,7 @@ net.key_changed_body:
   ru: "У %{host} больше нет ключа, который Простор видел раньше. Возможно, кто-то перехватывает подключение. Продолжайте, только если знаете, что сервер переустановили или его ключ заменили."
   fr: "%{host} n'a plus la clé qu'Prostor avait vue auparavant. Quelqu'un intercepte peut-être la connexion. Ne continuez que si vous savez que le serveur a été réinstallé ou que sa clé a été remplacée."
   ko: "%{host}에서 Prostor가 이전에 확인한 키가 더 이상 사용되지 않습니다. 누군가 연결을 가로채고 있을 수 있습니다. 서버를 다시 설치했거나 키를 교체한 것을 알고 있는 경우에만 계속하세요."
+  th: "%{host} no longer has the key Prostor saw before. Someone may be intercepting the connection. Only continue if you know the server was reinstalled or its key replaced."
 net.key_replace:
   en: Replace key and connect
   zh-TW: 取代金鑰並連線

@@ -362,7 +362,7 @@ impl Explorer {
 
     /// Shows Windows' own unlock dialog for the BitLocker drive at `root` and, once it can be
     /// listed, opens it (#623). Shown by the system: nothing of it is drawn here.
-    pub(super) fn unlock_drive(&self, root: PathBuf) {
+    fn unlock_drive(&self, root: PathBuf) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         spawn_thread("unlock-drive", move || match shell.unlock_drive(&root) {

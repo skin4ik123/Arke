@@ -226,6 +226,7 @@ remote.archive_password:
   ru: "Этот архив защищён паролем"
   fr: "Cette archive est protégée par un mot de passe"
   ko: "이 압축 파일은 암호로 보호되어 있습니다"
+  th: "This archive is protected with a password"
 remote.archive_wrong_password:
   en: "The password doesn't open this archive"
   zh-TW: "這個密碼無法開啟此壓縮檔"
@@ -237,6 +238,7 @@ remote.archive_wrong_password:
   ru: "Этот пароль не подходит к архиву"
   fr: "Ce mot de passe n'ouvre pas cette archive"
   ko: "이 암호로는 압축 파일을 열 수 없습니다"
+  th: "The password doesn't open this archive"
 remote.archive_read_only:
   en: "Archives can't be changed here yet: extract, change and compress again"
   zh-TW: "目前還不能在這裡修改壓縮檔：請解壓縮、修改後再壓縮"
@@ -248,6 +250,7 @@ remote.archive_read_only:
   ru: "Архив здесь пока нельзя менять: распакуйте, измените и сожмите снова"
   fr: "Les archives ne peuvent pas encore être modifiées ici : extrayez, modifiez et compressez à nouveau"
   ko: "아직 여기서는 압축 파일을 바꿀 수 없습니다. 압축을 풀고 바꾼 다음 다시 압축하세요"
+  th: "Archives can't be changed here yet: extract, change and compress again"
 remote.read_only:
   en: This can't be done on a phone yet
   zh-TW: 這項操作目前還不能在手機上進行
@@ -259,6 +262,7 @@ remote.read_only:
   ru: "Это пока нельзя сделать на телефоне"
   fr: "Cette opération n'est pas encore possible sur un téléphone"
   ko: "이 작업은 아직 휴대폰에서 할 수 없습니다"
+  th: This can't be done on a phone yet
 remote.iphone_read_only:
   en: An iPhone only gives its photos over the cable; files go onto it through Apple's app (Apple Devices or iTunes)
   zh-TW: iPhone 透過傳輸線只提供照片；要把檔案放進 iPhone，請使用 Apple 的 App（Apple 裝置或 iTunes）
@@ -270,6 +274,7 @@ remote.iphone_read_only:
   ru: "iPhone по кабелю отдаёт только свои фото; файлы на него передаются через приложение Apple («Устройства Apple» или iTunes)"
   fr: "Un iPhone ne donne que ses photos par le câble ; les fichiers s'y mettent avec l'app d'Apple (Appareils Apple ou iTunes)"
   ko: "iPhone은 케이블로 사진만 내보냅니다. 파일은 Apple 앱(Apple 기기 또는 iTunes)으로 넣습니다"
+  th: An iPhone only gives its photos over the cable; files go onto it through Apple's app (Apple Devices or iTunes)
 remote.locked:
   en: The phone denied access. Unlock it and choose File transfer on it
   zh-TW: 手機拒絕存取。請解鎖手機，並在手機上選擇「檔案傳輸」
