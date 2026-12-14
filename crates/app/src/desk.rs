@@ -117,12 +117,96 @@ const SCREENS_SETTLE: [Duration; 2] = [Duration::from_millis(500), Duration::fro
 /// it woke; read once at a fixed moment, the icons stayed where the shell had them for a while.
 const SCREENS_LOOK: Duration = Duration::from_secs(1);
 const SCREENS_WAIT_MAX: Duration = Duration::from_secs(20);
+/// How long screens seen before wait for the shell to put their icons back where they were
+/// before another layout it keeps is taken.
+const SCREENS_KEPT_WAIT: Duration = Duration::from_secs(8);
 
 /// How many sets of screens' layouts are kept ([`Desk::layouts_by_screens`]).
 const SCREENS_KEPT: usize = 6;
 
 /// A set of screens, as a layout belongs to it: each screen's place, size and scale.
 type ScreensKey = Vec<((i32, i32, i32, i32), u32)>;
+
+/// After the screens changed (`change`, at `started`) and the window was fitted: the shell is
+/// looked at every second for [`SCREENS_WAIT_MAX`], and its layout taken when it is done.
+/// A monitor coming back has Windows lay the icons out for a while on what screens were left,
+/// then put them back (Windows 10 many seconds later). Screens seen before (`kept`) show their
+/// icons where they were meanwhile: the shell's layout is taken once it has them there too, or
+/// once it has kept another for [`SCREENS_KEPT_WAIT`] (two looks a second apart agree). New
+/// screens take it as soon as two looks agree. A layout the shell changes again within the time
+/// is taken again; none taken at all, it is taken at the end.
+async fn follow_shell(
+    this: &WeakEntity<Desk>,
+    change: u32,
+    kept: Option<DeskLayout>,
+    started: Instant,
+    cx: &mut gpui::AsyncApp,
+) {
+    let mut last: Option<DeskLayout> = None;
+    let mut taken: Option<DeskLayout> = None;
+    loop {
+        cx.background_executor().timer(SCREENS_LOOK).await;
+        let current = this.update(cx, |this, _| this.screens_changes == change);
+        if !matches!(current, Ok(true)) {
+            return;
+        }
+        let waited = started.elapsed();
+        if waited >= SCREENS_WAIT_MAX {
+            if taken.is_none() {
+                let _ = take_shell_layout(this, change, waited, "waited the longest", cx);
+            }
+            return;
+        }
+        let Some(read) = cx
+            .background_executor()
+            .spawn(async { shell_desk::layout() })
+            .await
+        else {
+            last = None;
+            continue;
+        };
+        let settled = last.as_ref() == Some(&read);
+        let back = kept.as_ref().is_some_and(|k| same_places(&read, k));
+        let why = if back {
+            "where they were"
+        } else if settled && (kept.is_none() || waited >= SCREENS_KEPT_WAIT) {
+            "settled"
+        } else {
+            ""
+        };
+        if !why.is_empty() && taken.as_ref() != Some(&read) {
+            if !take_shell_layout(this, change, waited, why, cx) {
+                return;
+            }
+            taken = Some(read.clone());
+        }
+        last = Some(read);
+    }
+}
+
+/// The desktop reads the shell's layout and draws it ([`follow_shell`]); `false` when the screens
+/// changed again meanwhile, or the desktop is gone.
+fn take_shell_layout(
+    this: &WeakEntity<Desk>,
+    change: u32,
+    waited: Duration,
+    why: &str,
+    cx: &mut gpui::AsyncApp,
+) -> bool {
+    this.update(cx, |this, cx| {
+        if this.screens_changes != change {
+            return false;
+        }
+        log::info!(
+            "desktop: the shell's layout taken {:.1} s after the screens changed ({why})",
+            waited.as_secs_f32()
+        );
+        this.hold_layout_until = None;
+        this.reload(cx);
+        true
+    })
+    .unwrap_or(false)
+}
 
 /// The screens there are now, as a [`ScreensKey`].
 fn screens_key() -> ScreensKey {
@@ -869,6 +953,8 @@ struct Desk {
     pictures: Vec<Option<Arc<RenderImage>>>,
     /// Making them.
     making_pictures: Option<gpui::Task<()>>,
+    /// The wallpaper being read after a change (a newer read replaces it).
+    reading_wallpaper: Option<gpui::Task<()>>,
     /// The items' icons by parsing name; missing until read.
     icons: HashMap<String, Arc<RenderImage>>,
     /// The icons' pixels and their files' modified times, for the cache (`desk/cache.rs`).
@@ -956,6 +1042,7 @@ impl Desk {
             picture_sizes: vec![None; wallpaper.screens.len()],
             pictures: Vec::new(),
             making_pictures: None,
+            reading_wallpaper: None,
             landing: None,
             icons,
             icon_px,
@@ -1192,16 +1279,16 @@ impl Desk {
             .iter()
             .any(|c| matches!(c, DeskChange::Wallpaper | DeskChange::Screens))
         {
-            let wallpaper = shell_desk::wallpaper().unwrap_or_default();
-            // Another picture, placing or set of screens: the old pictures don't belong to these
-            // screens; the color shows until the new ones are made.
-            if wallpaper != self.wallpaper {
-                self.pictures.clear();
-            }
-            self.wallpaper = wallpaper;
-            self.picture_sizes = vec![None; self.wallpaper.screens.len()];
-            self.read_picture_sizes(cx);
-            self.make_pictures(cx);
+            // Asked of Explorer off the UI thread: Explorer busy laying the icons out after a
+            // monitor woke kept the desktop (and the taskbars) still for up to 14 s, drawn at the
+            // old screens' size, while the call waited.
+            let read = cx
+                .background_executor()
+                .spawn(async { shell_desk::wallpaper().unwrap_or_default() });
+            self.reading_wallpaper = Some(cx.spawn(async move |this, cx| {
+                let wallpaper = read.await;
+                let _ = this.update(cx, |this, cx| this.take_wallpaper(wallpaper, cx));
+            }));
         }
         if changes
             .iter()
@@ -1212,17 +1299,27 @@ impl Desk {
         cx.notify();
     }
 
+    /// The wallpaper as Windows has it now (`changed`).
+    fn take_wallpaper(&mut self, wallpaper: Wallpaper, cx: &mut Context<Self>) {
+        self.reading_wallpaper = None;
+        // Another picture, placing or set of screens: the old pictures don't belong to these
+        // screens; the color shows until the new ones are made.
+        if wallpaper != self.wallpaper {
+            self.pictures.clear();
+        }
+        self.wallpaper = wallpaper;
+        self.picture_sizes = vec![None; self.wallpaper.screens.len()];
+        self.read_picture_sizes(cx);
+        self.make_pictures(cx);
+        cx.notify();
+    }
+
     /// The screens changed (a monitor slept, woke, came or went; a resolution or scale changed).
     /// The window is fitted outside this update: the move and size Windows tells the window of at
     /// once would find the app busy here and be lost. Now, and again once the shell has sized its
     /// view to the new screens (or work area).
     ///
-    /// The shell's layout is taken only once the shell is done with it. A monitor coming back has
-    /// Windows lay the icons out for a while on what screens were left, then put them back (on
-    /// Windows 10 many seconds later). Screens seen before show their icons where they were at
-    /// once, and the shell is looked at every second until it has them there too; new screens
-    /// take the shell's layout once two looks a second apart agree. At most
-    /// [`SCREENS_WAIT_MAX`] either way.
+    /// The shell's layout is taken only once the shell is done with it ([`follow_shell`]).
     fn screens_changed(&mut self, cx: &mut Context<Self>) {
         let key = screens_key();
         let kept = self.layouts_by_screens.get(&key).cloned();
@@ -1258,40 +1355,7 @@ impl Desk {
                     return;
                 }
             }
-            let mut last: Option<DeskLayout> = None;
-            loop {
-                cx.background_executor().timer(SCREENS_LOOK).await;
-                let current = this.update(cx, |this, _| this.screens_changes == change);
-                if !matches!(current, Ok(true)) {
-                    return;
-                }
-                let read = cx
-                    .background_executor()
-                    .spawn(async { shell_desk::layout() })
-                    .await;
-                let waited = started.elapsed();
-                let done = match (&read, &kept) {
-                    (Some(read), Some(kept)) => same_places(read, kept),
-                    (Some(read), None) => last.as_ref() == Some(read),
-                    (None, _) => false,
-                };
-                if done || waited >= SCREENS_WAIT_MAX {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.screens_changes != change {
-                            return;
-                        }
-                        log::info!(
-                            "desktop: the shell's layout taken {:.1} s after the screens changed{}",
-                            waited.as_secs_f32(),
-                            if done { "" } else { " (waited the longest)" }
-                        );
-                        this.hold_layout_until = None;
-                        this.reload(cx);
-                    });
-                    return;
-                }
-                last = read;
-            }
+            follow_shell(&this, change, kept, started, cx).await;
         })
         .detach();
     }
@@ -1384,7 +1448,10 @@ impl Desk {
         }
         self.layout = layout;
         // Read with the screens settled: where these screens have their icons.
-        if self.hold_layout_until.is_none() {
+        if self
+            .hold_layout_until
+            .is_none_or(|until| Instant::now() >= until)
+        {
             if self.layouts_by_screens.len() >= SCREENS_KEPT
                 && !self.layouts_by_screens.contains_key(&self.screens_key)
             {
