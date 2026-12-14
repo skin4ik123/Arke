@@ -87,11 +87,22 @@ remaining dependencies are permissively licensed (MIT, Apache-2.0, BSD, Zlib and
 unmodified. `cargo deny check licenses` enforces the allowlist in `deny.toml`, and
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists each crate with its license text.
 
-## RAR and compressed tars (no bundled code)
+## libarchive 3.8.11 (BSD-2-Clause), built in; UnRAR, beside
 
-Arke contains no RAR decoder. RAR, `.tar.xz`, `.tar.bz2` and `.tar.zst` are read by the copy of
-libarchive that ships with Windows (`System32\archiveint.dll`, or `System32\tar.exe` on older
-versions), loaded or run at run time as part of the operating system.
+- License: BSD 2-Clause (`third_party/libarchive/COPYING`)
+- Copyright © Tim Kientzle and the libarchive contributors
+- Source: <https://github.com/libarchive/libarchive> (release 3.8.11; what is kept and left out:
+  `third_party/libarchive/PROSTOR.md`)
+
+Prostor builds libarchive into the program (`crates/core/build.rs`) and reads RAR (4 and 5) with
+it in-process. `.tar.xz`, `.tar.bz2` and `.tar.zst` are read by the copy of libarchive that ships
+with Windows (`System32\archiveint.dll`, or `System32\tar.exe` on older versions), loaded or run at
+run time as part of the operating system.
+
+libarchive decrypts no RAR. A RAR with a password is read by RARLAB's free UnRAR, which the
+installer puts beside `prostor.exe` as a program of its own, with its license
+(`unrar-license.txt`; `installer/unrar/`): its source is in no part of Prostor's code, which its
+license can't join, and it lets any package carry the program.
 
 ## Files app (MIT), design reference only
 

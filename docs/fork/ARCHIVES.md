@@ -54,11 +54,14 @@ Deflate), password (AES-256 for both; 7z can hide the names too), split into vol
 3. Change in place: add (paste, drop), delete, rename and move inside, new folder and file;
    zip, 7z, tar and tar.gz (`archive/edit.rs`); several items in one writing of the archive
    (0.1.33). RAR and the xz/bz2/zst tars stay read-only.
-4. Encrypted RAR (and RAR on Windows 10) through a command-line program: an installed 7-Zip or
-   NanaZip (the password on its input), else the UnRAR the installer puts beside `prostor.exe`
-   (0.1.44, built from RARLAB's source by `installer/unrar/build.sh`), else WinRAR's. Nothing has
-   to be installed first. Artur 14.12: «все работало без предустановленных программ»; WinRAR's
-   UnRAR of his version also refused the `-scuo` switch the listing asked for (now none).
+4. RAR in-process by the libarchive built into Prostor (0.1.46, `third_party/libarchive/`,
+   `crates/core/build.rs`), on Windows 10 and 11 alike. An encrypted RAR, which libarchive can't
+   decrypt, through a command-line program: the UnRAR the installer puts beside `prostor.exe`
+   (0.1.44, `installer/unrar/build.sh`; run only when its SHA-256 is the one built with Prostor),
+   then an installed 7-Zip (an old one knows no RAR 5), then WinRAR's; one that can't read the
+   archive hands it to the next. A password outside plain ASCII goes to 7-Zip's input when
+   there is one. Nothing has to be installed first (Artur 14.12: «все работало без
+   предустановленных программ»).
 5. A file compressed on its own (`a.txt.gz`, `.xz`, `.bz2`, `.zst`; `archive/single.rs`) is an
    archive of that one file: it opens as a folder, copies out, and "Extract here" puts the file
    beside it (never in a folder of one file). Several gzip members or zstd frames read as one.

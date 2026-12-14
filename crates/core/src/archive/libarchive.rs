@@ -1,9 +1,12 @@
-//! Windows' own libarchive, `System32\archiveint.dll`, loaded at run time.
+//! libarchive in this process: the one built into Prostor for RAR ([`linked`],
+//! `crates/core/build.rs`, `third_party/libarchive/PROSTOR.md`), on Windows 10 and 11 alike; and
+//! Windows' own, `System32\archiveint.dll` ([`api`], loaded at run time), for the xz / bzip2 /
+//! zstd tars, whose libraries the built-in one leaves out.
 //!
-//! Windows 11 23H2 added it for Explorer's RAR / 7z / tar.xz support, and it exports the normal
-//! libarchive C API by name. Using it in-process instead of `tar.exe` matters for names:
-//! `archive_entry_pathname_w` returns UTF-16, while tar.exe's front end goes through the ANSI code
-//! page (a zh-TW system can't extract Simplified Chinese or Korean names with it).
+//! Windows 11 23H2 added the DLL for Explorer's RAR / 7z / tar.xz support, and it exports the
+//! normal libarchive C API by name. Reading in-process instead of through `tar.exe` matters for
+//! names: `archive_entry_pathname_w` returns UTF-16, while tar.exe's front end goes through the
+//! ANSI code page (a zh-TW system can't extract Simplified Chinese or Korean names with it).
 //!
 //! Only the reading side is used, and entries are written by the shared code in `archive.rs`, so
 //! libarchive never touches the destination. Compression filters are enabled one by one instead
@@ -55,10 +58,27 @@ const BLOCK_SIZE: usize = 64 * 1024;
 /// Declares the functions used, loaded by name from the DLL.
 macro_rules! api {
     ($($field:ident: fn($($arg:ty),*) -> $ret:ty = $symbol:literal;)*) => {
-        /// The libarchive functions Arke uses, resolved from archiveint.dll.
+        /// The libarchive functions Arke uses: the built-in library's, or archiveint.dll's.
         pub(super) struct Api {
             $($field: unsafe extern "C" fn($($arg),*) -> $ret,)*
         }
+
+        /// The same functions in the libarchive built into Prostor (`crates/core/build.rs`).
+        mod built_in {
+            use super::{RawArchive, RawEntry};
+            use std::ffi::{c_char, c_int, c_void};
+            // SAFETY: the signatures are libarchive's public archive.h / archive_entry.h, the
+            // same as the DLL's above; the static library built from third_party/libarchive
+            // defines them all.
+            unsafe extern "C" {
+                $(#[link_name = $symbol] pub(super) fn $field($(_: $arg),*) -> $ret;)*
+            }
+        }
+
+        /// The built-in library's functions.
+        static LINKED: Api = Api {
+            $($field: built_in::$field,)*
+        };
 
         impl Api {
             fn load() -> Option<Self> {
@@ -115,6 +135,12 @@ api! {
     entry_hardlink: fn(*mut RawEntry) -> *const c_char = "archive_entry_hardlink";
     entry_hardlink_w: fn(*mut RawEntry) -> *const u16 = "archive_entry_hardlink_w";
     entry_is_encrypted: fn(*mut RawEntry) -> c_int = "archive_entry_is_encrypted";
+}
+
+/// The libarchive built into Prostor: every RAR (4 and 5) but an encrypted one, which libarchive
+/// can't decrypt. Its xz, bzip2 and zstd filters are left out (no libraries).
+pub(super) fn linked() -> &'static Api {
+    &LINKED
 }
 
 /// The DLL's API, loaded once; `None` before Windows 11 23H2 (or if an export is missing).
@@ -422,6 +448,7 @@ pub(super) fn list(
             break;
         }
         let is_dir = header.kind == EntryType::Dir;
+        listing.encrypted |= header.encrypted;
         let item = ArchiveItem {
             path: display_name(&header.name, decode_legacy),
             size: if is_dir { 0 } else { header.size },

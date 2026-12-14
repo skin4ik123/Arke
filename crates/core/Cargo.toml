@@ -74,3 +74,6 @@ workspace = true
 [features]
 # Exposes FakeFs (and the Office fixtures) for the app's GPUI tests
 test-support = ["arke-formats/test-support"]
+
+[build-dependencies]
+cmake = "0.1"

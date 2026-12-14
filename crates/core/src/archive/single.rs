@@ -114,6 +114,7 @@ pub(super) fn list(kind: ArchiveKind, path: &Path) -> Result<ArchiveListing, Arc
         dirs: 0,
         size,
         complete: true,
+        encrypted: false,
     })
 }
 

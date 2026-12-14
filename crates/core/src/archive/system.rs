@@ -1,11 +1,12 @@
-//! Formats read by Windows' own libarchive: RAR and the xz / bzip2 / zstd tars.
+//! Formats read by libarchive: RAR and the xz / bzip2 / zstd tars.
 //!
-//! Two ways in, best first:
+//! RAR by the libarchive built into Prostor ([`super::libarchive::linked`]), in-process on
+//! Windows 10 and 11 alike. The tars, whose libraries it leaves out, by Windows' own, best first:
 //! 1. `archiveint.dll` (Windows 11 23H2 and later), loaded in-process ([`super::libarchive`]).
 //!    Names come back as UTF-16, so every name survives.
 //! 2. `tar.exe` (Windows 10 1803 and later, Server 2019+; [`super::bsdtar`]). Its front end
 //!    converts names to the ANSI code page: names that don't fit are skipped by `-x` and crash
-//!    re-encoding, and older builds lack RAR5, xz and zstd. Used only when the DLL is missing.
+//!    re-encoding, and older builds lack xz and zstd. Used only when the DLL is missing.
 //!
 //! Either way the entries go through the same checks as zip and tar (safe paths, no overwrite,
 //! links skipped).
@@ -13,15 +14,28 @@
 use super::{ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractSummary};
 use std::path::Path;
 
-/// Whether Windows' libarchive can be loaded in-process (Windows 11 23H2 and later).
-pub(super) fn in_process() -> bool {
+/// Whether `kind` is read by a libarchive in this process: RAR always (the built-in one), the
+/// tars where Windows has its own (Windows 11 23H2 and later).
+pub(super) fn in_process(kind: ArchiveKind) -> bool {
     #[cfg(windows)]
     {
-        super::libarchive::api().is_some()
+        reader(kind).is_some()
     }
     #[cfg(not(windows))]
     {
+        let _ = kind;
         false
+    }
+}
+
+/// The libarchive in this process that reads `kind`: the built-in one for RAR, Windows' own
+/// (when there is one) for the tars.
+#[cfg(windows)]
+fn reader(kind: ArchiveKind) -> Option<&'static super::libarchive::Api> {
+    if kind == ArchiveKind::Rar {
+        Some(super::libarchive::linked())
+    } else {
+        super::libarchive::api()
     }
 }
 
@@ -34,7 +48,7 @@ pub(super) fn list(
 ) -> Result<ArchiveListing, ArchiveError> {
     #[cfg(windows)]
     {
-        if let Some(api) = super::libarchive::api() {
+        if let Some(api) = reader(kind) {
             return super::libarchive::list(api, kind, path, max, decode_legacy);
         }
         if let Some(tar) = super::bsdtar::tar_exe() {
@@ -57,7 +71,7 @@ pub(super) fn extract(
 ) -> Result<ExtractSummary, ArchiveError> {
     #[cfg(windows)]
     {
-        if let Some(api) = super::libarchive::api() {
+        if let Some(api) = reader(kind) {
             return super::libarchive::extract(api, kind, archive, dest, opts);
         }
         if let Some(tar) = super::bsdtar::tar_exe() {
@@ -82,7 +96,7 @@ pub(super) fn extract_picked(
 ) -> Result<ExtractSummary, ArchiveError> {
     #[cfg(windows)]
     {
-        if let Some(api) = super::libarchive::api() {
+        if let Some(api) = reader(kind) {
             return super::libarchive::extract_picked(api, kind, archive, dest, opts, pick);
         }
     }

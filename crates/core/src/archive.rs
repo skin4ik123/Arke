@@ -974,6 +974,8 @@ pub struct ArchiveListing {
     /// Whether the whole archive was read (tar needs a full read for totals; we stop when there are
     /// too many).
     pub complete: bool,
+    /// Some item needs a password to come out (said by libarchive, which decrypts no RAR).
+    pub encrypted: bool,
 }
 
 impl ArchiveListing {

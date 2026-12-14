@@ -35,10 +35,11 @@ pub fn opens_as_folder(kind: ArchiveKind) -> bool {
         | ArchiveKind::Bz2
         | ArchiveKind::Zst => true,
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst => {
-            super::system::in_process()
+            super::system::in_process(kind)
         }
-        // An archiver installed (7-Zip, WinRAR) reads every RAR, passwords included.
-        ArchiveKind::Rar => super::system::in_process() || external::installed().is_some(),
+        // The built-in libarchive reads every RAR but an encrypted one; a program (Prostor's
+        // UnRAR) that one too.
+        ArchiveKind::Rar => super::system::in_process(kind) || external::installed().is_some(),
     }
 }
 
@@ -235,41 +236,12 @@ pub fn contents(
             &mut contents,
             decode_legacy,
         )?,
-        ArchiveKind::Rar if let Some((tool, listed)) = rar_by_tool(path, password)? => {
-            let mut names = Vec::with_capacity(listed.len());
-            for (i, item) in listed.iter().enumerate() {
-                names.push(item.path.clone());
-                let Some(rel) = safe_relative_path(item.path.as_bytes(), decode_legacy) else {
-                    continue;
-                };
-                contents.add(Item {
-                    path: slashed(&rel),
-                    is_dir: item.is_dir,
-                    size: item.size,
-                    packed: None,
-                    modified: external::modified(item, local_to_utc),
-                    encrypted: item.encrypted,
-                    index: Some(i),
-                });
-            }
-            contents.tool = Some((tool.clone(), names));
+        ArchiveKind::Rar => {
+            rar_contents(path, password, &mut contents, decode_legacy, local_to_utc)?;
         }
-        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
+        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst => {
             let listing = super::system::list(kind, path, usize::MAX, decode_legacy)?;
-            for (i, item) in listing.items.into_iter().enumerate() {
-                let Some(rel) = safe_relative_path(item.path.as_bytes(), decode_legacy) else {
-                    continue;
-                };
-                contents.add(Item {
-                    path: slashed(&rel),
-                    is_dir: item.is_dir,
-                    size: item.size,
-                    packed: None,
-                    modified: None,
-                    encrypted: false,
-                    index: Some(i),
-                });
-            }
+            add_listing(&mut contents, listing, decode_legacy);
         }
         ArchiveKind::Gz | ArchiveKind::Xz | ArchiveKind::Bz2 | ArchiveKind::Zst => {
             let packed = fs::metadata(path).map_err(|source| ArchiveError::Open {
@@ -1121,25 +1093,77 @@ fn tar_some(
     Ok(())
 }
 
-/// A RAR listed by one of the programs that read it ([`external::list_with_any`]); `None` to
-/// read it with Windows' own libarchive instead: there is no program, or none read it and
-/// Windows has one (Windows 11). A wrong or missing password is the answer either way.
-fn rar_by_tool(
+/// A RAR's items: read by the libarchive built in when it can, which is every RAR but one whose
+/// files are encrypted (libarchive decrypts none); else by a program ([`external::tools`]:
+/// Prostor's UnRAR first), which also takes `password`. With no program, an encrypted RAR still
+/// shows what it holds.
+fn rar_contents(
     path: &Path,
     password: Option<&str>,
-) -> Result<Option<(&'static external::Tool, Vec<external::Listed>)>, ArchiveError> {
-    match external::list_with_any(path, password) {
-        Err(e)
-            if !matches!(e, ArchiveError::WrongPassword | ArchiveError::Encrypted)
-                && super::system::in_process() =>
-        {
-            log::info!(
-                "archive: {} goes to Windows' own reader: {e}",
-                path.display()
-            );
-            Ok(None)
+    contents: &mut Contents,
+    decode_legacy: &(dyn Fn(&[u8]) -> String + Sync),
+    local_to_utc: &LocalToUtc<'_>,
+) -> Result<(), ArchiveError> {
+    let mut built_in = None;
+    if super::system::in_process(ArchiveKind::Rar) {
+        match super::system::list(ArchiveKind::Rar, path, usize::MAX, decode_legacy) {
+            Ok(listing) if !listing.encrypted => {
+                add_listing(contents, listing, decode_legacy);
+                return Ok(());
+            }
+            Ok(listing) => built_in = Some(listing),
+            Err(e) if external::tools().is_empty() => return Err(e),
+            Err(e) => log::info!("archive: {} goes to a program: {e}", path.display()),
         }
-        other => other,
+    }
+    let Some((tool, listed)) = external::list_with_any(path, password)? else {
+        let Some(listing) = built_in else {
+            return Err(ArchiveError::SystemReaderMissing {
+                format: ArchiveKind::Rar.label(),
+            });
+        };
+        add_listing(contents, listing, decode_legacy);
+        return Ok(());
+    };
+    let mut names = Vec::with_capacity(listed.len());
+    for (i, item) in listed.iter().enumerate() {
+        names.push(item.path.clone());
+        let Some(rel) = safe_relative_path(item.path.as_bytes(), decode_legacy) else {
+            continue;
+        };
+        contents.add(Item {
+            path: slashed(&rel),
+            is_dir: item.is_dir,
+            size: item.size,
+            packed: None,
+            modified: external::modified(item, local_to_utc),
+            encrypted: item.encrypted,
+            index: Some(i),
+        });
+    }
+    contents.tool = Some((tool.clone(), names));
+    Ok(())
+}
+
+/// The items of a libarchive `listing` into `contents`.
+fn add_listing(
+    contents: &mut Contents,
+    listing: super::ArchiveListing,
+    decode_legacy: &(dyn Fn(&[u8]) -> String + Sync),
+) {
+    for (i, item) in listing.items.into_iter().enumerate() {
+        let Some(rel) = safe_relative_path(item.path.as_bytes(), decode_legacy) else {
+            continue;
+        };
+        contents.add(Item {
+            path: slashed(&rel),
+            is_dir: item.is_dir,
+            size: item.size,
+            packed: None,
+            modified: None,
+            encrypted: false,
+            index: Some(i),
+        });
     }
 }
 
