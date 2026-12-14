@@ -979,12 +979,14 @@ impl SettingsPanel {
         }
     }
 
-    /// About, with Report a problem open.
+    /// About, with Report a problem open and scrolled to.
     fn show_report(&mut self, cx: &mut Context<Self>) {
         if let Some(ix) = PAGES.iter().position(|p| p.id == registry::PageId::About) {
             self.show_category(ix, cx);
         }
         self.expanded.insert("report");
+        // The card is the page's last: its buttons (Save, Copy) in view, not the page's head.
+        self.scroll.scroll_to_bottom();
         cx.notify();
     }
 
