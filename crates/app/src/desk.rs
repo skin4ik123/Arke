@@ -1315,9 +1315,10 @@ impl Desk {
     }
 
     /// The screens changed (a monitor slept, woke, came or went; a resolution or scale changed).
-    /// The window is fitted outside this update: the move and size Windows tells the window of at
-    /// once would find the app busy here and be lost. Now, and again once the shell has sized its
-    /// view to the new screens (or work area).
+    /// The window is fitted to the view on a background thread ([`shell_desk::fit_into_view`]):
+    /// outside this update, as the move and size Windows tells the window of at once would find
+    /// the app busy here and be lost, and off the UI thread, as Explorer keeps it waiting. Now,
+    /// and again once the shell has sized its view to the new screens (or work area).
     ///
     /// The shell's layout is taken only once the shell is done with it ([`follow_shell`]).
     fn screens_changed(&mut self, cx: &mut Context<Self>) {
@@ -1345,8 +1346,12 @@ impl Desk {
                 if !pause.is_zero() {
                     cx.background_executor().timer(pause).await;
                 }
+                // Off the UI thread: Explorer, busy after the change, makes it wait
+                // (`fit_into_view`).
                 if let Some(me) = me {
-                    shell_desk::embed(me, view);
+                    cx.background_executor()
+                        .spawn(async move { shell_desk::fit_into_view(me, view) })
+                        .await;
                 }
                 let fitted = this.update(cx, |this, _| {
                     this.origin = shell_desk::client_origin(this.view).unwrap_or(this.origin);

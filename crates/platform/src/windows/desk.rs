@@ -260,6 +260,40 @@ pub fn embed(window: WindowRef, view: WindowRef) -> bool {
     .is_ok()
 }
 
+/// Sizes `window`, already in the desktop view `view` ([`embed`]), to the view again: the screens
+/// changed. Only a move and size, so it can be called from any thread: the calls wait for nothing
+/// of this process's UI thread but its own window's messages, which that thread answers while it
+/// waits for messages, and Explorer, busy laying the icons out after the change, can keep them
+/// waiting for seconds (13 s in the test machine) without the desktop and the taskbars standing
+/// still. A fit that took long is logged. Whether it fitted.
+pub fn fit_into_view(window: WindowRef, view: WindowRef) -> bool {
+    let started = std::time::Instant::now();
+    let Some((width, height)) = client_size(view) else {
+        return false;
+    };
+    // SAFETY: positions this process's own window inside its parent's client area.
+    let fitted = unsafe {
+        SetWindowPos(
+            to_hwnd(window),
+            Some(HWND_TOP),
+            0,
+            0,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        )
+    }
+    .is_ok();
+    let took = started.elapsed();
+    if took > std::time::Duration::from_millis(250) {
+        log::info!(
+            "desktop: fitting the desktop to the view ({width} x {height}) took {} ms",
+            took.as_millis()
+        );
+    }
+    fitted
+}
+
 /// Deletes the desktop's items `paths` as the shell's desktop does on Delete (to the Recycle Bin)
 /// or Shift+Delete (`permanent`): Windows' own confirmation, as the user set it, its progress and
 /// its messages, owned by `owner`. Blocks until done: a background thread's work. Whether it ran
