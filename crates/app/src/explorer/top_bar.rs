@@ -648,6 +648,7 @@ impl Explorer {
             Some(layout) if selecting => self.render_selection_actions(layout, cx),
             _ => self.render_folder_actions(self.compact_bar(), cx),
         };
+        let extract_all = self.render_extract_all(self.compact_bar(), cx);
         let view = self
             .render_view_controls(&fold, window, cx)
             .into_any_element();
@@ -679,6 +680,7 @@ impl Explorer {
             .pl(theme::s_8())
             .pr(theme::s_12())
             .child(up)
+            .children(extract_all)
             .child(
                 div()
                     .relative()

@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sevenz_rust2::{Archive, ArchiveReader, EntryDecision, Password};
 
+use super::external;
 use super::split::Source;
 use super::{
     ArchiveError, ArchiveKind, ExtractOptions, ExtractProgress, ExtractSummary, ZipEntryInfo,
@@ -25,9 +26,11 @@ use super::{
 pub fn opens_as_folder(kind: ArchiveKind) -> bool {
     match kind {
         ArchiveKind::Zip | ArchiveKind::SevenZip | ArchiveKind::Tar | ArchiveKind::TarGz => true,
-        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
+        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst => {
             super::system::in_process()
         }
+        // An archiver installed (7-Zip, WinRAR) reads every RAR, passwords included.
+        ArchiveKind::Rar => super::system::in_process() || external::installed().is_some(),
     }
 }
 
@@ -80,6 +83,8 @@ impl Item {
 #[derive(Clone, Debug, Default)]
 pub struct Contents {
     kind: Option<ArchiveKind>,
+    /// Read by an archiver installed on the PC (RAR): its names for the items, by `index`.
+    tool: Option<(external::Tool, Vec<String>)>,
     items: Vec<Item>,
     /// Each item by its path in lowercase (Windows tells names apart without case).
     by_key: HashMap<String, usize>,
@@ -222,6 +227,26 @@ pub fn contents(
             &mut contents,
             decode_legacy,
         )?,
+        ArchiveKind::Rar if let Some(tool) = external::installed() => {
+            let listed = external::list(tool, path, password)?;
+            let mut names = Vec::with_capacity(listed.len());
+            for (i, item) in listed.iter().enumerate() {
+                names.push(item.path.clone());
+                let Some(rel) = safe_relative_path(item.path.as_bytes(), decode_legacy) else {
+                    continue;
+                };
+                contents.add(Item {
+                    path: slashed(&rel),
+                    is_dir: item.is_dir,
+                    size: item.size,
+                    packed: None,
+                    modified: external::modified(item, local_to_utc),
+                    encrypted: item.encrypted,
+                    index: Some(i),
+                });
+            }
+            contents.tool = Some((tool.clone(), names));
+        }
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
             let listing = super::system::list(kind, path, usize::MAX, decode_legacy)?;
             for (i, item) in listing.items.into_iter().enumerate() {
@@ -375,6 +400,18 @@ pub fn check_password(
     password: &str,
 ) -> Result<(), ArchiveError> {
     crate::fs::debug_assert_not_ui_thread("archive password", path);
+    if let Some((tool, names)) = &contents.tool {
+        // The first protected file starts to come out: the tool says if the password is wrong.
+        let Some(first) = contents
+            .items()
+            .iter()
+            .find(|i| i.encrypted && !i.is_dir)
+            .and_then(|i| names.get(i.index?))
+        else {
+            return Ok(());
+        };
+        return external::stream(tool, path, first, Some(password), &mut io::sink());
+    }
     match contents.kind {
         Some(ArchiveKind::Zip) => {
             let Some(index) = contents
@@ -521,6 +558,10 @@ pub fn stream(
             feed,
             decode_legacy,
         ),
+        ArchiveKind::Rar if let Some((tool, names)) = &contents.tool => {
+            let name = names.get(index).map_or(item, String::as_str);
+            external::stream(tool, path, name, password, out)
+        }
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
             stream_through_folder(&wanted, out, feed)
         }
@@ -829,6 +870,18 @@ pub fn extract_some(
         ArchiveKind::Tar | ArchiveKind::TarGz => {
             tar_some(kind, path, &pass, &mut check, &mut on_bytes, &mut summary)?;
         }
+        ArchiveKind::Rar if let Some((tool, names)) = &contents.tool => {
+            external_some(
+                tool,
+                names,
+                path,
+                contents,
+                wanted,
+                dest,
+                password,
+                &mut summary,
+            )?;
+        }
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
             let pick = |rel: &Path| picked(&slashed(rel), wanted);
             let got = super::system::extract_picked(kind, path, dest, &opts, &pick)?;
@@ -944,6 +997,58 @@ fn sevenz_some(
         return Err(e);
     }
     result.map_err(|e| sevenz::map_error(e, true, given))
+}
+
+/// The items wanted of an archive an installed archiver reads: it writes them with their folders
+/// into a folder of its own inside `dest`, from where each moves under its own name.
+fn external_some(
+    tool: &external::Tool,
+    names: &[String],
+    path: &Path,
+    contents: &Contents,
+    wanted: &[String],
+    dest: &Path,
+    password: Option<&str>,
+    summary: &mut ExtractSummary,
+) -> Result<(), ArchiveError> {
+    let stage = fresh_folder(dest, ".prostor-rar-").map_err(|source| ArchiveError::Create {
+        path: dest.to_path_buf(),
+        source,
+    })?;
+    let result = (|| {
+        let tool_names: Vec<String> = wanted
+            .iter()
+            .map(|w| {
+                contents
+                    .item(w)
+                    .and_then(|i| names.get(i.index?))
+                    .cloned()
+                    .unwrap_or_else(|| trim(w).replace('/', std::path::MAIN_SEPARATOR_STR))
+            })
+            .collect();
+        external::extract(tool, path, &tool_names, &stage, password)?;
+        for w in wanted {
+            let from = stage.join(native(w));
+            let Some(name) = trim(w).rsplit('/').next() else {
+                continue;
+            };
+            let to = dest.join(name);
+            if to.exists() {
+                summary.skipped_existing += 1;
+                continue;
+            }
+            if std::fs::rename(&from, &to).is_ok() {
+                summary.files += contents
+                    .items()
+                    .iter()
+                    .filter(|i| !i.is_dir && picked(&i.path, std::slice::from_ref(w)).is_some())
+                    .count() as u64;
+            }
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    result
 }
 
 /// The tar's items wanted, read through to the last one.

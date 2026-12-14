@@ -30,6 +30,7 @@ pub mod browse;
 mod bsdtar;
 pub mod create;
 pub mod edit;
+pub mod external;
 #[cfg(windows)]
 mod libarchive;
 mod sevenz;

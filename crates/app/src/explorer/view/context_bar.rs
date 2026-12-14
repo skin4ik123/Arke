@@ -208,6 +208,29 @@ impl Explorer {
         self.pane.split || self.measured.bar_width < compact_bar()
     }
 
+    /// Inside an archive opened as a folder: "Extract all", with or without a selection, as
+    /// Windows 11's zip folders have it.
+    pub(in crate::explorer) fn render_extract_all(
+        &self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let archive = self.archive_shown()?;
+        Some(
+            action_button(
+                "extract-all",
+                Icon::Zip,
+                t!("ctx.extract_all"),
+                Tone::Normal,
+                compact,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.extract_archive(archive.clone(), false, None, cx);
+                }),
+            )
+            .into_any_element(),
+        )
+    }
+
     /// With nothing selected, the pane row's end before the view buttons: paste and new folder.
     /// The folder's item count is in the status row under the list (#528).
     pub(in crate::explorer) fn render_folder_actions(
@@ -272,22 +295,6 @@ impl Explorer {
     fn render_folder_buttons(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let (can_paste, can_new) = self.folder_buttons();
         let mut buttons: Vec<AnyElement> = Vec::new();
-        // Inside an archive opened as a folder: "Extract all", as Windows 11's zip folders have.
-        if let Some(archive) = self.archive_shown() {
-            buttons.push(
-                action_button(
-                    "extract-all",
-                    Icon::Zip,
-                    t!("ctx.extract_all"),
-                    Tone::Normal,
-                    compact,
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.extract_archive(archive.clone(), false, None, cx);
-                    }),
-                )
-                .into_any_element(),
-            );
-        }
         for item in &self.display.bar.actions {
             if !self.display.bar.shows(*item) {
                 continue;

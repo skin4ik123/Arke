@@ -12,6 +12,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
+use crate::a11y::A11yExt as _;
 use crate::net_dialog::{field, label};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -203,6 +204,9 @@ impl CompressDialog {
                 let on = value == chosen;
                 div()
                     .id((id, ix))
+                    // A screen reader names it and says which is chosen.
+                    .a11y(gpui::Role::RadioButton, text.clone())
+                    .aria_toggled(crate::a11y::toggled(on))
                     .h(theme::scaled_px(28.))
                     .px(theme::s_8())
                     .flex()
@@ -359,11 +363,11 @@ impl CompressDialog {
             div()
                 .flex()
                 .gap(theme::s_8())
-                .child(div().flex_1().child(Self::row(
+                .child(div().flex_1().min_w_0().child(Self::row(
                     t!("compress.password"),
                     field(&self.password, window, cx),
                 )))
-                .child(div().flex_1().child(Self::row(
+                .child(div().flex_1().min_w_0().child(Self::row(
                     t!("compress.password_again"),
                     field(&self.again, window, cx),
                 )))
@@ -428,14 +432,19 @@ impl Render for CompressDialog {
             .flex()
             .flex_col()
             .gap(theme::s_12())
-            .w(theme::scaled_px(460.))
+            .min_w_0()
             .child(Self::row(
                 t!("compress.name"),
                 div()
                     .flex()
                     .items_center()
                     .gap(theme::s_6())
-                    .child(div().flex_1().child(field(&self.name, window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(field(&self.name, window, cx)),
+                    )
                     .child(
                         div()
                             .text_color(theme::text_muted())
@@ -447,6 +456,7 @@ impl Render for CompressDialog {
             .children(self.protection_rows(window, cx))
             .children(self.split_row(cx));
         Dialog::new("compress", t!("compress.title").into_owned())
+            .width(crate::components::DialogWidth::Form)
             .leaving(self.leaving.then(|| "compress-leave".into()))
             .key_context(CONTEXT)
             .focus_scope(&self.focus)
