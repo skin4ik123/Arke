@@ -497,11 +497,15 @@ pub(super) fn extract_staged(
     const ROOM_EVERY: u32 = 5;
 
     let total = fs::metadata(archive).map_or(0, |m| m.len());
-    let staging = Staging(dest.join(format!(".arke-tar-{}", std::process::id())));
-    fs::create_dir_all(&staging.0).map_err(|source| ArchiveError::Create {
-        path: staging.0.clone(),
-        source,
-    })?;
+    // A folder of its own, made now under a name no other has (`create_dir`, never an existing
+    // one): one made beforehand under the name, or a link put there, could take the files
+    // elsewhere, and its removal after would go there too.
+    let staging = Staging(
+        super::browse::fresh_folder(dest, ".arke-tar-").map_err(|source| ArchiveError::Create {
+            path: dest.to_path_buf(),
+            source,
+        })?,
+    );
     let mut decoder = Decoder::spawn_with(tar, archive, |tar, file| {
         extract_command(tar, file, &staging.0)
     })?;
