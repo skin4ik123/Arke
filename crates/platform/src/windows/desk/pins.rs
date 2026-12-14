@@ -322,6 +322,35 @@ fn name_of(link: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
+/// Whether the shortcut `link` starts a folder and shows the folder's own icon (it names none of
+/// its own): on Windows 10 that is the older folder, which Prostor's desktop draws in Windows
+/// 11's look with the shortcut's arrow. Background thread.
+pub fn plain_folder_shortcut(link: &Path) -> bool {
+    let Ok(_com) = Com::init() else {
+        return false;
+    };
+    // SAFETY: COM is initialized above; ShellLink is Windows' own component.
+    let Ok(shell_link) =
+        (unsafe { CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) })
+    else {
+        return false;
+    };
+    let Ok(file) = shell_link.cast::<IPersistFile>() else {
+        return false;
+    };
+    let path = arke_core::wide(link.as_os_str());
+    // SAFETY: a COM call on the link; `path` is NUL-terminated and outlives it.
+    if unsafe { file.Load(PCWSTR(path.as_ptr()), STGM_READ) }.is_err() {
+        return false;
+    }
+    let mut icon = [0u16; 260];
+    let mut index = 0i32;
+    // SAFETY: a COM call on the loaded link; the buffer and index outlive it.
+    let named =
+        unsafe { shell_link.GetIconLocation(&mut icon, &raw mut index) }.is_ok() && icon[0] != 0;
+    !named && crate::windows::app_id::target_of(&shell_link).is_some_and(|t| t.is_dir())
+}
+
 /// The file or folder the shortcut `link` starts, if it starts one. Background thread.
 pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
     let _com = Com::init().ok()?;

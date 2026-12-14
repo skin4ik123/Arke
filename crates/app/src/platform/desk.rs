@@ -22,7 +22,7 @@ pub(crate) use arke_platform::windows::desk::input::{
 };
 pub(crate) use arke_platform::windows::desk::laid::put_back_laid;
 pub(crate) use arke_platform::windows::desk::pins::{
-    Pin, pin, pin_file, pinnable, pins, pins_stamp, shortcut_target, unpin,
+    Pin, pin, pin_file, pinnable, pins, pins_stamp, plain_folder_shortcut, shortcut_target, unpin,
 };
 pub(crate) use arke_platform::windows::desk::previews::{Preview, fit as fit_preview};
 pub(crate) use arke_platform::windows::desk::screens::{

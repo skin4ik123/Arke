@@ -854,13 +854,16 @@ impl Explorer {
 
     // ───────────────────────── Rendering ─────────────────────────
 
-    /// The folder's breadcrumbs, a renamed drive or network place under its name.
+    /// The folder's breadcrumbs, a renamed drive or network place under its name, a phone under
+    /// its own (not the device's key, `pixel-11-pro-xl-a90323`), as its tab is.
     fn display_crumbs(&self) -> Vec<(String, PathBuf)> {
         let mut crumbs = self
             .display_path()
             .map_or_default(arke_core::path::breadcrumbs);
         for (label, path) in &mut crumbs {
-            if let Some(name) = crate::place_names::shown_name(&self.display.place_names, path) {
+            if let Some(name) = crate::place_names::shown_name(&self.display.place_names, path)
+                .or_else(|| crate::remote_shell::phone_name(path))
+            {
                 *label = name;
             }
         }

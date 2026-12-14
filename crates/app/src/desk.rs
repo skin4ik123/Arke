@@ -402,6 +402,26 @@ fn own_types(layout: &DeskLayout) -> HashSet<String> {
         .collect()
 }
 
+/// On Windows 10, `layout`'s shortcuts to folders that show the folder's own icon (the older
+/// look): drawn as Prostor's folder with the shortcut's arrow. Reads each one: a background
+/// thread's work.
+fn folder_links(layout: &DeskLayout) -> HashSet<String> {
+    if !shell_desk::windows_10() {
+        return HashSet::new();
+    }
+    layout
+        .items
+        .iter()
+        .filter(|item| {
+            Path::new(&item.parsing)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        })
+        .filter(|item| shell_desk::plain_folder_shortcut(Path::new(&item.parsing)))
+        .map(|item| item.parsing.clone())
+        .collect()
+}
+
 /// The kind Prostor draws `item` as instead of Windows' icon ([`own_types`]); not a picture, a
 /// video or a PDF, which show their own picture.
 fn own_kind(
@@ -1009,6 +1029,8 @@ struct Desk {
     /// Extensions of the desktop's files whose icon is Windows' own, drawn in Prostor's (Windows
     /// 11's) look on Windows 10 ([`own_types`]); read with the layout.
     own_types: HashSet<String>,
+    /// Shortcuts drawn as Prostor's folder with the shortcut's arrow ([`folder_links`]).
+    folder_links: HashSet<String>,
 }
 
 impl Desk {
@@ -1086,6 +1108,7 @@ impl Desk {
             keeper: me.and_then(|me| shell_desk::keep_keyboard(me, view)),
             keys_seen: 0,
             own_types: HashSet::new(),
+            folder_links: HashSet::new(),
         };
         this.reload(cx);
         Self::follow_taskbar_edge(cx);
@@ -1396,7 +1419,7 @@ impl Desk {
             let layout = shell_desk::layout()?;
             let view = shell_desk::view_state();
             let stamps = cache::stamps(&shell_desk::desktop_folders());
-            let own = own_types(&layout);
+            let own = (own_types(&layout), folder_links(&layout));
             Some((layout, view, stamps, own))
         });
         // A newer read replaces one still under way (a copy of many files is one read).
@@ -1418,7 +1441,7 @@ impl Desk {
             };
             let _ = this.update(cx, |this, cx| {
                 this.failed_reads = 0;
-                this.own_types = own;
+                (this.own_types, this.folder_links) = own;
                 this.take_layout(layout, view, stamps, cx);
             });
         }));
@@ -1932,7 +1955,11 @@ impl Desk {
                     whole_name: selected && on_cursor && focused,
                     fading: self.hover_fade(&item.parsing),
                     bin_full: self.shown.bin_full,
-                    own_kind: own_kind(item, &self.own_types),
+                    own_kind: if self.folder_links.contains(&item.parsing) {
+                        Some((arke_core::filetype::FileKind::Folder, true))
+                    } else {
+                        own_kind(item, &self.own_types).map(|kind| (kind, false))
+                    },
                     rename: self.rename_box(&item.parsing).map(|input| {
                         let typed = input.read(cx).text().to_owned();
                         let width = rename::text_width(window, &typed);

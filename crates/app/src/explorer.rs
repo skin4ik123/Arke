@@ -34,6 +34,7 @@ mod confirm;
 mod conflict_dialog;
 mod conflicts;
 mod details;
+pub(crate) use details::with_link_badge;
 mod dimensions;
 mod dnd;
 // The shared drop policy: every place that takes drops asks it (through `dnd.rs`).

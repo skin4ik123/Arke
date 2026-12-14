@@ -59,6 +59,9 @@ pub(super) fn press_selection(
     None
 }
 
+/// The biggest archive inside another (or on a server) copied out to be opened as a folder.
+const INNER_ARCHIVE_MAX: u64 = 2 << 30;
+
 impl Explorer {
     pub(super) fn entry_count(&self) -> usize {
         self.model.as_ref().map_or(0, |m| m.entries.len())
@@ -703,6 +706,33 @@ impl Explorer {
         // An archive opens as a folder, as Windows 11 opens zips (`docs/fork/ARCHIVES.md`).
         if let Some(folder) = arke_core::archive::browse::folder_of(&path) {
             let _ = self.events_tx.send(AppEvent::OpenFolder(folder));
+            return;
+        }
+        // An archive in an archive (or on a server, a phone): a copy in the cache opens as a
+        // folder, as the archive around it did, not in the program Windows has for it.
+        if let Some(url) = arke_core::remote::RemoteUrl::from_path(&path)
+            && path
+                .file_name()
+                .and_then(|n| arke_core::archive::archive_kind(&n.to_string_lossy()))
+                .is_some_and(arke_core::archive::browse::opens_as_folder)
+        {
+            let remotes = Arc::clone(&self.services.remotes);
+            let tx = self.events_tx.clone();
+            spawn_thread("open-inner-archive", move || {
+                let opened = remotes
+                    .fetch(&url, INNER_ARCHIVE_MAX)
+                    .map(|local| arke_core::archive::browse::folder_of(&local));
+                match opened {
+                    Ok(Some(folder)) => {
+                        let _ = tx.send(AppEvent::OpenFolder(folder));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        let error = crate::shell::ShellError::Remote(e);
+                        let _ = tx.send(AppEvent::OpenFailed { path, error });
+                    }
+                }
+            });
             return;
         }
         // A picture in an archive (or on a server, a phone): a copy in the cache opens in the
