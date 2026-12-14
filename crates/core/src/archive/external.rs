@@ -320,6 +320,20 @@ fn run(
     }
 }
 
+/// The program to give `password` to: an installed 7-Zip instead of UnRAR when UnRAR could take
+/// it only on its command line ([`unrar_reads`]); `tool` otherwise. Both name a RAR's items the
+/// same way (as stored), so a listing of one serves the other.
+fn for_password<'a>(tool: &'a Tool, password: Option<&str>) -> &'a Tool {
+    if matches!(tool, Tool::UnRar(_)) && password.is_some_and(|p| !unrar_reads(p)) {
+        tools()
+            .iter()
+            .find(|t| matches!(t, Tool::SevenZip(_)))
+            .unwrap_or(tool)
+    } else {
+        tool
+    }
+}
+
 /// Whether UnRAR reads `password` from its input as it is: printable ASCII (it reads in the ANSI
 /// code page, the same for these in every one), no line break.
 fn unrar_reads(password: &str) -> bool {
@@ -332,6 +346,7 @@ pub fn list(
     archive: &Path,
     password: Option<&str>,
 ) -> Result<Vec<Listed>, ArchiveError> {
+    let tool = for_password(tool, password);
     let name = archive.as_os_str();
     let out = match tool {
         Tool::SevenZip(_) => run(
@@ -482,6 +497,7 @@ pub fn extract(
     dest: &Path,
     password: Option<&str>,
 ) -> Result<(), ArchiveError> {
+    let tool = for_password(tool, password);
     let mut output = std::ffi::OsString::from(match tool {
         Tool::SevenZip(_) => "-o",
         Tool::UnRar(_) => "",
