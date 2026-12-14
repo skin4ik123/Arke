@@ -47,9 +47,29 @@ pub fn drive_locked(root: &Path) -> bool {
 }
 
 /// Opens Windows' own window to unlock the drive at `root` (the password, a smart card or the
-/// recovery key), as File Explorer's "Unlock Drive..." does. Returns once it is asked for; the
-/// drive is open when [`drive_locked`] says so no longer.
+/// recovery key), as File Explorer's "Unlock Drive..." does: the program that runs
+/// (`bdeunlock.exe`, from System32), else the drive's `unlock-bde` verb. Returns once it is
+/// started; the drive is open when [`drive_locked`] says so no longer.
 pub fn unlock(root: &Path) -> std::io::Result<()> {
+    // The verb alone opened nothing on a PC with a locked stick (14.12.2026): its program, as
+    // `HKCR\Drive\shell\unlock-bde\command` names it, is started first.
+    if let Some(program) = super::desk::apps::system_folder()
+        .map(|dir| dir.join("bdeunlock.exe"))
+        .filter(|program| program.is_file())
+    {
+        match std::process::Command::new(&program).arg(root).spawn() {
+            Ok(_) => {
+                log::info!("unlock {}: Windows' window started", root.display());
+                return Ok(());
+            }
+            Err(e) => log::warn!(
+                "unlock {}: {} not started: {e}",
+                root.display(),
+                program.display()
+            ),
+        }
+    }
+    log::info!("unlock {}: the drive's unlock-bde verb", root.display());
     let Ok(_com) = super::fileops::Com::init() else {
         return Err(std::io::Error::other("COM"));
     };

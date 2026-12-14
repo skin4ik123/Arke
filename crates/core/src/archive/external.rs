@@ -259,16 +259,40 @@ pub fn list(
         )?,
         Tool::UnRar(_) => run(
             tool,
-            &["lta".as_ref(), "-scuo".as_ref(), "--".as_ref(), name],
+            &["lta".as_ref(), "--".as_ref(), name],
             password,
             archive,
         )?,
     };
-    let text = String::from_utf8_lossy(&out);
     Ok(match tool {
-        Tool::SevenZip(_) => parse_7z(&text),
-        Tool::UnRar(_) => parse_unrar(&text),
+        Tool::SevenZip(_) => parse_7z(&String::from_utf8_lossy(&out)),
+        Tool::UnRar(_) => parse_unrar(&unrar_text(&out)),
     })
+}
+
+/// UnRAR's listing as text, in whatever its version writes: UTF-16 (low byte first, with its
+/// mark or without), else UTF-8. Never asked for with `-sc`, which its versions spell
+/// differently: `-scuo` was an unknown option to one, and no RAR opened (14.12.2026).
+fn unrar_text(bytes: &[u8]) -> String {
+    let utf16 = |bytes: &[u8]| {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16(rest);
+    }
+    // Text in UTF-16 has a zero in most second bytes (Latin letters, digits, the keys).
+    let seconds = bytes.len() / 2;
+    let zeros = bytes.iter().skip(1).step_by(2).filter(|&&b| b == 0).count();
+    if seconds > 0 && zeros * 2 > seconds {
+        return utf16(bytes);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// 7-Zip's technical listing: blocks of `Key = value`, one per item.
@@ -504,6 +528,22 @@ mod tests {
         assert!(matches!(hidden, Err(ArchiveError::Encrypted)), "{hidden:?}");
         let listed = list(&tool, &seven, Some("secret")).unwrap();
         assert!(listed.iter().any(|i| i.path == "a.txt"), "{listed:?}");
+    }
+
+    /// UnRAR's listing is read in the encoding its version wrote it in, no switch asked.
+    #[test]
+    fn unrar_listings_are_read_in_utf16_or_utf8() {
+        let text = "        Name: Отчёт\\b.txt\n        Type: File\n";
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let marked: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(utf16.iter().copied())
+            .collect();
+        for bytes in [utf16.as_slice(), marked.as_slice(), text.as_bytes()] {
+            let read = parse_unrar(&unrar_text(bytes));
+            assert_eq!(read.len(), 1);
+            assert_eq!(read[0].path, "Отчёт\\b.txt");
+        }
     }
 
     #[test]

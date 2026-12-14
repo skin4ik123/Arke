@@ -259,7 +259,7 @@ pub fn power(power: Power) -> bool {
 
 /// Windows' System32 folder, from Windows itself (not from the environment, which a program
 /// that started this one could have set).
-fn system_folder() -> Option<std::path::PathBuf> {
+pub(crate) fn system_folder() -> Option<std::path::PathBuf> {
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut buffer = [0u16; 260];
     // SAFETY: `buffer` is writable for its length; the length written comes back.
