@@ -178,8 +178,11 @@ pub(super) fn start(cx: &mut App) -> Shared {
                         overview::toggle(&shared, cx);
                     }
                 }
-                StartKey::Switch { back } => {
+                StartKey::Switch { back, first } => {
                     if let Some(shared) = for_keys.upgrade() {
+                        if first {
+                            overview::switch_cancel(&shared, cx);
+                        }
                         overview::switch(&shared, back, cx);
                     }
                 }

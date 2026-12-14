@@ -34,8 +34,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, FindWindowExW, GetMessageW,
@@ -316,6 +316,9 @@ pub enum StartKey {
     Switch {
         /// Alt+Shift+Tab: a step back.
         back: bool,
+        /// The first Tab of this press of Alt: a switcher left from before (its Alt's up lost)
+        /// is over.
+        first: bool,
     },
     /// Alt came up: the window chosen comes forward.
     SwitchEnd,
@@ -406,6 +409,12 @@ fn run(launches: flume::Sender<StartKey>) -> windows::core::Result<()> {
     Ok(())
 }
 
+/// Whether an Alt key is down now, as Windows has it.
+fn alt_is_down() -> bool {
+    // SAFETY: plain Win32 call with a virtual key code.
+    unsafe { GetAsyncKeyState(0x12) < 0 }
+}
+
 /// The launcher (or the overview) is asked for.
 fn launch(what: StartKey) {
     let sink = SINK.with(Cell::take);
@@ -442,7 +451,17 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                 });
             }
         } else if down || up {
-            let (keys, verdict) = decide(KEYS.with(Cell::get), info.vkCode, down, info.time);
+            let mut known = KEYS.with(Cell::get);
+            // An Alt whose key-up never came (the secure desktop took it, the hook was being put
+            // back): a Tab with no Alt down is typed, whatever the hook last heard.
+            if info.vkCode == VK_TAB && known.alt && !alt_is_down() {
+                known = Keys {
+                    alt: false,
+                    switching: false,
+                    ..known
+                };
+            }
+            let (keys, verdict) = decide(known, info.vkCode, down, info.time);
             KEYS.with(|k| k.set(keys));
             if let Verdict::Launch(vk) = verdict {
                 let thread = THREAD.with(Cell::get);
@@ -473,7 +492,7 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                             PostThreadMessageW(thread, WM_MASK_ONLY, WPARAM(0), LPARAM(0))
                         };
                     }
-                    launch(StartKey::Switch { back });
+                    launch(StartKey::Switch { back, first });
                     return LRESULT(1);
                 }
                 Verdict::SwitchEnd => launch(StartKey::SwitchEnd),
