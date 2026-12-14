@@ -1791,16 +1791,20 @@ impl Render for HomePage {
             .map(|(ix, (p, space))| {
                 let id = ("home-drive", ix);
                 let path = p.path.clone();
+                // Locked by BitLocker: its lock, and what opening it does.
+                let locked = crate::shell::drive_shown_locked(&p.path);
                 let card = Self::place_card(
                     id,
                     self.card_picked(id),
                     if matches!(p.kind, PlaceKind::Phone) {
                         Icon::Phone
+                    } else if locked {
+                        Icon::Lock
                     } else {
                         Icon::Drive
                     },
                     CardName::Text(p.label.clone()),
-                    None,
+                    locked.then(|| t!("home.drive_locked").into_owned()),
                     space,
                     HomeEvent::OpenFolder(p.path.clone()),
                     cx,

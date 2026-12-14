@@ -363,6 +363,8 @@ pub(crate) enum ErrorAction {
     /// Open this archive with the app Windows has for it: Arke can't read how it is compressed
     /// (#341).
     OpenDefault(PathBuf),
+    /// Unlock the drive BitLocker keeps locked (Windows' own window), then open this location.
+    Unlock(PathBuf),
 }
 
 #[derive(Clone)]

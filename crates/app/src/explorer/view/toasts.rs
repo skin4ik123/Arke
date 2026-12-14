@@ -402,6 +402,7 @@ impl Explorer {
                     ErrorAction::Login(path) if is_archive(path) => t!("toast.archive_password"),
                     ErrorAction::Login(_) => t!("toast.login"),
                     ErrorAction::OpenDefault(_) => t!("toast.open_default"),
+                    ErrorAction::Unlock(_) => t!("toast.unlock"),
                 };
                 let listener: Listener =
                     Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {

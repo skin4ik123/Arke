@@ -455,6 +455,35 @@ impl Explorer {
         }
     }
 
+    /// A folder that couldn't be listed on a drive BitLocker keeps locked: says so, and offers to
+    /// unlock it (`ErrorAction::Unlock`). Asked off the UI thread.
+    fn offer_unlock(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(root) = super::navigation::drive_root(&path) else {
+            return;
+        };
+        let shell = Arc::clone(&self.services.shell);
+        cx.spawn(async move |this, cx| {
+            let asked = root.clone();
+            let locked = cx
+                .background_executor()
+                .spawn(async move { shell.drive_locked(&asked) })
+                .await;
+            if !locked {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                let text = t!("error.drive_locked", name = root.display().to_string()).into_owned();
+                match this.failed.as_mut().filter(|f| f.path == path) {
+                    Some(failed) => failed.reason = text,
+                    None => this.error = Some(text),
+                }
+                this.error_action = Some(ErrorAction::Unlock(path));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The folder asked for can't be listed: stay put and say why (or show the error page).
     fn list_failed(
         &mut self,
@@ -500,6 +529,9 @@ impl Explorer {
             && arke_core::remote::RemoteUrl::from_path(&path).is_some_and(|u| u.scheme.is_archive())
         {
             cx.emit(ExplorerEvent::NetLogin(path.clone()));
+        }
+        if kind == FailKind::Other {
+            self.offer_unlock(path.clone(), cx);
         }
         let offline = kind == FailKind::Offline;
         if offline && let Some(failed) = self.failed.as_mut() {

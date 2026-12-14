@@ -5,6 +5,7 @@
 pub mod app_id;
 pub(crate) mod bin_evict;
 pub(crate) mod bin_usage;
+pub mod bitlocker;
 pub mod cloud;
 pub mod desk;
 pub mod devnotify;

@@ -789,6 +789,7 @@ impl Shell for WinShell {
         let mask = listed_drives();
         // Removable drives left out for having no disk, logged when that set changes.
         let mut hidden = 0u32;
+        let mut locked: Vec<PathBuf> = Vec::new();
         // Drives slow to give their label and space, logged when that set changes (#1409).
         let (mut slow, mut slow_mask) = (Vec::new(), 0u32);
         for i in 0..26u8 {
@@ -811,7 +812,21 @@ impl Shell for WinShell {
                 .then(|| media_space(&root_w))
                 .flatten();
             if drive_type == DRIVE_REMOVABLE && !floppy && removable_space.is_none() {
-                hidden |= 1 << i;
+                // A flash drive BitLocker keeps locked answers as an empty slot does: listed, with
+                // its lock (opening it offers to unlock it).
+                if arke_platform::windows::bitlocker::drive_locked(Path::new(&root)) {
+                    locked.push(PathBuf::from(&root));
+                    places.push(Place {
+                        label: format!("{} ({letter}:)", t!("drive.removable")),
+                        path: PathBuf::from(&root),
+                        kind: PlaceKind::Drive {
+                            remote: false,
+                            space: None,
+                        },
+                    });
+                } else {
+                    hidden |= 1 << i;
+                }
                 continue;
             }
             // Labels for fixed drives, and for removable ones that just answered with their media
@@ -842,6 +857,14 @@ impl Shell for WinShell {
                 SpaceRead::Skip => None,
             }
             .or(removable_space);
+            // No space read from a local drive: BitLocker may keep it locked (This PC draws its
+            // lock and Opening it offers to unlock it).
+            if space.is_none()
+                && matches!(drive_type, DRIVE_FIXED | DRIVE_REMOVABLE)
+                && arke_platform::windows::bitlocker::drive_locked(Path::new(&root))
+            {
+                locked.push(PathBuf::from(&root));
+            }
             let took = started.elapsed();
             if took >= SLOW_DRIVE {
                 slow.push((letter, took));
@@ -853,6 +876,7 @@ impl Shell for WinShell {
                 kind: PlaceKind::Drive { remote, space },
             });
         }
+        crate::shell::set_locked_drives(locked);
         log_hidden_drives(hidden);
         log_slow_drives(slow_mask, &slow);
         places.extend(network_shortcuts());
@@ -1694,6 +1718,14 @@ impl Shell for WinShell {
 
     fn can_print(&self, path: &Path) -> bool {
         has_print_verb(path)
+    }
+
+    fn drive_locked(&self, root: &Path) -> bool {
+        arke_platform::windows::bitlocker::drive_locked(root)
+    }
+
+    fn unlock_drive(&self, root: &Path) -> Result<(), ShellError> {
+        arke_platform::windows::bitlocker::unlock(root).map_err(ShellError::Io)
     }
 
     fn print(&self, path: &Path) -> Result<(), ShellError> {

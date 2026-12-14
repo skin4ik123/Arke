@@ -613,6 +613,17 @@ home.reveal:
   ru: "Показать в папке"
   fr: "Afficher dans le dossier"
   ko: "폴더에서 표시"
+home.drive_locked:
+  en: "Locked by BitLocker: open to unlock"
+  zh-TW: "已由 BitLocker 鎖定：開啟以解除鎖定"
+  zh-CN: "已被 BitLocker 锁定：打开以解锁"
+  de: "Mit BitLocker gesperrt: zum Entsperren öffnen"
+  es: "Bloqueada por BitLocker: ábrala para desbloquearla"
+  pt-BR: "Bloqueada pelo BitLocker: abra para desbloquear"
+  ja: "BitLocker でロック中: 開いてロックを解除"
+  ru: "Заблокирован BitLocker: откройте, чтобы разблокировать"
+  fr: "Verrouillé par BitLocker : ouvrez pour déverrouiller"
+  ko: "BitLocker로 잠김: 열어서 잠금 해제"
 home.space:
   en: "%{free} free of %{total}"
   zh-TW: 剩餘 %{free}，共 %{total}

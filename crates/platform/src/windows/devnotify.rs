@@ -567,13 +567,95 @@ fn run(events: flume::Sender<DriveEvent>) -> windows::core::Result<()> {
     if id == 0 {
         log::info!("folder renames: no shell notices");
     }
+    // The drives looked at every few seconds as well: a drive BitLocker unlocks, a card put in a
+    // reader, a share mapped to a letter tell no device notice, and This PC would list them only
+    // the next time Prostor starts.
+    // SAFETY: only this thread's error mode: no "insert a disk" prompt for an empty slot.
+    let _ = unsafe {
+        windows::Win32::System::Diagnostics::Debug::SetThreadErrorMode(
+            windows::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS,
+            None,
+        )
+    };
+    let mut seen = drives_now();
+    // SAFETY: a thread timer (no window); WM_TIMER arrives in the loop below.
+    let timer =
+        unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, DRIVES_LOOK_MS, None) };
     let mut msg = MSG::default();
     // SAFETY: standard message loop for this thread's window.
     while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.as_bool() {
+        if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && msg.wParam.0 == timer
+        {
+            look_at_drives(&mut seen);
+            continue;
+        }
         // SAFETY: msg was filled in by GetMessageW.
         unsafe { DispatchMessageW(&raw const msg) };
     }
     Ok(())
+}
+
+/// The drives as [`drives_now`] sees them, against `seen`: when they changed, the windows read
+/// their drives again, and a drive that answers now (unlocked) gets its removal notices too.
+fn look_at_drives(seen: &mut (u32, u32)) {
+    let now = drives_now();
+    if now == *seen {
+        return;
+    }
+    log::info!(
+        "drives: {:#x}/{:#x} -> {:#x}/{:#x}",
+        seen.0,
+        seen.1,
+        now.0,
+        now.1
+    );
+    let answering = now.1 & !seen.1;
+    *seen = now;
+    WATCHER.with(|cell| {
+        let Ok(mut watcher) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(watcher) = watcher.as_mut() else {
+            return;
+        };
+        for letter in letters(answering) {
+            watcher.watch(letter);
+        }
+        let _ = watcher.events.send(DriveEvent::Changed);
+    });
+}
+
+/// How often the drives are looked at ([`drives_now`]).
+const DRIVES_LOOK_MS: u32 = 2000;
+
+/// The drives at a glance: which letters there are, and which of the local ones answer (their
+/// medium in, unlocked). A drive that answers costs a cached read; an empty slot or a locked
+/// volume answers at once; network drives and floppies (A:, B:, which would spin) aren't asked.
+fn drives_now() -> (u32, u32) {
+    use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+    use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
+    // SAFETY: only reads which drive letters exist.
+    let mask = unsafe { GetLogicalDrives() };
+    let mut answer = 0u32;
+    for bit in 2u8..26 {
+        if mask & (1 << bit) == 0 {
+            continue;
+        }
+        let path = arke_core::wide(format!("{}:\\", char::from(b'A' + bit)));
+        // SAFETY: `path` is NUL-terminated and outlives the calls; nothing else is written.
+        let kind = unsafe { GetDriveTypeW(PCWSTR(path.as_ptr())) };
+        if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE {
+            continue;
+        }
+        // SAFETY: as above; every out parameter is left out.
+        let answers =
+            unsafe { GetVolumeInformationW(PCWSTR(path.as_ptr()), None, None, None, None, None) }
+                .is_ok();
+        if answers {
+            answer |= 1 << bit;
+        }
+    }
+    (mask, answer)
 }
 
 #[cfg(test)]

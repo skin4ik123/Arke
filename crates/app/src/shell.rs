@@ -127,6 +127,20 @@ pub(crate) fn eject_error_text(error: &EjectError) -> String {
     }
 }
 
+/// The local drives BitLocker keeps locked, as the places were last read.
+static LOCKED_DRIVES: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// Notes the drives found locked when the places were read (`Shell::load_places`).
+pub(crate) fn set_locked_drives(roots: Vec<PathBuf>) {
+    *LOCKED_DRIVES.lock() = roots;
+}
+
+/// Whether the drive at `root` was locked by BitLocker when the places were last read: This PC
+/// draws its lock.
+pub(crate) fn drive_shown_locked(root: &Path) -> bool {
+    LOCKED_DRIVES.lock().iter().any(|r| r == root)
+}
+
 /// Errors from [`Shell`] and its platform implementations (`win*.rs`). Display is the localized,
 /// user-facing text; callers put it in notices and banners as is.
 #[derive(Debug, thiserror::Error)]
@@ -1397,6 +1411,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// thread.
     fn print(&self, path: &Path) -> Result<(), ShellError> {
         let _ = path;
+        Err(ShellError::Unsupported)
+    }
+    /// Whether BitLocker keeps the drive at `root` (`E:\`) locked: it lists nothing until it is
+    /// unlocked ([`Self::unlock_drive`]). Background thread.
+    fn drive_locked(&self, root: &Path) -> bool {
+        let _ = root;
+        false
+    }
+    /// Opens Windows' own window to unlock the drive at `root` (password, smart card or recovery
+    /// key), as File Explorer's "Unlock Drive..." does. Background thread.
+    fn unlock_drive(&self, root: &Path) -> Result<(), ShellError> {
+        let _ = root;
         Err(ShellError::Unsupported)
     }
     /// Whether the drive at `root` is a flash drive, a memory card or a USB disk (not a floppy, not

@@ -1136,6 +1136,7 @@ impl Explorer {
         );
         let has_parent = arke_core::path::parent(&failed.path).is_some();
         let login = matches!(self.error_action, Some(ErrorAction::Login(_)));
+        let unlock = matches!(self.error_action, Some(ErrorAction::Unlock(_)));
         div()
             .flex_1()
             .flex()
@@ -1192,6 +1193,8 @@ impl Explorer {
                         Some(&self.failed_keys[0]),
                         if login {
                             t!("toast.login")
+                        } else if unlock {
+                            t!("toast.unlock")
                         } else {
                             t!("toast.retry")
                         },

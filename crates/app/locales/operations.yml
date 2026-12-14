@@ -2011,6 +2011,28 @@ eject.not_drive:
   ru: "извлекать можно только диски"
   fr: "seuls les lecteurs peuvent être éjectés"
   ko: "드라이브만 꺼낼 수 있습니다"
+toast.unlock:
+  en: "Unlock…"
+  zh-TW: "解除鎖定…"
+  zh-CN: "解锁…"
+  de: "Entsperren…"
+  es: "Desbloquear…"
+  pt-BR: "Desbloquear…"
+  ja: "ロック解除…"
+  ru: "Разблокировать…"
+  fr: "Déverrouiller…"
+  ko: "잠금 해제…"
+error.drive_locked:
+  en: "Drive %{name} is encrypted with BitLocker and locked. Unlock it with its password or recovery key to see what is on it."
+  zh-TW: "磁碟機 %{name} 已用 BitLocker 加密並鎖定。請用密碼或修復金鑰解除鎖定以查看其內容。"
+  zh-CN: "驱动器 %{name} 已用 BitLocker 加密并锁定。请用密码或恢复密钥解锁以查看其内容。"
+  de: "Laufwerk %{name} ist mit BitLocker verschlüsselt und gesperrt. Entsperren Sie es mit dem Kennwort oder Wiederherstellungsschlüssel, um den Inhalt zu sehen."
+  es: "La unidad %{name} está cifrada con BitLocker y bloqueada. Desbloquéela con su contraseña o clave de recuperación para ver su contenido."
+  pt-BR: "A unidade %{name} está criptografada com o BitLocker e bloqueada. Desbloqueie-a com a senha ou a chave de recuperação para ver o conteúdo."
+  ja: "ドライブ %{name} は BitLocker で暗号化され、ロックされています。内容を見るには、パスワードまたは回復キーでロックを解除してください。"
+  ru: "Диск %{name} зашифрован BitLocker и заблокирован. Разблокируйте его паролем или ключом восстановления, чтобы увидеть, что на нём."
+  fr: "Le lecteur %{name} est chiffré avec BitLocker et verrouillé. Déverrouillez-le avec son mot de passe ou sa clé de récupération pour voir son contenu."
+  ko: "%{name} 드라이브가 BitLocker로 암호화되어 잠겨 있습니다. 내용을 보려면 암호나 복구 키로 잠금을 해제하세요."
 toast.retry:
   en: Retry
   zh-TW: 重試

@@ -22,6 +22,24 @@ const LOADING_DELAY: Duration = Duration::from_millis(150);
 /// in a new tab anyway.
 const LOCKED_PROBE_WAIT: Duration = Duration::from_millis(500);
 
+/// How often, and how many times, a drive being unlocked is looked at: every second for five
+/// minutes.
+const UNLOCK_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
+const UNLOCK_LOOKS: u32 = 300;
+
+/// The root of the local drive `path` is on (`E:\`); `None` for a network or remote path.
+pub(crate) fn drive_root(path: &Path) -> Option<PathBuf> {
+    match path.components().next()? {
+        std::path::Component::Prefix(prefix) => match prefix.kind() {
+            std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => {
+                Some(PathBuf::from(format!("{}:\\", char::from(letter))))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Explorer {
     /// Path to show right now: the target while navigating, so feedback is immediate.
     pub(crate) fn display_path(&self) -> Option<&Path> {
@@ -325,6 +343,7 @@ impl Explorer {
             ErrorAction::Retry(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_in_default_app(path),
+            ErrorAction::Unlock(path) => self.unlock_and_open(path, cx),
             ErrorAction::Login(path) => {
                 // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
                 // on success. The message and button stay as they are, to be used again after a
@@ -338,6 +357,41 @@ impl Explorer {
             }
         }
         cx.notify();
+    }
+
+    /// Windows' window to unlock the BitLocker drive `path` is on, then, once the drive is open
+    /// (looked at every second, for a few minutes: the password may take a while), `path` again.
+    fn unlock_and_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(root) = drive_root(&path) else {
+            return;
+        };
+        let shell = Arc::clone(&self.services.shell);
+        cx.spawn(async move |this, cx| {
+            let asked_root = root.clone();
+            let asking = Arc::clone(&shell);
+            let asked = cx
+                .background_executor()
+                .spawn(async move { asking.unlock_drive(&asked_root) })
+                .await;
+            if let Err(e) = asked {
+                log::warn!("unlock {}: {e}", root.display());
+                return;
+            }
+            for _ in 0..UNLOCK_LOOKS {
+                cx.background_executor().timer(UNLOCK_LOOK).await;
+                let looked_root = root.clone();
+                let looking = Arc::clone(&shell);
+                let locked = cx
+                    .background_executor()
+                    .spawn(async move { looking.drive_locked(&looked_root) })
+                    .await;
+                if !locked {
+                    let _ = this.update(cx, |this, cx| this.retry(path, cx));
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Opens again (refreshes if it's the same location, without adding a history entry).
