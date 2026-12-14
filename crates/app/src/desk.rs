@@ -328,7 +328,7 @@ fn end_with_host(host: u32) -> bool {
         crate::platform::desk::let_native_go();
         // Windows' own notification area answers the taskbar's questions again.
         crate::platform::desk::tray_step_aside();
-        crate::desk_host::give_taskbar_back();
+        crate::desk_host::give_taskbar_back_watching();
         log::info!("desktop: Prostor ended; Windows' taskbar is back");
         std::process::exit(0);
     })

@@ -228,6 +228,10 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(desk_host::RESTORE_TASKBAR_ARG) {
         return desk_host::restore_taskbar();
     }
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some(desk_host::ICONS_BACK_ARG) {
+        return desk_host::icons_back();
+    }
     // Before app_main: no log file (it would hold %LOCALAPPDATA%\Arke open), residency or window.
     #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(uninstall::ARG) {

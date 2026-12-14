@@ -80,10 +80,96 @@ pub(crate) fn follow(store: &Entity<SettingsStore>, cx: &mut App) {
 /// nothing else started (for a shortcut kept against the unexpected, and the fork's checks).
 pub(crate) const RESTORE_TASKBAR_ARG: &str = "--restore-taskbar";
 
-/// Runs [`RESTORE_TASKBAR_ARG`].
+/// Runs [`RESTORE_TASKBAR_ARG`]: the icons are watched here, a while, as after a quit.
 pub(crate) fn restore_taskbar() -> std::process::ExitCode {
-    give_taskbar_back();
+    give_taskbar_back_then(Icons::Watch);
     std::process::ExitCode::SUCCESS
+}
+
+/// `prostor.exe --icons-back`: started by a quitting Prostor once Windows' taskbar is back, it
+/// watches the shell's desktop for [`crate::desk::ITEMS_WATCH`] and puts back every icon the shell
+/// moves, to where they were before the quit ([`icons_back_file`]). Windows 11 lays the desktop
+/// out again seconds after its taskbar came back, when the quit's own look had found every icon
+/// in place and Prostor was gone (Artur's PC, 14.12): a process of its own, so the quit and a
+/// start right after it wait for nothing.
+pub(crate) const ICONS_BACK_ARG: &str = "--icons-back";
+
+/// Runs [`ICONS_BACK_ARG`].
+pub(crate) fn icons_back() -> std::process::ExitCode {
+    crate::crashlog::init();
+    // One at a time: a second quit's watch waits for nothing, the first one's is under way.
+    if !crate::platform::sys::one_at_a_time("Prostor.IconsBack", std::time::Duration::ZERO) {
+        return std::process::ExitCode::SUCCESS;
+    }
+    let Some(file) = icons_back_file() else {
+        return std::process::ExitCode::SUCCESS;
+    };
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    let before = read_places(&text);
+    if !before.is_empty() {
+        log::info!("desktop: watching {} icons after the quit", before.len());
+        crate::desk::put_items_back(&before, crate::desk::ITEMS_WATCH);
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+/// Where a quitting Prostor leaves the icons' places for [`icons_back`].
+fn icons_back_file() -> Option<std::path::PathBuf> {
+    crate::platform::paths::local_dir().map(|dir| dir.join("icons-before.txt"))
+}
+
+/// The icons' places, a line each: x, y and the item's parsing name, tab between.
+fn write_places(places: &[(String, (i32, i32))]) -> String {
+    places
+        .iter()
+        .map(|(parsing, (x, y))| format!("{x}\t{y}\t{parsing}\n"))
+        .collect()
+}
+
+/// What [`write_places`] wrote; lines that don't read are left out.
+fn read_places(text: &str) -> Vec<(String, (i32, i32))> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let x = parts.next()?.parse().ok()?;
+            let y = parts.next()?.parse().ok()?;
+            let parsing = parts.next().filter(|p| !p.is_empty())?;
+            Some((parsing.to_owned(), (x, y)))
+        })
+        .collect()
+}
+
+/// A quitting Prostor's watch of the icons, in a process of its own ([`icons_back`]).
+fn watch_icons_after_quit(before: &[(String, (i32, i32))]) {
+    let Some(file) = icons_back_file() else {
+        return;
+    };
+    if std::fs::write(&file, write_places(before)).is_err() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = std::process::Command::new(exe);
+    command.arg(ICONS_BACK_ARG);
+    if let Err(err) = crate::platform::sys::as_background_helper(&mut command).spawn() {
+        log::warn!("desktop: the icons' watch after the quit didn't start: {err}");
+    }
+}
+
+/// How the desktop's icons are looked after once Windows' taskbar is back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Icons {
+    /// Put back with a short look (an uninstall: the program is going).
+    Look,
+    /// At Prostor's start: on a thread of their own, the start waits for nothing.
+    Aside,
+    /// Watched a while, here (a process with time: the desktop's after its host ended, the
+    /// command line's).
+    Watch,
+    /// A quit: a short look here, then watched a while by a process of its own.
+    Quit,
 }
 
 /// Puts Windows' taskbar back if Arke's hid it and its process is gone (`platform::desk::bar`):
@@ -91,17 +177,28 @@ pub(crate) fn restore_taskbar() -> std::process::ExitCode {
 /// then Windows' taskbar gets its own strip and its state again, and the desktop's icons the work
 /// area's change moved go back where they were right before.
 pub(crate) fn give_taskbar_back() {
-    give_taskbar_back_then(false);
+    give_taskbar_back_then(Icons::Look);
+}
+
+/// [`give_taskbar_back`] as Prostor quits: the icons are watched a while after it is gone.
+pub(crate) fn give_taskbar_back_at_quit() {
+    give_taskbar_back_then(Icons::Quit);
+}
+
+/// [`give_taskbar_back`] in a process that can wait (the desktop's, its host gone): the icons are
+/// watched a while, here.
+pub(crate) fn give_taskbar_back_watching() {
+    give_taskbar_back_then(Icons::Watch);
 }
 
 /// [`give_taskbar_back`] at the start of Prostor: the icons go back on a thread of their own, so
 /// the desktop and the taskbar start at once (after a shutdown, Windows had laid them all out
 /// again, and putting them back takes a few seconds).
 fn give_taskbar_back_at_start() {
-    give_taskbar_back_then(true);
+    give_taskbar_back_then(Icons::Aside);
 }
 
-fn give_taskbar_back_then(icons_aside: bool) {
+fn give_taskbar_back_then(icons: Icons) {
     use crate::platform::desk::{
         native_taskbar_state, remove_strips, restore_native, taskbar_strips,
     };
@@ -132,12 +229,18 @@ fn give_taskbar_back_then(icons_aside: bool) {
     if (strips.is_some() || restored)
         && let Some(before) = before
     {
-        if icons_aside {
-            crate::platform::spawn_thread("desk-icons-back-start", move || {
+        match icons {
+            Icons::Aside => {
+                crate::platform::spawn_thread("desk-icons-back-start", move || {
+                    crate::desk::put_items_back(&before, std::time::Duration::ZERO);
+                });
+            }
+            Icons::Look => crate::desk::put_items_back(&before, std::time::Duration::ZERO),
+            Icons::Watch => crate::desk::put_items_back(&before, crate::desk::ITEMS_WATCH),
+            Icons::Quit => {
                 crate::desk::put_items_back(&before, std::time::Duration::ZERO);
-            });
-        } else {
-            crate::desk::put_items_back(&before, std::time::Duration::ZERO);
+                watch_icons_after_quit(&before);
+            }
         }
     }
 }
@@ -164,7 +267,7 @@ fn end(running: &Running) {
         let _ = process.kill();
         let _ = process.wait();
     }
-    give_taskbar_back();
+    give_taskbar_back_at_quit();
 }
 
 /// Kills the desktop's process in `slot`, if any; true when one ran.
@@ -325,6 +428,26 @@ fn start(parts: Parts) -> std::io::Result<Child> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The places a quit leaves for the watch read back the same, names with spaces and
+    /// shell items included; a damaged line is left out.
+    #[test]
+    fn icon_places_read_back_as_written() {
+        let places = vec![
+            (r"C:\Users\me\Desktop\New note.txt".to_owned(), (955, 182)),
+            (
+                "::{645FF040-5081-101B-9F08-00AA002F954E}".to_owned(),
+                (-3, 0),
+            ),
+        ];
+        let text = write_places(&places);
+        assert_eq!(read_places(&text), places);
+        assert_eq!(
+            read_places("12\tx\tname\n\n5\t6\n7\t8\tok\n"),
+            [("ok".to_owned(), (7, 8))]
+        );
+    }
+
     use super::*;
 
     #[test]
