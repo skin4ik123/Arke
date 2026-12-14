@@ -41,36 +41,68 @@ pub struct Listed {
     pub encrypted: bool,
 }
 
-/// The archiver installed, looked for once: 7-Zip first (it takes the password on its input),
-/// then WinRAR.
+/// The first of the programs to read RAR with ([`tools`]).
 pub fn installed() -> Option<&'static Tool> {
-    static FOUND: std::sync::OnceLock<Option<Tool>> = std::sync::OnceLock::new();
-    FOUND.get_or_init(find).as_ref()
+    tools().first()
 }
 
-/// The program to read RAR with: an installed 7-Zip first (it takes the password on its input),
-/// then the UnRAR installed with Prostor ([`BUNDLED_UNRAR`]), then WinRAR's.
-pub fn find() -> Option<Tool> {
+/// The programs to read RAR with, looked for once, in the order they are tried: the UnRAR
+/// installed with Prostor ([`BUNDLED_UNRAR`]), which reads every RAR; then an installed 7-Zip
+/// (an old one, as 9.20, knows no RAR 5: "Can not open file as archive" on a ship's PC,
+/// 14.12.2026); then WinRAR's UnRAR.
+pub fn tools() -> &'static [Tool] {
+    static FOUND: std::sync::OnceLock<Vec<Tool>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(find)
+}
+
+/// [`tools`], looked for now.
+pub fn find() -> Vec<Tool> {
+    let mut found = Vec::new();
     #[cfg(windows)]
     {
-        let candidates = installed_dirs();
-        for dir in &candidates.seven {
-            let exe = dir.join("7z.exe");
-            if exe.is_file() {
-                return Some(Tool::SevenZip(exe));
-            }
-        }
         if let Some(exe) = bundled_unrar() {
-            return Some(Tool::UnRar(exe));
+            found.push(Tool::UnRar(exe));
         }
-        for dir in &candidates.rar {
-            let exe = dir.join("UnRAR.exe");
-            if exe.is_file() {
-                return Some(Tool::UnRar(exe));
+        let candidates = installed_dirs();
+        if let Some(exe) = candidates
+            .seven
+            .iter()
+            .map(|dir| dir.join("7z.exe"))
+            .find(|exe| exe.is_file())
+        {
+            found.push(Tool::SevenZip(exe));
+        }
+        if let Some(exe) = candidates
+            .rar
+            .iter()
+            .map(|dir| dir.join("UnRAR.exe"))
+            .find(|exe| exe.is_file())
+        {
+            found.push(Tool::UnRar(exe));
+        }
+    }
+    found
+}
+
+/// Lists `archive` with the first of [`tools`] that can: one that can't read it (an old 7-Zip
+/// and a RAR 5) hands it to the next. A wrong or missing password is the answer, not tried
+/// further. `None`: no tool read it (with what the last one said), or there is none.
+pub fn list_with_any(
+    archive: &Path,
+    password: Option<&str>,
+) -> Result<Option<(&'static Tool, Vec<Listed>)>, ArchiveError> {
+    let mut last = None;
+    for tool in tools() {
+        match list(tool, archive, password) {
+            Ok(listed) => return Ok(Some((tool, listed))),
+            Err(e @ (ArchiveError::WrongPassword | ArchiveError::Encrypted)) => return Err(e),
+            Err(e) => {
+                log::warn!("archive: {tool:?} can't read {}: {e}", archive.display());
+                last = Some(e);
             }
         }
     }
-    None
+    last.map_or(Ok(None), Err)
 }
 
 /// The UnRAR the installer puts beside `prostor.exe` (`installer/unrar/`).

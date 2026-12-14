@@ -235,8 +235,7 @@ pub fn contents(
             &mut contents,
             decode_legacy,
         )?,
-        ArchiveKind::Rar if let Some(tool) = external::installed() => {
-            let listed = external::list(tool, path, password)?;
+        ArchiveKind::Rar if let Some((tool, listed)) = rar_by_tool(path, password)? => {
             let mut names = Vec::with_capacity(listed.len());
             for (i, item) in listed.iter().enumerate() {
                 names.push(item.path.clone());
@@ -1120,6 +1119,28 @@ fn tar_some(
         write_new_file(&pass.dest.join(rel), &mut entry, size, on_bytes, pass.opts)?.count(summary);
     }
     Ok(())
+}
+
+/// A RAR listed by one of the programs that read it ([`external::list_with_any`]); `None` to
+/// read it with Windows' own libarchive instead: there is no program, or none read it and
+/// Windows has one (Windows 11). A wrong or missing password is the answer either way.
+fn rar_by_tool(
+    path: &Path,
+    password: Option<&str>,
+) -> Result<Option<(&'static external::Tool, Vec<external::Listed>)>, ArchiveError> {
+    match external::list_with_any(path, password) {
+        Err(e)
+            if !matches!(e, ArchiveError::WrongPassword | ArchiveError::Encrypted)
+                && super::system::in_process() =>
+        {
+            log::info!(
+                "archive: {} goes to Windows' own reader: {e}",
+                path.display()
+            );
+            Ok(None)
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]
