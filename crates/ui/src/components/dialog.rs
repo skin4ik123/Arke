@@ -281,7 +281,7 @@ impl RenderOnce for Dialog {
                         // Over the whole window, its top still moves the window, so a dialog
                         // partly off the screen can be brought back (#996).
                         .when(viewport.is_some(), |d| d.child(window_drag_strip()))
-                        .child(panel.occlude())
+                        .child(rise(panel.occlude(), appear))
                 }
             });
         if !motion::enabled() {
@@ -333,6 +333,19 @@ pub fn error_line(text: impl Into<SharedString>) -> gpui::Div {
                 .text_color(theme::danger()),
         )
         .child(div().min_w_0().child(text.into()))
+}
+
+/// The dialog's panel coming up into place as its veil fades in (only when it `appear`s: a dialog
+/// asked again after a wrong password stays where it is).
+fn rise(panel: gpui::Stateful<gpui::Div>, appear: bool) -> gpui::AnyElement {
+    if !appear || !motion::enabled() {
+        return panel.into_any_element();
+    }
+    panel
+        .with_animation("dialog-rise", motion::enter(), |el, t| {
+            el.top(gpui::px(motion::DIALOG_RISE * (1. - t)))
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]

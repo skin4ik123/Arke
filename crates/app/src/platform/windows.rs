@@ -497,12 +497,23 @@ pub(crate) fn before_quit() {
 /// Re-reads the Windows settings the widgets follow: "Animation effects" and "Always show
 /// scrollbars". Tests keep the scrollbars' default (dynamic).
 pub(crate) fn refresh_ui_settings() {
-    // Animations' "Auto": as Windows' setting says, and off on a slow computer, where they stutter.
-    // Off where frames are slow to make: a slow processor, or no graphics adapter (Windows
-    // draws in software, every frame a burst of the whole processor).
-    crate::motion::set_system_setting(
-        animations_enabled() && !slow_computer() && !software_rendering(),
-    );
+    // Animations' "Auto": as Windows' setting says, and off with no graphics adapter (Windows
+    // draws in software, every frame a burst of the whole processor). Not off for a processor's
+    // name: a Pentium with its graphics (the ship PCs) draws Prostor's offsets and fades in time;
+    // where frames do come late, the pacing guard turns animation off for the run
+    // (`motion::note_frame`, logged).
+    let windows = animations_enabled();
+    let software = software_rendering();
+    if crate::motion::set_system_setting(windows && !software) {
+        log::info!(
+            "motion: Auto animates: {} (Windows' animation effects {}, drawn in software: {}, \
+             a low-end processor: {})",
+            windows && !software,
+            if windows { "on" } else { "off" },
+            software,
+            slow_computer(),
+        );
+    }
     if !cfg!(test) {
         crate::scrollbar::set_system_setting(always_show_scrollbars());
     }

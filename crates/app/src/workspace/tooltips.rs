@@ -143,7 +143,7 @@ fn tooltip_card(text: &SharedString) -> AnyElement {
         card,
         "tooltip-in",
         crate::motion::menu_enter(),
-        crate::motion::fade_in,
+        crate::motion::tip_in,
     )
     .into_any_element()
 }

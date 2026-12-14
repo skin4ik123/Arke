@@ -1626,7 +1626,29 @@ impl Render for PreviewPane {
         let frame = preview_frame(self.props.width).when(self.props.bordered, |frame| {
             frame.border_l_1().border_color(theme::line())
         });
-        self.preview_column(frame, cx)
+        let column = self.preview_column(frame, cx);
+        // Another item chosen: its preview comes up into place, as a folder's items arrive. Once
+        // per item: what is read of it later (the picture, the text) lands without moving.
+        let Some(path) = self.preview.as_ref().map(|p| p.path.clone()) else {
+            return column;
+        };
+        if !crate::motion::enabled() {
+            return column;
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            path.hash(&mut hasher);
+            hasher.finish()
+        };
+        let boxed = div().flex().flex_none().h_full().child(column);
+        gpui::AnimationExt::with_animation(
+            boxed,
+            gpui::ElementId::NamedInteger("preview-arrive".into(), key),
+            crate::motion::enter(),
+            |el, t| crate::motion::slide_in(el, t, 0., crate::motion::NUDGE * 2.),
+        )
+        .into_any_element()
     }
 }
 

@@ -44,8 +44,9 @@
 //!
 //! Pacing: an animation is only worth its frames when they come smoothly. Every animated frame
 //! is noted ([`note_frame`]); when, in [`Animations::Auto`], too many of them come late (the
-//! computer can't draw the window that fast), animation turns off for the rest of the run, so
-//! things snap into place instead of stuttering. A popup window's first frame isn't animated
+//! computer can't draw the window that fast: half of them, three frames missed each), animation
+//! turns off for a minute, so things snap into place instead of stuttering, and comes back after.
+//! A processor's name alone never turns it off (the ship PCs' Pentium draws it smoothly). A popup window's first frame isn't animated
 //! from: it is drawn before Windows shows the window, so the animation starts on the next one
 //! (`popup.rs`), and what the eye sees begins at its start.
 //!
@@ -64,11 +65,14 @@ use gpui::{
 
 /// A control changing state in place.
 pub const FAST: Duration = Duration::from_millis(120);
-/// A context menu, a dropdown list or a tooltip appearing: long enough to be seen at 60 Hz (ten
+/// A context menu, a dropdown list or a tooltip appearing: long enough to be seen at 60 Hz (twelve
 /// frames), short enough not to be waited for.
-pub(crate) const MENU: Duration = Duration::from_millis(160);
-/// How far a menu, dropdown list or tooltip settles from as it appears.
-pub const MENU_DROP: f32 = 5.;
+pub(crate) const MENU: Duration = Duration::from_millis(200);
+/// How far a menu or dropdown list comes down from as it appears: out of the point it was opened
+/// at, as Windows 11's menus unroll (its window cuts off what is still above it).
+pub const MENU_DROP: f32 = 14.;
+/// How far a tooltip settles from: a hint, not a panel.
+pub const TIP_DROP: f32 = 4.;
 /// A surface entering or moving.
 pub(crate) const BASE: Duration = Duration::from_millis(240);
 /// A dismissed surface leaving.
@@ -103,7 +107,7 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Animations {
-    /// As Windows' "Animation effects" says, and off on a slow computer, where they stutter.
+    /// As Windows' "Animation effects" says, paused for a while where frames come late.
     #[default]
     Auto,
     /// Always.
@@ -125,10 +129,16 @@ pub fn set_choice(choice: Animations) {
     CHOICE.store(value, Ordering::Relaxed);
 }
 
+/// Whether [`set_system_setting`] was called yet.
+static SYSTEM_SEEN: AtomicBool = AtomicBool::new(false);
+
 /// Records what [`Animations::Auto`] gives: Windows' animation setting ("Animation effects"),
-/// off on a slow computer. Read by the app.
-pub fn set_system_setting(on: bool) {
-    ENABLED.store(on, Ordering::Relaxed);
+/// off with no graphics adapter. Read by the app. Returns whether it is new (the first, or a
+/// change), for the app to log once.
+pub fn set_system_setting(on: bool) -> bool {
+    let first = !SYSTEM_SEEN.swap(true, Ordering::Relaxed);
+    let was = ENABLED.swap(on, Ordering::Relaxed);
+    first || was != on
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -142,18 +152,34 @@ pub fn force_for_test(on: bool) {
     FORCED.set(on);
 }
 
-/// Animation turned off for this run in [`Animations::Auto`]: its frames kept coming late.
-static TOO_SLOW: AtomicBool = AtomicBool::new(false);
+/// Until when (milliseconds from [`since`]) [`Animations::Auto`] doesn't animate: its frames kept
+/// coming late. For a while, not for the run: one heavy moment on a slow computer (a big folder
+/// filling in) left the ship PCs without animation until Prostor started again.
+static SLOW_UNTIL: AtomicU64 = AtomicU64::new(0);
 
-/// A frame is late when it comes this long after the one before (two frames missed at 60 Hz).
-const LATE: Duration = Duration::from_millis(40);
+/// How long animation stays off after its frames came late.
+const SLOW_FOR: Duration = Duration::from_secs(60);
+
+/// The moment [`SLOW_UNTIL`] counts from.
+fn since() -> Instant {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+fn millis(at: Instant) -> u64 {
+    u64::try_from(at.saturating_duration_since(since()).as_millis()).unwrap_or(u64::MAX)
+}
+
+/// A frame is late when it comes this long after the one before (about three frames missed at
+/// 60 Hz).
+const LATE: Duration = Duration::from_millis(50);
 /// Frames further apart than this aren't of one animation: the gap isn't counted.
 const APART: Duration = Duration::from_millis(250);
 /// Frames closer than this are the same frame (several things animating in it).
 const SAME: Duration = Duration::from_millis(3);
 /// How many animated frames are weighed at a time, and how many of them may be late.
 const WEIGHED: u32 = 30;
-const LATE_ALLOWED: u32 = 9;
+const LATE_ALLOWED: u32 = 14;
 
 /// The first frames of an animation, which aren't weighed: a menu or a tooltip is a window of
 /// its own, and Windows takes a moment to make and show it, so its first frames come late on
@@ -182,10 +208,13 @@ pub fn note_frame() {
 
 fn note_frame_at(now: Instant) {
     let late = PACE.with_borrow_mut(|pace| pace.step(now));
-    if let Some((late, seen)) = late
-        && !TOO_SLOW.swap(true, Ordering::Relaxed)
-    {
-        log::info!("motion: {late} of {seen} animated frames came late; animation off");
+    if let Some((late, seen)) = late {
+        let until = millis(now).saturating_add(u64::try_from(SLOW_FOR.as_millis()).unwrap_or(0));
+        SLOW_UNTIL.store(until, Ordering::Relaxed);
+        log::info!(
+            "motion: {late} of {seen} animated frames came late; animation off for {} s",
+            SLOW_FOR.as_secs()
+        );
     }
 }
 
@@ -236,7 +265,10 @@ pub fn enabled() -> bool {
         match CHOICE.load(Ordering::Relaxed) {
             1 => true,
             2 => false,
-            _ => ENABLED.load(Ordering::Relaxed) && !TOO_SLOW.load(Ordering::Relaxed),
+            _ => {
+                ENABLED.load(Ordering::Relaxed)
+                    && millis(Instant::now()) >= SLOW_UNTIL.load(Ordering::Relaxed)
+            }
         }
     }
 }
@@ -346,9 +378,24 @@ pub fn fade_in<E: Styled>(el: E, t: f32) -> E {
     if t < 1. {
         note_frame();
     }
-    el.opacity((t * 2.).clamp(0., 1.))
+    el.opacity((t * 2.5).clamp(0., 1.))
         .top(px(-MENU_DROP * (1. - t)))
 }
+
+/// A tooltip at progress `t` (0 to 1): seen at once, settling from [`TIP_DROP`] above.
+pub fn tip_in<E: Styled>(el: E, t: f32) -> E {
+    if !enabled() {
+        return el;
+    }
+    if t < 1. {
+        note_frame();
+    }
+    el.opacity((t * 2.).clamp(0., 1.))
+        .top(px(-TIP_DROP * (1. - t)))
+}
+
+/// How far a dialog rises from as it appears, as a sheet comes up on macOS.
+pub const DIALOG_RISE: f32 = 24.;
 
 /// A card in the window's bottom right corner (the first-run card, the update notice), 360 px wide.
 /// The box is placed here; the card inside it may slide in, since its offsets move it within the box.
@@ -1225,7 +1272,7 @@ mod tests {
     fn menus_settle_in_quickly() {
         assert!(MENU >= Duration::from_millis(150) && MENU <= Duration::from_millis(200));
         force_for_test(true);
-        let mut el = fade_in(div(), 0.25);
+        let mut el = fade_in(div(), 0.2);
         let style = el.style();
         assert!(style.opacity.is_some_and(|o| (o - 0.5).abs() < 1e-6));
         assert!(style.inset.top.is_some(), "settles from above");

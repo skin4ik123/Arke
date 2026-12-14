@@ -7,7 +7,10 @@ carefully, for 60, 75, 120 and 144 Hz screens. This is how Prostor moves, and wh
 
 | Surface | Time | Curve | Travel | Opacity |
 |---|---|---|---|---|
-| Context menu, submenu, dropdown, tooltip (`menu_enter` + `fade_in`) | 160 ms | `spring_soft` | settles 5 px from above | full by half way |
+| Context menu, submenu, dropdown (`menu_enter` + `fade_in`) | 200 ms | `spring_soft` | comes down 14 px (`MENU_DROP`), cut off by its window as Windows 11's menus unroll | full by 40 % |
+| Tooltip (`menu_enter` + `tip_in`) | 200 ms | `spring_soft` | settles 4 px | full by half way |
+| Dialog panel (`enter`, `DIALOG_RISE`) | 240 ms | `spring_soft` | rises 24 px while its veil fades in | veil: as Flyout |
+| Preview pane, another item chosen | 240 ms | `spring_soft` | 12 px from below, once per item | as Flyout |
 | Flyout, dialog, toast, card, panel (`enter` + `slide_in`) | 240 ms | `spring_soft` | 6 / 12 / 16 px (`NUDGE`, `SLIDE`, `SLIDE_LG`) | full by 70 % |
 | Start's launcher (`rise`) | 320 ms | `spring_soft` | 56 px out of the taskbar's side (`START_RISE`), clipped by its window as Windows 11's Start | as above |
 | Overview of the windows (Win+Tab, `taskbar/overview.rs`) | 440 ms out, 340 ms back | `spring_soft` | each window's live picture (DWM) from its place, or its taskbar button, to a grid cell | wallpaper and dim full by half way; titles from 60 % |
@@ -20,6 +23,14 @@ carefully, for 60, 75, 120 and 144 Hz screens. This is how Prostor moves, and wh
 `spring_soft` is a spring a little under critical damping (ζ 0.78, ω 12 over the animation's
 time): 98 % of the way at 30 % of the time, passing the target by about 2 % and settled by 80 %.
 That is the macOS feel without bounce: things arrive fast and land softly.
+
+## Auto
+
+"Auto" follows Windows' "Animation effects" and is off only with no graphics adapter (software
+drawing). It no longer turns off for a processor's name (Pentium, Celeron…): the ship PCs'
+Pentium with Intel graphics drew everything off. Where frames really come late (half of 30, each
+3 frames missed), animation pauses for a minute (`motion: … came late` in arke.log). The decision
+is logged at start: `motion: Auto animates: …`.
 
 ## Principles
 
