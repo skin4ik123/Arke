@@ -691,6 +691,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("brand.rs LARGE", "the logo, decoded once; never changes"),
     (
+        "explorer/view/cells.rs WIN11_ART",
+        "Windows 11's folder and documents, each drawn once per size; never changes what a view \
+         shows",
+    ),
+    (
+        "shell.rs LOCKED_DRIVES",
+        "the drives BitLocker keeps locked as the places were last read, for opening one; the \
+         places themselves are drawn from the places list, which notifies",
+    ),
+    (
         "brand.rs PROSTOR",
         "the taskbar's mark, decoded once; never changes",
     ),

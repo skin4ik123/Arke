@@ -3,10 +3,12 @@
 use super::*;
 
 /// Types the theme has no icon for (a CAD drawing) get Windows' icon for the type, asked once
-/// per extension and also on a network share, where file icons and thumbnails aren't loaded.
-/// Types no program registered keep the theme icon; known ones never ask.
+/// per extension and also on a network share, where file icons and thumbnails aren't loaded with
+/// "thumbnails on network locations" off. Types no program registered keep the theme icon; known
+/// ones never ask.
 #[gpui::test]
 fn unknown_types_get_the_registered_icon(cx: &mut TestAppContext) {
+    network_thumbnails_off(cx);
     let fs = FakeFs::new();
     let cad = vec![
         file("floor.dwg", 100),
@@ -871,6 +873,15 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
     assert_eq!(ini, utf16(cover), "desktop.ini is left as it was");
 }
 
+/// "Thumbnails on network locations" off (on by default since settings version 3), before the
+/// window opens.
+fn network_thumbnails_off(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.network_thumbnails = false, cx));
+    });
+}
+
 /// With "thumbnails on network locations" off, network locations get no thumbnails and no system
 /// icons (local disks only).
 #[gpui::test]
@@ -882,11 +893,8 @@ fn network_folders_get_no_thumbnails_or_system_icons(cx: &mut TestAppContext) {
     );
     fs.set_content(r"\\server\share\a.png", png_bytes(10, 10));
     let shell = Arc::new(FakeShell::default());
+    network_thumbnails_off(cx);
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"\\server\share");
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx)
-            .update(cx, |s, cx| s.update(|st| st.network_thumbnails = false, cx));
-    });
     wait_until(cx, &view, "load", loaded(r"\\server\share"));
     cx.simulate_keystrokes("ctrl-shift-2");
     for _ in 0..20 {
