@@ -521,7 +521,9 @@ fn prostor_target(parsing: &str, kind: shell_desk::ItemKind) -> Option<Target> {
                 .then(|| route(&target.to_string_lossy()))
                 .flatten()
         }
-        _ => None,
+        // An archive opens as a folder in Prostor's explorer, as it does there
+        // (`docs/fork/ARCHIVES.md`).
+        _ => arke_core::archive::browse::folder_of(Path::new(parsing)).map(Target::Folder),
     }
 }
 

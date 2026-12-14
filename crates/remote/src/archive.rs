@@ -409,9 +409,16 @@ impl Archives {
         if contents.kind() != Some(arke_core::archive::ArchiveKind::Zip) || !small {
             return Ok(None);
         }
-        let mut bytes = Vec::new();
-        self.download_to(url, password, &mut bytes, &crate::hub::NoProgress)?;
-        Ok(Some(bytes))
+        // What is written is capped, not only what the archive says: a lying size reads no more.
+        let mut out = Capped {
+            bytes: Vec::new(),
+            left: usize::try_from(MOST).unwrap_or(usize::MAX),
+        };
+        match self.download_to(url, password, &mut out, &crate::hub::NoProgress) {
+            Ok(()) => Ok(Some(out.bytes)),
+            Err(_) if out.left == 0 => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// The total size of the files at and under `url`, for a progress bar.
@@ -429,5 +436,27 @@ impl Archives {
             })
             .map(|i| i.size)
             .sum())
+    }
+}
+
+/// A picture read for its thumbnail, refused past `left` more bytes.
+struct Capped {
+    bytes: Vec<u8>,
+    left: usize,
+}
+
+impl Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > self.left {
+            self.left = 0;
+            return Err(std::io::Error::other("too big for a thumbnail"));
+        }
+        self.left -= buf.len();
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }

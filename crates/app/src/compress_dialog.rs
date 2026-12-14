@@ -68,6 +68,8 @@ pub(crate) struct CompressDialog {
     /// Cancelled, and fading out until the window drops it.
     leaving: bool,
     focus: FocusHandle,
+    /// The rows of choices, each a Tab stop whose choice the arrows move.
+    rows: [FocusHandle; 5],
     name: Entity<TextInput>,
     password: Entity<TextInput>,
     again: Entity<TextInput>,
@@ -85,10 +87,10 @@ impl Focusable for CompressDialog {
 impl CompressDialog {
     /// For an archive named `stem` (without its extension).
     pub(crate) fn new(stem: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextInput::new(stem, cx));
+        let name = cx.new(|cx| TextInput::new(stem, cx).key_stop());
         let masked = |cx: &mut Context<Self>| {
             cx.new(|cx| {
-                let mut input = TextInput::new("", cx);
+                let mut input = TextInput::new("", cx).key_stop();
                 input.set_masked(true, cx);
                 input
             })
@@ -109,6 +111,7 @@ impl CompressDialog {
             problem: None,
             leaving: false,
             focus: cx.focus_handle(),
+            rows: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             name,
             password,
             again,
@@ -192,10 +195,31 @@ impl CompressDialog {
         options: &[(T, SharedString)],
         chosen: T,
         pick: impl Fn(&mut Self, T, &mut Context<Self>) + Copy + 'static,
+        row: &FocusHandle,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let values: Vec<T> = options.iter().map(|(v, _)| *v).collect();
+        let at = values.iter().position(|v| *v == chosen).unwrap_or(0);
         crate::components::Segmented::new()
             .into_div()
+            .id(id)
+            .track_focus(row)
+            // Left and Right move the choice, as in a group of radio buttons.
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                let to = match event.keystroke.key.as_str() {
+                    "left" | "up" => at.checked_sub(1),
+                    "right" | "down" => Some(at + 1).filter(|n| *n < values.len()),
+                    _ => return,
+                };
+                if let Some(to) = to {
+                    pick(this, values[to], cx);
+                }
+                cx.stop_propagation();
+            }))
+            .when(row.is_focused(window), |d| {
+                d.shadow(theme::focus_ring())
+            })
             .flex_none()
             .flex_wrap()
             .items_center()
@@ -263,7 +287,7 @@ fn volume_name(volume: Option<u64>) -> SharedString {
 
 impl CompressDialog {
     /// The format, and the tar's compression once TAR is chosen.
-    fn format_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn format_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let format = self.format;
         let main = if TARS.contains(&format) {
             Format::Tar
@@ -275,7 +299,15 @@ impl CompressDialog {
         let mut rows = vec![
             Self::row(
                 t!("compress.format"),
-                Self::choices("compress-format", &formats, main, Self::set_format, cx),
+                Self::choices(
+                    "compress-format",
+                    &formats,
+                    main,
+                    Self::set_format,
+                    &self.rows[0],
+                    window,
+                    cx,
+                ),
             )
             .into_any_element(),
         ];
@@ -297,7 +329,15 @@ impl CompressDialog {
             rows.push(
                 Self::row(
                     t!("compress.tar_with"),
-                    Self::choices("compress-tar", &tars, format, Self::set_format, cx),
+                    Self::choices(
+                        "compress-tar",
+                        &tars,
+                        format,
+                        Self::set_format,
+                        &self.rows[1],
+                        window,
+                        cx,
+                    ),
                 )
                 .into_any_element(),
             );
@@ -306,7 +346,7 @@ impl CompressDialog {
     }
 
     /// How hard to compress, and the method (zip and 7z, when compressing at all).
-    fn compression_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn compression_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = Vec::new();
         if self.format.has_levels() {
             let levels: Vec<(Level, SharedString)> =
@@ -322,6 +362,8 @@ impl CompressDialog {
                             this.level = l;
                             cx.notify();
                         },
+                        &self.rows[2],
+                        window,
                         cx,
                     ),
                 )
@@ -344,6 +386,8 @@ impl CompressDialog {
                             this.method = Some(m);
                             cx.notify();
                         },
+                        &self.rows[3],
+                        window,
                         cx,
                     ),
                 )
@@ -381,6 +425,7 @@ impl CompressDialog {
                     t!("compress.hide_names").into_owned(),
                     self.hide_names,
                 )
+                .key_stop()
                 .on_toggle(move |on, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.hide_names = on;
@@ -397,7 +442,7 @@ impl CompressDialog {
     }
 
     /// The volumes to split into (zip and 7z).
-    fn split_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn split_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.format.splits() {
             return None;
         }
@@ -417,6 +462,8 @@ impl CompressDialog {
                         this.volume = v;
                         cx.notify();
                     },
+                    &self.rows[4],
+                    window,
                     cx,
                 ),
             )
@@ -451,10 +498,10 @@ impl Render for CompressDialog {
                             .child(self.format.extension()),
                     ),
             ))
-            .children(self.format_rows(cx))
-            .children(self.compression_rows(cx))
+            .children(self.format_rows(window, cx))
+            .children(self.compression_rows(window, cx))
             .children(self.protection_rows(window, cx))
-            .children(self.split_row(cx));
+            .children(self.split_row(window, cx));
         Dialog::new("compress", t!("compress.title").into_owned())
             .width(crate::components::DialogWidth::Form)
             .leaving(self.leaving.then(|| "compress-leave".into()))
