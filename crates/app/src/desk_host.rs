@@ -121,10 +121,13 @@ fn icons_back_file() -> Option<std::path::PathBuf> {
 
 /// The icons' places, a line each: x, y and the item's parsing name, tab between.
 fn write_places(places: &[(String, (i32, i32))]) -> String {
+    use std::fmt::Write as _;
     places
         .iter()
-        .map(|(parsing, (x, y))| format!("{x}\t{y}\t{parsing}\n"))
-        .collect()
+        .fold(String::new(), |mut text, (parsing, (x, y))| {
+            let _ = writeln!(text, "{x}\t{y}\t{parsing}");
+            text
+        })
 }
 
 /// What [`write_places`] wrote; lines that don't read are left out.

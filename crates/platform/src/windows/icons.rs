@@ -63,13 +63,35 @@ pub fn is_fixed_disk(path: &Path) -> bool {
     drive_type_of(path) == Some(DRIVE_FIXED)
 }
 
-/// System icon for a file as straight-alpha RGBA. `None` means use the theme icon.
+/// System icon for a file as straight-alpha RGBA. `None` means use the theme icon. On Windows 10,
+/// a shortcut to a folder showing the folder's own icon (that version's older folder) is drawn as
+/// Prostor draws folders there, in Windows 11's look, with the shell's arrow: as on the desktop.
 pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+        && crate::windows::desk::windows_10()
+        && crate::windows::desk::pins::plain_folder_shortcut(path)
+    {
+        let mut icon = windows_11_folder(size);
+        add_link_arrow(&mut icon, size);
+        return Some(icon);
+    }
     let mut icon = bare_icon(path, size)?;
     if path.extension().is_some_and(is_link_extension) {
         add_link_arrow(&mut icon, size);
     }
     Some(icon)
+}
+
+/// Windows 11's folder as Prostor draws it ([`arke_core::win11_icons`]), `size` pixels square
+/// (0: the shell's usual 32).
+fn windows_11_folder(size: u32) -> Thumbnail {
+    use arke_core::win11_icons::Art;
+    let px = if size == 0 { 32 } else { size };
+    let mut folder = Art::FolderBack.draw(px);
+    folder.draw_overlay(&Art::FolderFront.draw(px), px);
+    folder
 }
 
 /// The icon a file is drawn with, a shortcut's without its arrow (a taskbar's pin, which Windows
