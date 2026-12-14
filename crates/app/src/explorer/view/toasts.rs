@@ -395,7 +395,11 @@ impl Explorer {
                 || self.running.progress.as_ref().is_some_and(|(progress, _)| {
                     admin.iter().any(|(_, _, p, _)| Arc::ptr_eq(p, progress))
                 });
-            if !own_card && ToastDelays::shown(cx, view, OPS_TOAST) {
+            // The progress window, when open, is the one progress shown.
+            if !own_card
+                && !crate::op_window::is_open(cx)
+                && ToastDelays::shown(cx, view, OPS_TOAST)
+            {
                 if let Some((progress, verb)) = &self.running.progress {
                     toasts.push(Self::own_op_toast(progress, verb, cx));
                 } else {

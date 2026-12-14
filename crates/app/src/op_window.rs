@@ -64,9 +64,23 @@ fn wanted(jobs: &[Job], dismissed: &HashSet<u64>, now: Instant) -> bool {
     jobs.iter().any(|job| {
         job.running()
             && !job.queued()
+            && !asking(job)
             && !dismissed.contains(&job.id)
             && now.duration_since(job.started) >= SHOW_AFTER
     })
+}
+
+/// Whether `job` waits for the user's choices about names taken where it goes: the explorer's
+/// dialog asks, and the window would cover it (Artur, 14.12).
+fn asking(job: &Job) -> bool {
+    job.progress.asking.load(Ordering::Relaxed)
+}
+
+/// Whether the window is open: the explorer's own progress card gives way to it, one progress at a
+/// time (Artur saw two).
+pub(crate) fn is_open(cx: &App) -> bool {
+    cx.try_global::<State>()
+        .is_some_and(|state| state.open.is_some())
 }
 
 /// The jobs the window shows: those running, queued ones too.
@@ -77,13 +91,15 @@ fn shown(jobs: &[Job]) -> usize {
 fn look(cx: &mut App) {
     let jobs = OpCenter::jobs(cx);
     let running: HashSet<u64> = jobs.iter().filter(|j| j.running()).map(|j| j.id).collect();
+    // Every running job waits for the user's choices: the window goes until one goes on.
+    let all_asking = jobs.iter().filter(|j| j.running()).all(asking);
     let want = wanted(jobs, &cx.global::<State>().dismissed, Instant::now());
     let count = shown(jobs).clamp(1, MOST_SHOWN);
     let state = cx.global_mut::<State>();
     // Jobs that ended don't keep the window closed for the next ones.
     state.dismissed.retain(|id| running.contains(id));
     match state.open {
-        Some(handle) if running.is_empty() => {
+        Some(handle) if running.is_empty() || all_asking => {
             state.open = None;
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         }
@@ -398,6 +414,12 @@ mod tests {
         assert!(
             wanted(&[job(1, 1500, false), job(2, 1200, false)], &closed, now),
             "another job opens it again"
+        );
+        let asking = job(3, 1500, false);
+        asking.progress.asking.store(true, Ordering::Relaxed);
+        assert!(
+            !wanted(&[asking], &none, now),
+            "one waiting for the user's choices: the dialog asking isn't covered"
         );
     }
 }
