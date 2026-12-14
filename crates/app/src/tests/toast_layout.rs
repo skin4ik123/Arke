@@ -127,7 +127,12 @@ fn text_width(cx: &mut VisualTestContext, text: &str, size: Pixels) -> Pixels {
         };
         window
             .text_system()
-            .shape_line(gpui::SharedString::from(text.to_owned()), size, &[run], None)
+            .shape_line(
+                gpui::SharedString::from(text.to_owned()),
+                size,
+                &[run],
+                None,
+            )
             .width
     })
 }
@@ -161,7 +166,10 @@ fn the_progress_toast_gives_the_time_left_and_speed_a_line_of_their_own(cx: &mut
     cx.run_until_parked();
     // The stack sits on the pane's bottom edge: a taller toast would start higher.
     let first = bounds(cx, "toast-ops-text");
-    assert!(cx.debug_bounds("toast-ops-under").is_some(), "the line under is there");
+    assert!(
+        cx.debug_bounds("toast-ops-under").is_some(),
+        "the line under is there"
+    );
 
     for locale in ["zh-CN", "de", "ru"] {
         rust_i18n::set_locale(locale);
@@ -175,14 +183,20 @@ fn the_progress_toast_gives_the_time_left_and_speed_a_line_of_their_own(cx: &mut
             text.right() + crate::theme::s_8() < cancel.left() - px(0.5),
             "{locale}: the whole of it beside Cancel: {text:?} / {cancel:?}"
         );
-        assert!(text.size.height < cancel.size.height * 2., "{locale}: one line");
+        assert!(
+            text.size.height < cancel.size.height * 2.,
+            "{locale}: one line"
+        );
         // Under it, across the toast to under Cancel, one line tall; the toast as tall as with
         // three items done.
         assert!(
             under.top() >= text.bottom() && under.top() >= cancel.bottom() - px(0.5),
             "{locale}: below: {under:?} / {text:?} / {cancel:?}"
         );
-        assert!(under.right() >= cancel.right() - px(1.), "{locale}: across: {under:?}");
+        assert!(
+            under.right() >= cancel.right() - px(1.),
+            "{locale}: across: {under:?}"
+        );
         assert!(
             under.size.height < text.size.height * 1.5,
             "{locale}: one line: {under:?}"
@@ -192,16 +206,23 @@ fn the_progress_toast_gives_the_time_left_and_speed_a_line_of_their_own(cx: &mut
             "{locale}: the toast keeps its height: {text:?} / {first:?}"
         );
         // The longest time left and speed fit that line whole.
-        let longest = std::time::Duration::from_secs(2 * 3600 + 50 * 60);
+        let longest = std::time::Duration::from_mins(2 * 60 + 50);
         let time = crate::op_center::duration_text(longest);
         let pace = [
             t!("ops.eta", time = time).into_owned(),
-            t!("ops.rate_bytes", size = arke_core::format::format_size(999 << 20)).into_owned(),
+            t!(
+                "ops.rate_bytes",
+                size = arke_core::format::format_size(999 << 20)
+            )
+            .into_owned(),
         ]
         .join(&t!("ops.separator"));
         let room = under.size.width - (crate::theme::icon() + crate::theme::s_8());
         let wide = text_width(cx, &pace, crate::theme::fs_12());
-        assert!(wide <= room, "{locale}: {pace:?} is {wide:?}, the line {room:?}");
+        assert!(
+            wide <= room,
+            "{locale}: {pace:?} is {wide:?}, the line {room:?}"
+        );
     }
     rust_i18n::set_locale("en");
 

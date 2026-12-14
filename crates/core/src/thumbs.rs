@@ -971,7 +971,10 @@ mod tests {
         let fixed = cur_as_ico(&cur);
         assert_eq!(fixed[2], 1);
         assert_eq!(fixed[3..], cur[3..]);
-        assert!(matches!(cur_as_ico(&[0, 0, 2]), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(
+            cur_as_ico(&[0, 0, 2]),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     #[test]

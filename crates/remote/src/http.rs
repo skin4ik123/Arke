@@ -482,24 +482,21 @@ impl Transport for WinHttp {
         loop {
             let (status, location) = self.once(method, &url, &headers, &mut body, out, progress)?;
             let again = !matches!(body, Body::Stream { .. }) && redirects < MAX_REDIRECTS;
-            match next_hop(method, status, location.as_deref(), &url, again) {
-                Some((next, same)) => {
-                    if !same {
-                        log::info!("{method}: redirected to another server ({status})");
-                        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
-                    }
-                    url = next;
-                    redirects += 1;
+            let Some((next, same)) = next_hop(method, status, location.as_deref(), &url, again)
+            else {
+                if (300..400).contains(&status) {
+                    log::warn!(
+                        "{method} answered {status} with Location {location:?}, not followed"
+                    );
                 }
-                None => {
-                    if (300..400).contains(&status) {
-                        log::warn!(
-                            "{method} answered {status} with Location {location:?}, not followed"
-                        );
-                    }
-                    return Ok(status);
-                }
+                return Ok(status);
+            };
+            if !same {
+                log::info!("{method}: redirected to another server ({status})");
+                headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
             }
+            url = next;
+            redirects += 1;
         }
     }
 }

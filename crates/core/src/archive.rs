@@ -2959,9 +2959,14 @@ mod tests {
         fs::write(dest.join("dir").join("a.txt"), "hello").unwrap();
         fs::write(dest.join("b.txt"), "user data").unwrap();
         let cancel = AtomicBool::new(false);
-        let summary =
-            bsdtar::extract_staged(&tar, ArchiveKind::Rar, &path, &dest, &opts(&cancel, &|_| {}))
-                .unwrap();
+        let summary = bsdtar::extract_staged(
+            &tar,
+            ArchiveKind::Rar,
+            &path,
+            &dest,
+            &opts(&cancel, &|_| {}),
+        )
+        .unwrap();
         assert_eq!(
             (summary.files, summary.skipped_existing),
             (2, 1),

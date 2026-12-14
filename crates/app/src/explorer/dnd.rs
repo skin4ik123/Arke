@@ -855,6 +855,10 @@ fn report<T: 'static>(
     cx: &mut App,
 ) {
     let pos = e.event.position;
+    let shows_effect = shows_ole_effect(
+        TypeId::of::<T>() == TypeId::of::<ExternalPaths>(),
+        cx.has_global::<DraggingOutside>(),
+    );
     let hover = cx.default_global::<DropHover>();
     if hover.at != pos {
         *hover = DropHover {
@@ -884,10 +888,7 @@ fn report<T: 'static>(
             });
         }
     }
-    if shows_ole_effect(
-        TypeId::of::<T>() == TypeId::of::<ExternalPaths>(),
-        cx.has_global::<DraggingOutside>(),
-    ) {
+    if shows_effect {
         let effect = hover.place.as_ref().and_then(|p| p.decision.ole_effect);
         crate::platform::sys::show_drop_effect(effect);
     }

@@ -171,7 +171,7 @@ mod tests {
         let bytes = tile.as_bytes(0).expect("one frame");
         let base = i64::from(channel(color.g));
         let (mut sum, mut lighter, mut darker) = (0_i64, 0_usize, 0_usize);
-        for texel in bytes.chunks_exact(4) {
+        for texel in bytes.as_chunks::<4>().0 {
             assert_eq!(texel[3], channel(color.a), "the frame's opacity everywhere");
             let g = i64::from(texel[1]);
             sum += g - base;

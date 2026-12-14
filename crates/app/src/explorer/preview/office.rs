@@ -732,42 +732,41 @@ fn sheet_grid_at(
             .text_color(theme::text_subtle()),
     )
     .child(numbers);
-    let cells = div()
-        .absolute()
-        .left_0()
-        .top(row_y(first))
-        .flex()
-        .flex_col()
-        .children(sheet.rows[first..last].iter().enumerate().map(|(i, row)| {
-            div()
-                .h(heights[first + i])
-                .flex()
-                .flex_none()
-                .children(widths.iter().enumerate().map(|(c, w)| {
-                    let cell = row.get(c);
-                    hairline(
-                        div()
-                            .w(*w)
-                            .h_full()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .px(theme::s_6())
-                            .border_r_1()
-                            .border_b_1(),
-                    )
-                    .when(cell.is_some_and(|c| c.numeric), Styled::justify_end)
-                    .when(cell.is_some_and(|c| c.bold), |d| {
-                        d.font_weight(theme::FW_STRONG)
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(cell.map_or_default(|c| c.text.clone()))),
-                    )
-                }))
-        }));
+    let cells =
+        div()
+            .absolute()
+            .left_0()
+            .top(row_y(first))
+            .flex()
+            .flex_col()
+            .children(sheet.rows[first..last].iter().enumerate().map(|(i, row)| {
+                div().h(heights[first + i]).flex().flex_none().children(
+                    widths.iter().enumerate().map(|(c, w)| {
+                        let cell = row.get(c);
+                        hairline(
+                            div()
+                                .w(*w)
+                                .h_full()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .px(theme::s_6())
+                                .border_r_1()
+                                .border_b_1(),
+                        )
+                        .when(cell.is_some_and(|c| c.numeric), Styled::justify_end)
+                        .when(cell.is_some_and(|c| c.bold), |d| {
+                            d.font_weight(theme::FW_STRONG)
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(SharedString::from(cell.map_or_default(|c| c.text.clone()))),
+                        )
+                    }),
+                )
+            }));
     // Both axes scroll, so the plain wheel goes up and down and Shift+wheel (or a sideways swipe)
     // goes along the columns. The bars sit over the cells, not over the header or the note.
     let body = div()

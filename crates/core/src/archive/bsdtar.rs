@@ -691,13 +691,19 @@ mod tests {
     fn warnings_pass_only_when_every_listed_file_is_whole() {
         let on_disk = [staged(r"dir\A.txt", 5), staged("b.bin", 7)];
         let listed = listing(&[("dir/a.txt", 5), ("b.bin", 7)], true);
-        assert!(all_there(&on_disk, &listed), "names compare as paths, any case");
+        assert!(
+            all_there(&on_disk, &listed),
+            "names compare as paths, any case"
+        );
         let short = listing(&[("dir/a.txt", 5), ("b.bin", 9)], true);
         assert!(!all_there(&on_disk, &short), "a file shorter than listed");
         let missing = listing(&[("dir/a.txt", 5), ("b.bin", 7), ("c.txt", 1)], true);
         assert!(!all_there(&on_disk, &missing), "a file that never came out");
         let partial = listing(&[("dir/a.txt", 5), ("b.bin", 7)], false);
-        assert!(!all_there(&on_disk, &partial), "a listing cut short proves nothing");
+        assert!(
+            !all_there(&on_disk, &partial),
+            "a listing cut short proves nothing"
+        );
     }
 
     /// Only a broken pax stream is retried with tar.exe's own extraction, not a refusal or a

@@ -1121,7 +1121,9 @@ mod tests {
             verb: "op.paste",
             subject: None,
             progress: Arc::clone(&progress),
-            started: now - Duration::from_secs(20),
+            started: now
+                .checked_sub(Duration::from_secs(20))
+                .expect("a clock 20 s on"),
             state: JobState::Running,
             undo: None,
             redo: None,
@@ -1140,7 +1142,12 @@ mod tests {
         // Half done in 20 seconds, 136 MB in the last 2.
         progress.work_total.store(1000, Ordering::Relaxed);
         progress.work_done.store(500, Ordering::Relaxed);
-        job.samples.push_back((now - Duration::from_secs(2), 100, 0));
+        job.samples.push_back((
+            now.checked_sub(Duration::from_secs(2))
+                .expect("a clock 2 s on"),
+            100,
+            0,
+        ));
         job.samples.push_back((now, 226, 136_000_000));
         let speed = job.speed_text().expect("a speed");
         let left = t!(
@@ -1149,12 +1156,18 @@ mod tests {
         )
         .into_owned();
         let sep = t!("ops.separator").into_owned();
-        assert_eq!(job.toast_lines(), (done.clone(), Some(format!("{left}{sep}{speed}"))));
+        assert_eq!(
+            job.toast_lines(),
+            (done.clone(), Some(format!("{left}{sep}{speed}")))
+        );
         assert_eq!(job.detail(), format!("{done}{sep}{speed}{sep}{left}"));
 
         // Stopping: the state, and nothing under it.
         progress.cancel.store(true, Ordering::Relaxed);
-        assert_eq!(job.toast_lines(), (t!("ops.state_stopping").into_owned(), None));
+        assert_eq!(
+            job.toast_lines(),
+            (t!("ops.state_stopping").into_owned(), None)
+        );
     }
 
     #[test]

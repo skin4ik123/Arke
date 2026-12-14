@@ -997,6 +997,9 @@ mod tests {
         assert!(!wants_system_icon(&file("arrow.cur", 1)));
         assert!(!wants_type_icon(&file("arrow.cur", 1)));
         // Not one Windows is asked for when too big: the picture is the file's own.
-        assert!(!can_oversized_thumbnail(&file("arrow.cur", MAX_THUMBNAIL_SOURCE + 1)));
+        assert!(!can_oversized_thumbnail(&file(
+            "arrow.cur",
+            MAX_THUMBNAIL_SOURCE + 1
+        )));
     }
 }

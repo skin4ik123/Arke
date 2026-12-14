@@ -1720,7 +1720,10 @@ mod tests {
         // A copy is made; the pane's list has it, the disk's listing is not what is used.
         fs.emit_changed(root, &["a - Copy.png"]);
         let now: RootListing = Arc::new(vec![dir("sub"), file("a.png"), file("a - Copy.png")]);
-        settle(&rx, svc.set_listed(Query::parse("", Clock::default()), None));
+        settle(
+            &rx,
+            svc.set_listed(Query::parse("", Clock::default()), None),
+        );
         let g = svc.set_listed(png(), Some(now));
         assert_eq!(
             sorted(&settle(&rx, g)),

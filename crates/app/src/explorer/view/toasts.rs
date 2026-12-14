@@ -872,7 +872,9 @@ fn toast_keyed(
     keys: Option<&ToastKeys>,
 ) -> AnyElement {
     crate::motion::appear(
-        div().child(toast_body(id, icon, text, None, tone, progress, actions, keys)),
+        div().child(toast_body(
+            id, icon, text, None, tone, progress, actions, keys,
+        )),
         gpui::ElementId::Name(format!("{id}-appear").into()),
         0.,
         crate::motion::NUDGE,
@@ -1073,27 +1075,28 @@ fn toast_row(
         .gap_x(theme::s_8())
         .gap_y(theme::s_4());
     let row = if wrap { row.flex_wrap() } else { row };
-    let row = row.child(
-        // Grows from the message's own width (not `flex_1`'s zero basis), so a message too wide
-        // to sit beside the buttons pushes them to the next line.
-        div()
-            .flex_auto()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(theme::s_8())
-            .child(glyph)
-            .child({
-                let message = div().debug_selector(move || format!("{id}-text")).min_w_0();
-                let message = if wrap {
-                    message.line_clamp(TOAST_LINES).text_ellipsis()
-                } else {
-                    message.truncate()
-                };
-                message.child(text)
-            }),
-    )
-    .children(buttons);
+    let row = row
+        .child(
+            // Grows from the message's own width (not `flex_1`'s zero basis), so a message too wide
+            // to sit beside the buttons pushes them to the next line.
+            div()
+                .flex_auto()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(theme::s_8())
+                .child(glyph)
+                .child({
+                    let message = div().debug_selector(move || format!("{id}-text")).min_w_0();
+                    let message = if wrap {
+                        message.line_clamp(TOAST_LINES).text_ellipsis()
+                    } else {
+                        message.truncate()
+                    };
+                    message.child(text)
+                }),
+        )
+        .children(buttons);
     let Some(under) = under else {
         return row.into_any_element();
     };

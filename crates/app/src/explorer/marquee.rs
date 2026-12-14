@@ -379,7 +379,12 @@ impl Explorer {
     /// (#1270). `fallback` is used before the first layout.
     fn laid_out_item_height(&self, fallback: Pixels) -> Pixels {
         let items = self.measured.grid_items;
-        let contents = self.scroll.0.borrow().last_item_size.map(|s| s.contents.height);
+        let contents = self
+            .scroll
+            .0
+            .borrow()
+            .last_item_size
+            .map(|s| s.contents.height);
         match contents {
             Some(h) if items > 0 && h > Pixels::ZERO => h / items as f32,
             _ => fallback,

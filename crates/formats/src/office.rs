@@ -1098,9 +1098,7 @@ fn parse_cell_styles(part: &Part) -> Result<Vec<CellStyle>, OfficeError> {
                     attr(&e, "numFmtId")
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(0),
-                    attr(&e, "fontId")
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0),
+                    attr(&e, "fontId").and_then(|v| v.parse().ok()).unwrap_or(0),
                 )),
                 _ => {}
             },
