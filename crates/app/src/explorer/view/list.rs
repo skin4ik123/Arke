@@ -501,6 +501,7 @@ impl Explorer {
             .as_ref()
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let columns = self.columns_active();
+        let (dx, dy) = self.cascade_from();
         let rows = range
             .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
             .enumerate()
@@ -535,6 +536,11 @@ impl Explorer {
                     })
                     // Cut items pending paste are drawn semi-transparent, like Explorer.
                     .when(is_cut, |d| d.opacity(0.5))
+                    // A folder just gone to: the rows come in one after another.
+                    .map(|row| {
+                        let opacity = if is_cut { 0.5 } else { 1. };
+                        self.arrival.cascade(row, k as f32, opacity, dx, dy)
+                    })
                     // Just copied: a flash over the row's wash, under its content.
                     .children(copied.map(|serial| copy_flash(serial, false)))
                     .child(
@@ -804,8 +810,10 @@ impl Explorer {
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let tile = self.tile();
         let left = self.measured.grid_left;
+        let (dx, dy) = self.cascade_from();
         rows.into_iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(down, row)| {
                 let tiles: Vec<AnyElement> = (row.start..row.end.min(entries.len()))
                     .map(|ix| {
                         let entry = &entries[ix];
@@ -853,6 +861,15 @@ impl Explorer {
                             .gap(theme::s_4())
                             .when(entry.is_hidden(), |d| d.text_color(theme::text_subtle()))
                             .when(cut.get(k).copied().unwrap_or(false), |d| d.opacity(0.5))
+                            // A folder just gone to: the tiles come in row by row, a little
+                            // later along each row, as a wave from the top left.
+                            .map(|shell| {
+                                let along = (ix - row.start) as f32;
+                                let is_cut = cut.get(k).copied().unwrap_or(false);
+                                let opacity = if is_cut { 0.5 } else { 1. };
+                                let place = down as f32 + along * 0.3;
+                                self.arrival.cascade(shell, place, opacity, dx, dy)
+                            })
                             // Just copied: a flash under the tile's content.
                             .children(flash_at(flash.as_ref(), k).map(|s| copy_flash(s, true)))
                             .child(
@@ -1472,6 +1489,22 @@ impl Explorer {
         }
     }
 
+    /// Whether a folder's contents arrive row by row ([`Self::cascade_from`]): its items are
+    /// shown as rows or tiles, not photos, search results or a message.
+    fn rows_cascade(&self) -> bool {
+        !self.search.mode
+            && !self.show_loading
+            && self.view_mode != ViewMode::Photos
+            && self.view().is_some_and(|v| !v.is_empty())
+    }
+
+    /// Where a cascading row or tile comes in from: the way the folder was gone to.
+    fn cascade_from(&self) -> (f32, f32) {
+        let (dx, dy) = self.arrival_from;
+        let k = crate::motion::CASCADE / crate::motion::ARRIVE;
+        (dx * k, dy * k)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the list's key actions, one line each, then its parts"
@@ -1490,11 +1523,19 @@ impl Explorer {
             self.view().map_or(0, |v| v.len())
         };
         // A refresh just landed: the list fades back in from blank (#612), styled in place; a
-        // folder just gone to arrives from the way it was gone to.
+        // folder just gone to arrives from the way it was gone to: its rows or tiles one after
+        // another (`render_rows`, `render_tile_rows`), anything else (photos, a message) whole.
         let (dx, dy) = self.arrival_from;
-        self.arrival
-            .arrive(self.refresh_flash.list(div(), window), window, dx, dy)
-            .id("file-list")
+        let list = self.refresh_flash.list(div(), window);
+        let list = if self.rows_cascade() {
+            if self.arrival.cascading() {
+                window.request_animation_frame();
+            }
+            list
+        } else {
+            self.arrival.arrive(list, window, dx, dy)
+        };
+        list.id("file-list")
             .debug_selector(|| "file-list".to_owned())
             .a11y_list(|| self.list_a11y_label(), count)
             .key_context("FileList")

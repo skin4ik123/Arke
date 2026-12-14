@@ -14,7 +14,8 @@ carefully, for 60, 75, 120 and 144 Hz screens. This is how Prostor moves, and wh
 | Flyout, dialog, toast, card, panel (`enter` + `slide_in`) | 240 ms | `spring_soft` | 6 / 12 / 16 px (`NUDGE`, `SLIDE`, `SLIDE_LG`) | full by 70 % |
 | Start's launcher (`rise`) | 320 ms | `spring_soft` | 56 px out of the taskbar's side (`START_RISE`), clipped by its window as Windows 11's Start | as above |
 | Overview of the windows (Win+Tab, `taskbar/overview.rs`) | 440 ms out, 340 ms back | `spring_soft` | each window's live picture (DWM) from its place, or its taskbar button, to a grid cell | wallpaper and dim full by half way; titles from 60 % |
-| A folder's contents after navigating (`Cue::arrive`) | 240 ms | `spring_soft` | 28 px: from the right going in or forward, the left going back or up, below elsewhere | from 25 %, full by 40 % |
+| A folder's rows or tiles after navigating or switching tabs (`Cue::cascade`) | 240 ms each, 16 ms apart down the first 12 rows (tiles: a third of a step more along a row) | `spring_soft` | 36 px (`CASCADE`): from the right going in or forward, the left going back or up, below elsewhere | each full by a third of its time |
+| A folder's other contents (photos, a message) after navigating (`Cue::arrive`) | 240 ms | `spring_soft` | 28 px, as above | from 25 %, full by 40 % |
 | Taskbar: program starting from its button | 560 ms a hop, until a window shows (6 s at most) | parabola | 7 px up | — |
 | Taskbar: the window in front's line | 240 ms | `spring_soft` | grows 6 → 16 px | — |
 | Leaving (menus, flyouts) (`exit`) | 120 ms | linear fade, eased-in move | small | linear |
@@ -39,18 +40,19 @@ is logged at start: `motion: Auto animates: …`.
    only draws more steps of it. Nothing counts frames.
 2. **Cheap properties only.** Offsets and opacity: no layout changes (sizes animate only on tiny
    elements such as the taskbar's line), no blur, no scale (GPUI can't scale a subtree).
-3. **Seen at once.** Opacity is full early; the spring finishes the move. Nothing fades from or
-   to blank where the user is looking (a folder's contents start at 25 %).
+3. **Seen at once.** Opacity is full early; the spring finishes the move. Only a folder's rows
+   start blank, and the first is in by 80 ms: the cascade is the one moment meant to be noticed
+   (Artur, 14.12: «никакого вау эффекта нет»).
 4. **Arrival follows the way gone.** Into a folder from the right, back or up from the left.
 5. **Never in the way.** Choosing something closes at once; only dismissing fades. Elements are
    laid out in their final place from the first frame, so a click during an animation lands.
 6. **Off when it should be.** Windows' "Animation effects" off, Settings › Animations › Off, or a
-   computer that can't draw it smoothly (Auto: more than 9 of 30 frames late, a menu's or tip's
-   first three frames not counted because Windows takes a moment to show their window).
+   computer that can't draw it smoothly right now (Auto: a pause of a minute after half of 30
+   frames came late, a menu's or tip's first three frames not counted because Windows takes a
+   moment to show their window).
 
 ## Still to do
 
-- Tabs switching, the Home page and settings pages arriving as folders do.
 - Windows' own window animations: minimizing goes into Prostor's taskbar button (0.1.30, DWM's
   own animation pointed at the button); the overview of the windows replaces Task View (0.1.31).
   Alt+Tab is still Windows'.

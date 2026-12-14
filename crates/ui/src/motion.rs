@@ -93,6 +93,14 @@ pub const HOVER_FADE: Duration = Duration::from_millis(160);
 pub const ARRIVE: f32 = 28.;
 /// The opacity a folder's contents start their arrival at.
 pub const ARRIVE_FROM: f32 = 0.25;
+/// A folder's rows (or rows of tiles) arriving one after another, this far apart, as
+/// Windows 11's File Explorer brings items in: the first at once, then down the list.
+pub const CASCADE_STEP: Duration = Duration::from_millis(16);
+/// How many places down a cascade the rows keep starting later; those further down start with
+/// the last of them, so a tall window doesn't wait.
+pub const CASCADE_PLACES: f32 = 12.;
+/// A cascade's travel: a little more than a whole list's ([`ARRIVE`]), each row on its own.
+pub const CASCADE: f32 = 36.;
 
 /// Entrance offset for flyouts dropping from their button.
 pub const NUDGE: f32 = 6.;
@@ -540,6 +548,42 @@ impl Cue {
         el.opacity(ARRIVE_FROM + (1. - ARRIVE_FROM) * shown)
             .left(px(dx * (1. - moved)))
             .top(px(dy * (1. - moved)))
+    }
+
+    /// Whether a cascade ([`Cue::cascade`]) started by the cue is still playing: the view that
+    /// owns the cue asks for the next frame while it is.
+    pub fn cascading(&self) -> bool {
+        self.cascade_at(Instant::now(), CASCADE_PLACES).is_some()
+    }
+
+    /// The item `place` steps down a cascade (a row's place from the top of what is shown, or
+    /// part of a step along a row of tiles), arriving from (`dx`, `dy`) after the ones above it,
+    /// as [`Cue::arrive`] does for a whole list; drawn at `opacity` once it is in. Styled in
+    /// place; the caller asks for frames while [`Cue::cascading`].
+    pub fn cascade<E: Styled>(&self, el: E, place: f32, opacity: f32, dx: f32, dy: f32) -> E {
+        let Some(t) = self.cascade_at(Instant::now(), place) else {
+            return el;
+        };
+        if !enabled() {
+            return el;
+        }
+        if place == 0. {
+            note_frame();
+        }
+        let moved = spring_soft(t);
+        let shown = (t * 3.).min(1.);
+        el.opacity(opacity * shown)
+            .left(px(dx * (1. - moved)))
+            .top(px(dy * (1. - moved)))
+    }
+
+    /// Linear progress (0 to 1) through [`BASE`] at `now` of the item `place` steps down a
+    /// cascade: 0 until its turn comes, `None` before the cue fired and once the item is in.
+    pub(crate) fn cascade_at(&self, now: Instant, place: f32) -> Option<f32> {
+        let elapsed = now.saturating_duration_since(self.at?);
+        let wait = CASCADE_STEP.mul_f32(place.clamp(0., CASCADE_PLACES));
+        (elapsed < wait + BASE)
+            .then(|| elapsed.saturating_sub(wait).as_secs_f32() / BASE.as_secs_f32())
     }
 
     /// [`Cue::progress_at`] now, for drawing code that has no `Window`: while it is `Some`, the
@@ -1336,6 +1380,40 @@ mod tests {
                 .is_some_and(|t| (t - 0.5).abs() < 1e-3)
         );
         assert!(cue.progress_at(at + BASE).is_none(), "over");
+        force_for_test(false);
+    }
+
+    /// A cascade's rows each take `BASE`, one `CASCADE_STEP` after the one above, up to
+    /// `CASCADE_PLACES` down; further rows start with the last of those.
+    #[test]
+    fn a_cascade_brings_rows_in_one_after_another() {
+        force_for_test(true);
+        let mut cue = Cue::default();
+        assert!(
+            cue.cascade_at(Instant::now(), 0.).is_none(),
+            "nothing fired yet"
+        );
+        cue.fire();
+        let at = cue.at.expect("fired");
+        let step = CASCADE_STEP;
+        assert!(cue.cascade_at(at, 0.).is_some_and(|t| t.abs() < 1e-6));
+        assert!(
+            cue.cascade_at(at + step * 3, 3.)
+                .is_some_and(|t| t.abs() < 1e-6),
+            "the fourth row starts three steps late"
+        );
+        assert!(cue.cascade_at(at + step * 2, 3.).is_some_and(|t| t == 0.));
+        assert!(cue.cascade_at(at + BASE, 0.).is_none(), "the first is in");
+        assert!(
+            cue.cascade_at(at + BASE, 3.).is_some(),
+            "the fourth isn't yet"
+        );
+        let last = step.mul_f32(CASCADE_PLACES) + BASE;
+        assert_eq!(
+            cue.cascade_at(at + last / 2, 40.),
+            cue.cascade_at(at + last / 2, CASCADE_PLACES)
+        );
+        assert!(cue.cascade_at(at + last, 40.).is_none(), "all in");
         force_for_test(false);
     }
 }
