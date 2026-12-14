@@ -43,6 +43,161 @@ const ZOOM_STEP: f32 = 1.15;
 /// The furthest the picture zooms in, in screen pixels per picture pixel.
 const ZOOM_MAX: f32 = 16.;
 
+/// The crop frame's handles reach this far around its corners and sides (screen pixels).
+const CROP_REACH: f32 = 12.;
+
+/// The smallest crop frame, in the picture's own pixels.
+const CROP_MIN: f32 = 16.;
+
+/// The crop being set (C): the part kept, in the picture's own pixels as it is shown (upright),
+/// and the drag changing it.
+#[derive(Clone, Copy, Debug)]
+struct Crop {
+    /// Left, top, right, bottom.
+    rect: [f32; 4],
+    drag: Option<CropDrag>,
+    /// The copy is being written.
+    saving: bool,
+}
+
+/// A drag of the crop frame.
+#[derive(Clone, Copy, Debug)]
+struct CropDrag {
+    /// The sides that follow the pointer: left, top, right, bottom (all four move the frame).
+    sides: [bool; 4],
+    /// Where it started (picture pixels) and the frame then.
+    from: (f32, f32),
+    rect: [f32; 4],
+}
+
+/// Which sides of the frame `rect` a press at `(x, y)` takes, `reach` around them (picture
+/// pixels): a corner two, a side one, inside all four (a move); `None` outside (a new frame).
+fn crop_grab(rect: [f32; 4], (x, y): (f32, f32), reach: f32) -> Option<[bool; 4]> {
+    let [l, t, r, b] = rect;
+    if x < l - reach || x > r + reach || y < t - reach || y > b + reach {
+        return None;
+    }
+    let near = |a: f32, b: f32| (a - b).abs() <= reach;
+    let sides = [near(x, l), near(y, t), near(x, r), near(y, b)];
+    Some(if sides.contains(&true) {
+        sides
+    } else {
+        [true; 4]
+    })
+}
+
+/// The frame `rect` with its `sides` moved by `(dx, dy)`, kept inside a picture `size` big and
+/// at least [`CROP_MIN`] across.
+fn crop_dragged(
+    rect: [f32; 4],
+    sides: [bool; 4],
+    (dx, dy): (f32, f32),
+    (w, h): (f32, f32),
+) -> [f32; 4] {
+    let [l, t, r, b] = rect;
+    if sides == [true; 4] {
+        let dx = dx.max(-l).min(w - r);
+        let dy = dy.max(-t).min(h - b);
+        return [l + dx, t + dy, r + dx, b + dy];
+    }
+    let l = if sides[0] {
+        (l + dx).min(r - CROP_MIN).max(0.)
+    } else {
+        l
+    };
+    let t = if sides[1] {
+        (t + dy).min(b - CROP_MIN).max(0.)
+    } else {
+        t
+    };
+    let r = if sides[2] {
+        (r + dx).max(l + CROP_MIN).min(w)
+    } else {
+        r
+    };
+    let b = if sides[3] {
+        (b + dy).max(t + CROP_MIN).min(h)
+    } else {
+        b
+    };
+    [l, t, r, b]
+}
+
+/// Whether a picture at `path` can be cropped here: the formats read whole in this process (not
+/// HEIC and AVIF, drawn by Windows, nor a camera's raw file).
+fn croppable(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map_or_else(String::new, str::to_ascii_lowercase);
+    !matches!(ext.as_str(), "heic" | "heif" | "hif" | "avif")
+        && !arke_core::raw::is_raw_extension(&ext)
+}
+
+/// Writes the part `(x, y, w, h)` (upright pixels) of the picture at `path` as a copy beside it,
+/// "name (cropped).jpg" (a PNG for the other formats), never over a file; the copy's path.
+/// Background thread.
+fn save_cropped(
+    fs: &dyn arke_core::fs::Fs,
+    path: &Path,
+    (x, y, w, h): (u32, u32, u32, u32),
+) -> Result<PathBuf, String> {
+    use image::ImageDecoder as _;
+    use std::io::Write as _;
+    let bytes = fs.read(path, MAX_PHOTO_BYTES).map_err(|e| e.to_string())?;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .into_decoder()
+        .map_err(|e| e.to_string())?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    picture.apply_orientation(orientation);
+    let part = picture.crop_imm(x, y, w, h);
+    let jpeg = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "jfif"));
+    let dir = path.parent().ok_or("no folder")?;
+    let stem = path
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let stem = format!("{stem} ({})", t!("photos.cropped_suffix"));
+    let name = arke_core::path::unique_file_name(&stem, if jpeg { "jpg" } else { "png" }, |n| {
+        dir.join(n).exists()
+    });
+    let out = dir.join(name);
+    let file = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&out)
+        .map_err(|e| e.to_string())?;
+    let mut writer = std::io::BufWriter::new(file);
+    let written = if jpeg {
+        part.to_rgb8()
+            .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut writer,
+                92,
+            ))
+    } else {
+        part.write_with_encoder(image::codecs::png::PngEncoder::new(&mut writer))
+    };
+    if let Err(err) = written
+        .map_err(|e| e.to_string())
+        .and_then(|()| writer.flush().map_err(|e| e.to_string()))
+    {
+        drop(writer);
+        let _ = std::fs::remove_file(&out);
+        return Err(err);
+    }
+    Ok(out)
+}
+
+/// A point in the picture's own pixels, the picture's size there, and its scale on the screen.
+type InPicture = ((f32, f32), (f32, f32), f32);
+
 /// How long each picture shows in a slide show.
 const SLIDE_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
 
@@ -127,6 +282,7 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
                 note: None,
                 info: false,
                 slides: None,
+                crop: None,
                 focus: cx.focus_handle(),
             };
             viewer.load(window, cx);
@@ -197,6 +353,8 @@ pub(crate) struct PhotoViewer {
     /// A slide show (F5): the task stepping on, and whether it filled the screen itself (it gives
     /// the screen back when it stops).
     slides: Option<(Task<()>, bool)>,
+    /// The crop being set (C).
+    crop: Option<Crop>,
     focus: FocusHandle,
 }
 
@@ -451,6 +609,275 @@ impl PhotoViewer {
         .detach();
     }
 
+    /// Where the picture `shown` is drawn on the stage: its top left, and screen pixels per
+    /// picture pixel.
+    fn placed(&self, shown: &Shown) -> (f32, f32, f32) {
+        let scale = self.zoom.unwrap_or_else(|| self.fit(shown));
+        let w = shown.original.0 as f32 * scale;
+        let h = shown.original.1 as f32 * scale;
+        let left = (f32::from(self.stage.width) - w) / 2. + f32::from(self.pan.x);
+        let top = (f32::from(self.stage.height) - h) / 2. + f32::from(self.pan.y);
+        (left, top, scale)
+    }
+
+    /// A point of the window (the pointer) in the picture's own pixels, kept inside it; and the
+    /// picture's size and its scale on the screen.
+    fn in_picture(&self, at: Point<Pixels>) -> Option<InPicture> {
+        let shown = self.shown()?;
+        let (left, top, scale) = self.placed(shown);
+        let size = (shown.original.0 as f32, shown.original.1 as f32);
+        let x = (f32::from(at.x - self.stage_at.x) - left) / scale;
+        let y = (f32::from(at.y - self.stage_at.y) - top) / scale;
+        Some(((x.max(0.).min(size.0), y.max(0.).min(size.1)), size, scale))
+    }
+
+    /// Crop (C): a frame over the whole picture, fitted to the window, to drag in.
+    fn start_crop(&mut self, cx: &mut Context<Self>) {
+        let (Some(path), Some(shown)) = (self.current(), self.shown()) else {
+            return;
+        };
+        if !croppable(path) {
+            self.note = Some(t!("photos.cant_crop").into_owned().into());
+            cx.notify();
+            return;
+        }
+        let rect = [0., 0., shown.original.0 as f32, shown.original.1 as f32];
+        // A slide show stops: the picture stays to be cropped.
+        self.slides = None;
+        self.zoom = None;
+        self.pan = point(px(0.), px(0.));
+        self.note = None;
+        self.crop = Some(Crop {
+            rect,
+            drag: None,
+            saving: false,
+        });
+        cx.notify();
+    }
+
+    /// A press on the stage while cropping: a corner or a side of the frame, the frame to move,
+    /// or a new frame from here.
+    fn crop_press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(((x, y), (w, h), scale)) = self.in_picture(at) else {
+            return;
+        };
+        let Some(crop) = self.crop.as_mut().filter(|c| !c.saving) else {
+            return;
+        };
+        let (sides, rect) = match crop_grab(crop.rect, (x, y), CROP_REACH / scale) {
+            Some(sides) => (sides, crop.rect),
+            None => (
+                [false, false, true, true],
+                [x, y, (x + CROP_MIN).min(w), (y + CROP_MIN).min(h)],
+            ),
+        };
+        crop.rect = rect;
+        crop.drag = Some(CropDrag {
+            sides,
+            from: (x, y),
+            rect,
+        });
+        cx.notify();
+    }
+
+    /// The pointer moving with the frame taken.
+    fn crop_move(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(((x, y), size, _)) = self.in_picture(at) else {
+            return;
+        };
+        let Some(crop) = self.crop.as_mut() else {
+            return;
+        };
+        if let Some(drag) = crop.drag {
+            crop.rect = crop_dragged(
+                drag.rect,
+                drag.sides,
+                (x - drag.from.0, y - drag.from.1),
+                size,
+            );
+            cx.notify();
+        }
+    }
+
+    /// Saves the part in the frame as a copy beside the picture and shows it.
+    fn save_crop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.current().cloned() else {
+            return;
+        };
+        let Some(crop) = self.crop.as_mut().filter(|c| !c.saving) else {
+            return;
+        };
+        crop.saving = true;
+        let [l, t, r, b] = crop.rect;
+        let whole = |v: f32| v.round().max(0.) as u32;
+        let part = (whole(l), whole(t), whole(r - l).max(1), whole(b - t).max(1));
+        let fs = Arc::clone(&self.services.fs);
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let source = path.clone();
+            let made = cx
+                .background_executor()
+                .spawn(async move { save_cropped(&*fs, &source, part) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.crop = None;
+                match made {
+                    Ok(copy) => {
+                        let at = (this.index + 1).min(this.files.len());
+                        this.files.insert(at, copy.clone());
+                        this.step(at, window, cx);
+                        this.note = Some(
+                            t!("photos.cropped_saved", name = name_of(&copy))
+                                .into_owned()
+                                .into(),
+                        );
+                    }
+                    Err(err) => {
+                        log::info!("photos: {} not cropped: {err}", path.display());
+                        this.note = Some(t!("photos.cant_crop").into_owned().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The frame over the picture while cropping: the rest dimmed, the frame, its thirds and its
+    /// handles. Draws nothing that takes the pointer: the stage's handlers do.
+    fn crop_overlay(&self) -> Option<gpui::AnyElement> {
+        let crop = self.crop?;
+        let shown = self.shown()?;
+        let (left, top, scale) = self.placed(shown);
+        let [l, t, r, b] = crop.rect;
+        let (x0, y0, x1, y1) = (
+            left + l * scale,
+            top + t * scale,
+            left + r * scale,
+            top + b * scale,
+        );
+        let (sw, sh) = (f32::from(self.stage.width), f32::from(self.stage.height));
+        let shade = |x: f32, y: f32, w: f32, h: f32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w.max(0.)))
+                .h(px(h.max(0.)))
+                .bg(theme::video_scrim())
+        };
+        let line = |x: f32, y: f32, w: f32, h: f32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .bg(theme::video_ink())
+                .opacity(0.35)
+        };
+        let knob = |x: f32, y: f32| {
+            let side = 10.;
+            div()
+                .absolute()
+                .left(px(x - side / 2.))
+                .top(px(y - side / 2.))
+                .size(px(side))
+                .rounded(px(2.))
+                .bg(theme::video_ink())
+        };
+        let (w, h) = (x1 - x0, y1 - y0);
+        let (mx, my) = (x0 + w / 2., y0 + h / 2.);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(shade(0., 0., sw, y0))
+                .child(shade(0., y1, sw, sh - y1))
+                .child(shade(0., y0, x0, h))
+                .child(shade(x1, y0, sw - x1, h))
+                .child(line(x0 + w / 3., y0, 1., h))
+                .child(line(x0 + w * 2. / 3., y0, 1., h))
+                .child(line(x0, y0 + h / 3., w, 1.))
+                .child(line(x0, y0 + h * 2. / 3., w, 1.))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(x0))
+                        .top(px(y0))
+                        .w(px(w))
+                        .h(px(h))
+                        .border_2()
+                        .border_color(theme::video_ink()),
+                )
+                .children(
+                    [
+                        (x0, y0),
+                        (mx, y0),
+                        (x1, y0),
+                        (x1, my),
+                        (x1, y1),
+                        (mx, y1),
+                        (x0, y1),
+                        (x0, my),
+                    ]
+                    .map(|(x, y)| knob(x, y)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The bar while cropping: Cancel, the size kept, Save a copy.
+    fn crop_bar(crop: Crop, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::components::{Button, ButtonVariant};
+        let [l, t, r, b] = crop.rect;
+        let size = format!("{} × {}", (r - l).round(), (b - t).round());
+        div()
+            .absolute()
+            .bottom(theme::s_16())
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .px(theme::s_8())
+                    .py(theme::s_6())
+                    .rounded(theme::r_12())
+                    .bg(theme::overlay())
+                    .shadow(theme::elev_menu())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new("crop-cancel", t!("confirm.cancel").into_owned()).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                this.crop = None;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .px(theme::s_8())
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_muted())
+                            .child(size),
+                    )
+                    .child(
+                        Button::new("crop-save", t!("photos.save_copy").into_owned())
+                            .variant(ButtonVariant::Primary)
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                this.save_crop(window, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// Starts a slide show (full screen, the next picture every [`SLIDE_EVERY`], round to the
     /// first after the last), or stops the one showing.
     fn toggle_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -553,6 +980,19 @@ impl PhotoViewer {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
+        // Cropping: Enter saves the copy, Esc leaves the picture as it is; nothing else.
+        if self.crop.is_some() {
+            match keys.key.as_str() {
+                "enter" => self.save_crop(window, cx),
+                "escape" => {
+                    self.crop = None;
+                    cx.notify();
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         let shift = keys.modifiers.shift;
         let last = self.files.len().saturating_sub(1);
         match keys.key.as_str() {
@@ -568,6 +1008,7 @@ impl PhotoViewer {
             "delete" => self.delete(window, cx),
             "f11" | "f" => window.toggle_fullscreen(),
             "f5" => self.toggle_slides(window, cx),
+            "c" => self.start_crop(cx),
             "i" => {
                 self.info = !self.info;
                 cx.notify();
@@ -613,6 +1054,9 @@ impl PhotoViewer {
             format!("{} × {} · {percent}%", s.original.0, s.original.1)
         });
         let fullscreen = window.is_fullscreen();
+        if let Some(crop) = self.crop {
+            return Self::crop_bar(crop, cx);
+        }
         div()
             .absolute()
             .bottom(theme::s_16())
@@ -680,6 +1124,13 @@ impl PhotoViewer {
                                 this.turn(true, window, cx);
                             },
                         )),
+                    )
+                    .child(
+                        tool("photo-crop", Icon::Crop, t!("photos.crop").into()).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                this.start_crop(cx);
+                            }),
+                        ),
                     )
                     .child(
                         tool("photo-delete", Icon::Trash, t!("photos.delete").into()).on_click(
@@ -886,6 +1337,7 @@ impl Render for PhotoViewer {
                 .size_full(),
             )
             .children(picture)
+            .children(self.crop_overlay())
             .when(failed, |d| {
                 d.child(
                     div()
@@ -899,6 +1351,9 @@ impl Render for PhotoViewer {
                 )
             })
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                if this.crop.is_some() {
+                    return;
+                }
                 let delta = event.delta.pixel_delta(window.line_height()).y;
                 let notches = f32::from(delta) / f32::from(window.line_height()) / 3.;
                 if notches.abs() < f32::EPSILON {
@@ -910,6 +1365,10 @@ impl Render for PhotoViewer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if this.crop.is_some() {
+                        this.crop_press(event.position, cx);
+                        return;
+                    }
                     if event.click_count >= 2 {
                         // Fit, or the picture's own pixels where the pointer is.
                         if this.zoom.is_some() {
@@ -927,6 +1386,12 @@ impl Render for PhotoViewer {
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if this.crop.is_some() {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.crop_move(event.position, cx);
+                    }
+                    return;
+                }
                 if let Some((from, pan)) = this.drag
                     && event.pressed_button == Some(MouseButton::Left)
                     && this.zoom.is_some()
@@ -940,7 +1405,12 @@ impl Render for PhotoViewer {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.drag = None),
+                cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                    this.drag = None;
+                    if let Some(crop) = this.crop.as_mut() {
+                        crop.drag = None;
+                    }
+                }),
             )
             .child(bar)
             .when_some(taken, |d, taken| {
@@ -995,5 +1465,43 @@ impl Render for PhotoViewer {
             })
             .children(title)
             .child(stage_view)
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::{CROP_MIN, crop_dragged, crop_grab};
+
+    /// A press near a corner takes its two sides, near a side that one, inside the frame all
+    /// four (a move), and outside none (a new frame).
+    #[test]
+    fn a_press_takes_the_corner_the_side_or_the_whole_frame() {
+        let rect = [100., 100., 300., 200.];
+        assert_eq!(
+            crop_grab(rect, (102., 98.), 6.),
+            Some([true, true, false, false])
+        );
+        assert_eq!(
+            crop_grab(rect, (200., 203.), 6.),
+            Some([false, false, false, true])
+        );
+        assert_eq!(crop_grab(rect, (200., 150.), 6.), Some([true; 4]));
+        assert_eq!(crop_grab(rect, (20., 20.), 6.), None);
+    }
+
+    /// The frame moves whole inside the picture, and a side stops at the picture's edge and short
+    /// of the other side.
+    #[test]
+    fn the_frame_stays_in_the_picture_and_never_turns_inside_out() {
+        let size = (400., 300.);
+        let rect = [100., 100., 300., 200.];
+        assert_eq!(
+            crop_dragged(rect, [true; 4], (500., -500.), size),
+            [200., 0., 400., 100.]
+        );
+        let left = crop_dragged(rect, [true, false, false, false], (500., 0.), size);
+        assert!((left[0] - (300. - CROP_MIN)).abs() < 1e-3, "{left:?}");
+        let right = crop_dragged(rect, [false, false, true, false], (500., 0.), size);
+        assert!((right[2] - 400.).abs() < 1e-3, "{right:?}");
     }
 }

@@ -192,6 +192,8 @@ icons![
     Redo => "redo",
     // The photo viewer's turns
     RotateLeft => "rotate-left",
+    // The photo viewer's crop: two corners of a frame.
+    Crop => "crop",
     RotateRight => "rotate-right",
     CopyPath => "copy-path",
     Font => "font",
