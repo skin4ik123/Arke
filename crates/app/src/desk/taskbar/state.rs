@@ -361,7 +361,12 @@ impl Tasks {
                 this.flashing.retain(|w| alive.contains(w));
                 this.recent.retain(|w| alive.contains(w));
                 this.unknown.retain(|w, _| !alive.contains(w));
+                let started = std::time::Instant::now();
                 this.regroup(cx);
+                let took = started.elapsed();
+                if took.as_millis() >= 200 {
+                    log::info!("taskbar: the buttons regrouped in {} ms", took.as_millis());
+                }
                 this.reading = false;
                 if std::mem::take(&mut this.dirty) {
                     this.rescan_now(cx);

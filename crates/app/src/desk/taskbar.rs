@@ -109,6 +109,17 @@ const HOVER_CLOSE: Duration = Duration::from_millis(300);
 /// The next list's number.
 static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Runs `work`, and logs it when it held the UI thread long (a call Windows makes wait).
+fn timed<T>(what: &str, work: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    let done = work();
+    let took = started.elapsed();
+    if took >= Duration::from_millis(200) {
+        log::info!("taskbar: {what} took {} ms", took.as_millis());
+    }
+    done
+}
+
 /// The taskbars: one per screen, and what they all show.
 pub(super) struct Taskbars {
     tasks: Entity<Tasks>,
@@ -654,8 +665,8 @@ impl Bar {
     ) -> Self {
         let observe = cx.observe(&tasks, |this, tasks, cx| {
             let covered = tasks.read(cx).covered.contains(&this.screen.id);
-            this.keep_on_top(!covered);
-            this.refresh_list(cx);
+            timed("keeping the bar on top", || this.keep_on_top(!covered));
+            timed("its list again", || this.refresh_list(cx));
             cx.notify();
         });
         // The clock's UTC, and the look, follow Arke's settings.
