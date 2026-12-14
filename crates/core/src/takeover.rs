@@ -127,6 +127,13 @@ pub fn route_argument(arg: &str) -> Route {
         } else {
             std::borrow::Cow::Borrowed(parsing)
         };
+        // An archive file opens as a folder in Arke (`docs/fork/ARCHIVES.md`), not in Explorer's
+        // compressed folder.
+        if let Some(folder) = crate::archive::browse::folder_of(Path::new(parsing.as_ref()))
+            && Path::new(parsing.as_ref()).is_file()
+        {
+            return Route::Arke(Target::Folder(folder));
+        }
         return classify(&parsing, attrs)
             .map_or_else(|| Route::Explorer(parsing.to_string()), Route::Arke);
     }

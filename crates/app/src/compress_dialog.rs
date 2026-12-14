@@ -192,6 +192,7 @@ impl CompressDialog {
     /// One row of choices, the chosen one lit.
     fn choices<T: Copy + PartialEq + 'static>(
         id: &'static str,
+        title: SharedString,
         options: &[(T, SharedString)],
         chosen: T,
         pick: impl Fn(&mut Self, T, &mut Context<Self>) + Copy + 'static,
@@ -204,6 +205,8 @@ impl CompressDialog {
         crate::components::Segmented::new()
             .into_div()
             .id(id)
+            // A screen reader names the row by its title and reads its choices as radio buttons.
+            .a11y(gpui::Role::RadioGroup, title)
             .track_focus(row)
             // Left and Right move the choice, as in a group of radio buttons.
             .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
@@ -301,6 +304,7 @@ impl CompressDialog {
                 t!("compress.format"),
                 Self::choices(
                     "compress-format",
+                    t!("compress.format").into_owned().into(),
                     &formats,
                     main,
                     Self::set_format,
@@ -331,6 +335,7 @@ impl CompressDialog {
                     t!("compress.tar_with"),
                     Self::choices(
                         "compress-tar",
+                        t!("compress.tar_with").into_owned().into(),
                         &tars,
                         format,
                         Self::set_format,
@@ -356,6 +361,7 @@ impl CompressDialog {
                     t!("compress.level"),
                     Self::choices(
                         "compress-level",
+                        t!("compress.level").into_owned().into(),
                         &levels,
                         self.level,
                         |this, l, cx| {
@@ -380,6 +386,7 @@ impl CompressDialog {
                     t!("compress.method"),
                     Self::choices(
                         "compress-method",
+                        t!("compress.method").into_owned().into(),
                         &options,
                         chosen,
                         |this, m, cx| {
@@ -456,6 +463,7 @@ impl CompressDialog {
                 t!("compress.split"),
                 Self::choices(
                     "compress-volume",
+                    t!("compress.split").into_owned().into(),
                     &volumes,
                     self.volume,
                     |this, v, cx| {
