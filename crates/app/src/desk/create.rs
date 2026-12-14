@@ -28,7 +28,9 @@ const TYPE_ICON_PX: u32 = 32;
 
 /// The icon sizes Ctrl+mouse wheel steps through (Windows' small, medium and large are 32, 48 and
 /// 96 among them).
-const WHEEL_SIZES: [i32; 9] = [32, 40, 48, 64, 80, 96, 128, 192, 256];
+// 56 between Medium (48) and 64: a step up from Windows 10's Medium to about the size Windows
+// 11's pictures look at it (Artur, 14.12).
+const WHEEL_SIZES: [i32; 10] = [32, 40, 48, 56, 64, 80, 96, 128, 192, 256];
 
 /// The least time between two of those steps: a touchpad sends many small turns.
 const WHEEL_STEP: Duration = Duration::from_millis(120);
@@ -350,7 +352,8 @@ mod tests {
     /// Ctrl+wheel steps through the sizes, from in between to the next, and stops at the ends.
     #[test]
     fn the_wheel_steps_the_icon_size() {
-        assert_eq!(next_icon_size(48, true), Some(64));
+        assert_eq!(next_icon_size(48, true), Some(56));
+        assert_eq!(next_icon_size(56, true), Some(64));
         assert_eq!(next_icon_size(48, false), Some(40));
         assert_eq!(
             next_icon_size(50, false),
