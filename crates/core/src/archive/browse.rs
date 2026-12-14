@@ -700,15 +700,28 @@ fn stream_through_folder(
 
 /// A new empty folder under the temporary folder.
 fn staging_folder() -> Result<PathBuf, ArchiveError> {
+    let temp = std::env::temp_dir();
+    fresh_folder(&temp, "prostor-archive-")
+        .map_err(|source| ArchiveError::Create { path: temp, source })
+}
+
+/// A new folder in `parent` that nothing was in before: made in one step under a name not taken
+/// (never one that is there already, a link someone put in its way included).
+pub fn fresh_folder(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("prostor-archive-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|source| ArchiveError::Create {
-        path: dir.clone(),
-        source,
-    })?;
-    Ok(dir)
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    for _ in 0..100 {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = parent.join(format!("{prefix}{}-{nanos:x}-{n}", std::process::id()));
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 /// Where an item of the archive goes when `wanted` (paths of the archive's items) are
@@ -769,15 +782,21 @@ pub fn extract_some(
         workers: 1,
     };
     let mut summary = ExtractSummary::default();
+    // Nothing goes into or over a link that is in the destination (`Places`).
+    let places = super::Places::new(dest);
     let mut chosen: HashMap<usize, PathBuf> = HashMap::new();
     for item in contents.items() {
         if let (Some(index), Some(rel)) = (item.index, picked(&item.path, wanted)) {
-            chosen.insert(index, rel);
+            if places.clear(&rel) {
+                chosen.insert(index, rel);
+            } else {
+                summary.skipped_unsafe += 1;
+            }
         }
     }
     // Folders only paths name are made too, so an empty one comes out as well.
     for item in contents.items().iter().filter(|i| i.is_dir) {
-        if let Some(rel) = picked(&item.path, wanted) {
+        if let Some(rel) = picked(&item.path, wanted).filter(|rel| places.clear(rel)) {
             let target = dest.join(rel);
             fs::create_dir_all(&target).map_err(|source| ArchiveError::Create {
                 path: target,

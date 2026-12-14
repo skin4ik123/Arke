@@ -79,6 +79,10 @@ pub fn normalize(path: &Path) -> PathBuf {
 /// for a drive root (C:\), a server (\\server) and a remote server's root.
 pub fn parent(path: &Path) -> Option<PathBuf> {
     if let Some(url) = crate::remote::RemoteUrl::from_path(path) {
+        // An archive's top goes up to the folder the archive is in.
+        if url.scheme.is_archive() && url.is_root() {
+            return Path::new(&url.host).parent().map(Path::to_path_buf);
+        }
         return url.parent().map(|u| u.to_path());
     }
     if crate::net::bare_server(path).is_some() {
@@ -104,7 +108,12 @@ pub fn parent(path: &Path) -> Option<PathBuf> {
 /// root (`\\server\docs` -> `docs`, which is what its server lists). `None` for drive roots.
 pub fn leaf_name(path: &Path) -> Option<String> {
     if let Some(name) = path.file_name() {
-        return Some(name.to_string_lossy().into_owned());
+        let name = name.to_string_lossy();
+        // An archive opened as a folder is named as its file.
+        let name = name
+            .strip_suffix(crate::remote::ARCHIVE_MARK)
+            .unwrap_or(&name);
+        return Some(name.to_owned());
     }
     match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {

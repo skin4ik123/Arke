@@ -179,7 +179,6 @@ fn out_of_archive(
     target: &Path,
     sink: &Sink<'_>,
 ) -> Result<bool, RemoteError> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let folder = target
         .parent()
         .filter(|_| !(entry.is_dir_like() && target.exists()));
@@ -189,8 +188,8 @@ fn out_of_archive(
     if entry.is_dir_like() {
         sink.add_total(remotes.archive_size_under(url)?);
     }
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let stage = folder.join(format!(".prostor-extract-{}-{n}", std::process::id()));
+    // Made new in one step: never a folder (or a link) that was there.
+    let stage = arke_core::archive::browse::fresh_folder(folder, ".prostor-extract-")?;
     let result = remotes
         .extract_from_archive(std::slice::from_ref(url), &stage, sink)
         .and_then(|_| Ok(std::fs::rename(stage.join(&*entry.name), target)?));

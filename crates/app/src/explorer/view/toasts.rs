@@ -399,6 +399,7 @@ impl Explorer {
             let action: Option<(_, Listener)> = self.error_action.as_ref().map(|a| {
                 let label = match a {
                     ErrorAction::Retry(_) | ErrorAction::RetryOp(_) => t!("toast.retry"),
+                    ErrorAction::Login(path) if is_archive(path) => t!("toast.archive_password"),
                     ErrorAction::Login(_) => t!("toast.login"),
                     ErrorAction::OpenDefault(_) => t!("toast.open_default"),
                 };
@@ -1116,4 +1117,9 @@ impl NoticeToast {
             closing: None,
         }
     }
+}
+
+/// An archive opened as a folder (its password is asked, not a sign-in).
+fn is_archive(path: &std::path::Path) -> bool {
+    arke_core::remote::RemoteUrl::from_path(path).is_some_and(|u| u.scheme.is_archive())
 }

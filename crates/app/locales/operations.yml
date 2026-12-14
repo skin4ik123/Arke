@@ -358,6 +358,17 @@ archive_password.intro:
   ru: "«%{name}» защищен паролем."
   fr: "« %{name} » est protégé par mot de passe."
   ko: "“%{name}”은(는) 암호로 보호되어 있습니다."
+archive_password.open:
+  en: Open
+  zh-TW: 開啟
+  zh-CN: 打开
+  de: Öffnen
+  es: Abrir
+  pt-BR: Abrir
+  ja: 開く
+  ru: "Открыть"
+  fr: Ouvrir
+  ko: 열기
 archive_password.ok:
   en: Extract
   zh-TW: 解壓縮
@@ -1802,6 +1813,17 @@ toast.open_default:
   ru: "Открыть в приложении по умолчанию"
   fr: "Ouvrir avec l'application par défaut"
   ko: "기본 앱으로 열기"
+toast.archive_password:
+  en: Enter the password…
+  zh-TW: 輸入密碼…
+  zh-CN: 输入密码…
+  de: Kennwort eingeben…
+  es: Escribir la contraseña…
+  pt-BR: Digitar a senha…
+  ja: パスワードを入力…
+  ru: "Ввести пароль…"
+  fr: "Saisir le mot de passe…"
+  ko: "암호 입력…"
 toast.login:
   en: Sign in…
   zh-TW: 登入…

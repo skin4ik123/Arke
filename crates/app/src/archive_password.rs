@@ -52,6 +52,8 @@ pub(crate) enum ArchivePasswordEvent {
 pub(crate) struct ArchivePasswordDialog {
     /// The archive's file name.
     name: String,
+    /// The button's words: "Open" for an archive opened as a folder, else "Extract".
+    ok: String,
     /// The last password didn't open it.
     wrong: bool,
     /// Fades in: a first ask, not one after a wrong password.
@@ -75,6 +77,7 @@ impl ArchivePasswordDialog {
     pub(crate) fn new(
         name: String,
         wrong: bool,
+        opening: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -85,8 +88,14 @@ impl ArchivePasswordDialog {
         });
         let input = cx.subscribe_in(&password, window, Self::on_input);
         window.focus(&password.focus_handle(cx), cx);
+        let ok = if opening {
+            t!("archive_password.open")
+        } else {
+            t!("archive_password.ok")
+        };
         Self {
             name,
+            ok: ok.into_owned(),
             wrong,
             appear: !wrong,
             leaving: false,
@@ -186,11 +195,8 @@ impl Render for ArchivePasswordDialog {
         .buttons(DialogButtons::new(
             Button::new("archive-password-cancel", t!("confirm.cancel").into_owned())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
-            Button::new(
-                "archive-password-ok",
-                t!("archive_password.ok").into_owned(),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))),
+            Button::new("archive-password-ok", self.ok.clone())
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))),
         ))
     }
 }

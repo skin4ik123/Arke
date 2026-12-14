@@ -1219,6 +1219,11 @@ struct Press {
 /// Path for messages: only the last two components (`…\Projects\Reports`), since a full path crowds
 /// out the reason.
 pub(crate) fn short_path(path: &Path) -> String {
+    // An archive opened as a folder: its top named as the archive.
+    let shown = path.as_os_str().to_string_lossy();
+    if let Some(archive) = shown.strip_suffix(arke_core::remote::ARCHIVE_MARK) {
+        return short_path(Path::new(archive));
+    }
     let parts: Vec<_> = path.components().collect();
     if parts.len() <= 3 {
         return path.display().to_string();

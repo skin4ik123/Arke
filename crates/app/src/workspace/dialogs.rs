@@ -112,7 +112,8 @@ impl Workspace {
             |n| n.to_string_lossy().into_owned(),
         );
         let wrong = ask.wrong;
-        let dialog = cx.new(|cx| ArchivePasswordDialog::new(name, wrong, window, cx));
+        let opening = ask.open.is_some();
+        let dialog = cx.new(|cx| ArchivePasswordDialog::new(name, wrong, opening, window, cx));
         let events = cx.subscribe_in(&dialog, window, Self::on_archive_password);
         self.dialogs.archive_password = Some(ArchivePasswordSlot {
             dialog,
