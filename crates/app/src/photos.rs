@@ -198,6 +198,9 @@ fn save_cropped(
 /// A point in the picture's own pixels, the picture's size there, and its scale on the screen.
 type InPicture = ((f32, f32), (f32, f32), f32);
 
+/// The margin a fitted picture keeps from the sheet's edges in a window (logical pixels).
+const FIT_MARGIN: f32 = 16.;
+
 /// How long each picture shows in a slide show.
 const SLIDE_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
 
@@ -250,7 +253,8 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
             appears_transparent: true,
             ..Default::default()
         }),
-        window_min_size: Some(size(theme::scaled_px(420.), theme::scaled_px(320.))),
+        // Wide enough for the bar's tools in a row.
+        window_min_size: Some(size(theme::scaled_px(640.), theme::scaled_px(420.))),
         window_background: if theme::mica() {
             gpui::WindowBackgroundAppearance::MicaBackdrop
         } else {
@@ -283,6 +287,7 @@ pub(crate) fn open(path: PathBuf, order: Vec<PathBuf>, services: Services, cx: &
                 info: false,
                 slides: None,
                 crop: None,
+                full_screen: false,
                 focus: cx.focus_handle(),
             };
             viewer.load(window, cx);
@@ -355,6 +360,8 @@ pub(crate) struct PhotoViewer {
     slides: Option<(Task<()>, bool)>,
     /// The crop being set (C).
     crop: Option<Crop>,
+    /// The window fills the screen (as last drawn): a fitted picture takes it all.
+    full_screen: bool,
     focus: FocusHandle,
 }
 
@@ -543,8 +550,14 @@ impl PhotoViewer {
 
     /// The scale that fits the picture in the stage (never larger than its own pixels).
     fn fit(&self, shown: &Shown) -> f32 {
-        let w = f32::from(self.stage.width).max(1.);
-        let h = f32::from(self.stage.height).max(1.);
+        // A margin around it, as Windows' Photos leaves one, but not over the whole screen.
+        let margin = if self.full_screen {
+            0.
+        } else {
+            f32::from(theme::scaled_px(FIT_MARGIN)) * 2.
+        };
+        let w = (f32::from(self.stage.width) - margin).max(1.);
+        let h = (f32::from(self.stage.height) - margin).max(1.);
         (w / shown.original.0.max(1) as f32)
             .min(h / shown.original.1.max(1) as f32)
             .min(1.)
@@ -1278,6 +1291,8 @@ impl Render for PhotoViewer {
         reason = "the stage, the picture, the wheel, the press, the drag and the bar in order"
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Before the picture is placed: a fitted one takes the whole screen.
+        self.full_screen = window.is_fullscreen();
         let stage = self.stage;
         let picture = self.shown().cloned().map(|shown| {
             let scale = self.zoom.unwrap_or_else(|| self.fit(&shown));
@@ -1304,7 +1319,7 @@ impl Render for PhotoViewer {
             .flatten();
         // Full screen, the picture has the whole screen; windowed, it lies on a rounded sheet
         // under Prostor's own title bar, as a folder does in the explorer.
-        let fullscreen = window.is_fullscreen();
+        let fullscreen = self.full_screen;
         let title = (!fullscreen).then(|| self.title_bar(window));
         let stage_view = div()
             .id("photo-stage")
