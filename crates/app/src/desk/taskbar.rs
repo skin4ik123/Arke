@@ -430,10 +430,10 @@ fn ask_for_launcher(search: bool, cx: &App) {
             let sent = crate::instance::send(&request, crate::instance::CLIENT_TIMEOUT);
             match sent {
                 crate::instance::SendOutcome::Delivered => {}
-                // No resident Prostor at all: Windows' Start.
+                // No resident Prostor at all: Windows' Start, or its Search.
                 crate::instance::SendOutcome::NoServer => {
-                    log::warn!("taskbar: no launcher; Windows' Start instead");
-                    shell_desk::open_panel(Panel::Start);
+                    log::warn!("taskbar: no launcher; Windows' own instead");
+                    shell_desk::open_panel(if search { Panel::Search } else { Panel::Start });
                 }
                 // A slow one may still open its launcher: Windows' Start too would make two.
                 crate::instance::SendOutcome::Failed => {
