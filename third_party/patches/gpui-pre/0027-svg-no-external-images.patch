@@ -1,0 +1,21 @@
+Arke: an SVG opens no file or URL its images name; only data: URIs are drawn
+
+diff --git a/src/svg_renderer.rs b/src/svg_renderer.rs
+index ce0e2b076de085e93975f3c78edf6f6d80adef4d..cada86abc7338873030a482a7e29c5a0675a7ed1 100644
+--- a/src/svg_renderer.rs
++++ b/src/svg_renderer.rs
+@@ -213,6 +213,14 @@ impl SvgRenderer {
+                 select_font: font_resolver,
+                 select_fallback: fallback_selection,
+             },
++            // Arke: an SVG names no file to load. Images inside it (`data:` URIs) are drawn; a
++            // path or a URL in `href` is not opened: an SVG drawn for a thumbnail or a preview
++            // while browsing a folder could otherwise make Windows open `\\server\share\x.png` on
++            // another computer and sign in there with the user's account.
++            image_href_resolver: usvg::ImageHrefResolver {
++                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
++                resolve_string: Box::new(|_, _| None),
++            },
+             ..Default::default()
+         };
+         Self {

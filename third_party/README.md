@@ -679,6 +679,11 @@ except for:
 
 Zed's GPUI (Apache-2.0), unchanged except for:
 
+- SVGs open no file (`src/svg_renderer.rs` the `usvg::Options`): an `<image>` in an SVG is drawn
+  when it is a `data:` URI and never loaded from the path or URL it names. Upstream used usvg's
+  default resolver, which opens any path: an SVG drawn for a thumbnail or a preview while a folder
+  is browsed could make Windows open a file on another computer (`\\server\share\x.png`) and
+  sign in there with the user's account.
 - `src/platform.rs` `WindowParams::maximized`, set in `src/window.rs` `Window::new` when the options say
   `WindowBounds::Maximized`: tells the platform to show the window maximized from the start (see
   `WindowsWindow::new` under gpui-pre-windows). Other platforms ignore it. (#244)

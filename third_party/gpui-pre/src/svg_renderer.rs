@@ -213,6 +213,14 @@ impl SvgRenderer {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,
             },
+            // Arke: an SVG names no file to load. Images inside it (`data:` URIs) are drawn; a
+            // path or a URL in `href` is not opened: an SVG drawn for a thumbnail or a preview
+            // while browsing a folder could otherwise make Windows open `\\server\share\x.png` on
+            // another computer and sign in there with the user's account.
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
+            },
             ..Default::default()
         };
         Self {

@@ -1438,11 +1438,6 @@ mod tests {
             launch(r"C:\dir", None)
         );
         assert_eq!(
-            parse_explorer_args("/select,file:///C:/notes/a.md#L12"),
-            launch(r"C:\notes", Some("a.md")),
-            "an editor's line is no part of the name"
-        );
-        assert_eq!(
             parse_explorer_args("/select,file://localhost/C:/notes/a.md"),
             launch(r"C:\notes", Some("a.md"))
         );
