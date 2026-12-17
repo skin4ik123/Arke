@@ -931,15 +931,12 @@ struct Holds {
     gone: HashSet<String>,
 }
 
-/// What the desktop folders hold against the shell's `layout`. A background thread's work.
-fn unlisted(layout: &DeskLayout, folders: &[PathBuf]) -> Holds {
+/// What the desktop folders hold against the items `listed` (their parsing names: the shell's
+/// layout, or what the desktop shows). A background thread's work.
+fn unlisted<'a>(listed: impl Iterator<Item = &'a str>, folders: &[PathBuf]) -> Holds {
     use std::os::windows::fs::MetadataExt as _;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-    let listed: HashSet<String> = layout
-        .items
-        .iter()
-        .map(|item| item.parsing.to_lowercase())
-        .collect();
+    let listed: HashSet<String> = listed.map(str::to_lowercase).collect();
     let mut holds = Holds {
         missing: Vec::new(),
         all: HashSet::new(),
@@ -973,6 +970,20 @@ fn unlisted(layout: &DeskLayout, folders: &[PathBuf]) -> Holds {
         })
         .collect();
     holds
+}
+
+/// The items of `missing` (paths) not `seen` at the last read, as the shell will list them; none
+/// before the first read. A background thread's work.
+fn fresh_items(missing: &[String], seen: Option<&HashSet<String>>) -> Vec<shell_desk::DeskItem> {
+    let Some(seen) = seen else {
+        return Vec::new();
+    };
+    missing
+        .iter()
+        .filter(|path| !seen.contains(&path.to_lowercase()))
+        .take(FRESH_SHOWN)
+        .filter_map(|path| shell_desk::item_at(path, (0, 0)))
+        .collect()
 }
 
 /// What changed in the desktop folders that the shell's layout doesn't show yet: items that came
@@ -1091,6 +1102,8 @@ struct Desk {
     /// not then, that the shell doesn't list yet, shows at once (`desk/create.rs`). `None` before
     /// the first read.
     dir_seen: Option<HashSet<String>>,
+    /// The look at the desktop folders under way ([`Self::look_at_folders`]).
+    looking: Option<gpui::Task<()>>,
     /// The screens changed: the shell's layout isn't read until then (`changed`).
     hold_layout_until: Option<Instant>,
     /// The layout last read with each set of screens, so screens coming back (a monitor woken)
@@ -1246,6 +1259,7 @@ impl Desk {
             coming: Vec::new(),
             new_keys: None,
             dir_seen: None,
+            looking: None,
             wheel_at: None,
             marquee: None,
             shown: Shown {
@@ -1491,6 +1505,7 @@ impl Desk {
             // A change of its own: the reads while the shell lags start over (a file the shell
             // never shows mustn't use them up for good).
             self.lag_reads = 0;
+            self.look_at_folders(cx);
             self.reload(cx);
         }
         cx.notify();
@@ -1622,19 +1637,11 @@ impl Desk {
             let view = shell_desk::view_state();
             let folders = shell_desk::desktop_folders();
             let stamps = cache::stamps(&folders);
-            let holds = unlisted(&layout, &folders);
+            let holds = unlisted(layout.items.iter().map(|i| i.parsing.as_str()), &folders);
             let lags = !holds.missing.is_empty();
             // Items that came since the last read, which the shell doesn't list yet: shown at once
             // (in a slow PC the shell learns of a new file seconds later).
-            let fresh: Vec<shell_desk::DeskItem> = seen.map_or_else(Vec::new, |seen| {
-                holds
-                    .missing
-                    .iter()
-                    .filter(|path| !seen.contains(&path.to_lowercase()))
-                    .take(FRESH_SHOWN)
-                    .filter_map(|path| shell_desk::item_at(path, (0, 0)))
-                    .collect()
-            });
+            let fresh = fresh_items(&holds.missing, seen.as_ref());
             let own = (
                 own_types(&layout),
                 folder_links(&layout),
@@ -1679,6 +1686,46 @@ impl Desk {
                 cx.background_executor().timer(pause).await;
                 let _ = this.update(cx, Self::reload);
             }
+        }));
+    }
+
+    /// The desktop folders read against what the desktop shows, with no word from the shell (a
+    /// busy Explorer answers a read of its layout seconds later): items that came show and items
+    /// gone go at once; [`Self::reload`] follows with the shell's layout.
+    fn look_at_folders(&mut self, cx: &mut Context<Self>) {
+        let shown: Vec<String> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.clone())
+            .collect();
+        let seen = self.dir_seen.clone();
+        let look = cx.background_executor().spawn(async move {
+            let folders = shell_desk::desktop_folders();
+            let holds = unlisted(shown.iter().map(String::as_str), &folders);
+            let fresh = fresh_items(&holds.missing, seen.as_ref());
+            let stamps = cache::stamps(&folders);
+            (fresh, holds.gone, holds.all, stamps)
+        });
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            let (fresh, gone, all, stamps) = look.await;
+            let _ = this.update(cx, |this, cx| {
+                if fresh.is_empty() && gone.is_empty() {
+                    return;
+                }
+                this.dir_seen = Some(all);
+                let freed = this.drop_gone(&gone);
+                this.show_fresh(fresh, freed);
+                let names: HashSet<&str> = this
+                    .layout
+                    .items
+                    .iter()
+                    .map(|i| i.parsing.as_str())
+                    .collect();
+                this.pick.keep_only(&names);
+                this.read_icons(stamps, &HashSet::new(), cx);
+                cx.notify();
+            });
         }));
     }
 

@@ -76,6 +76,11 @@ impl Desk {
             return;
         }
         let parsing = renaming.parsing;
+        // The new name shows at once: the shell's rename returns once Explorer has heard of it,
+        // seconds later on a slow PC.
+        if let Some(item) = self.layout.items.iter_mut().find(|i| i.parsing == parsing) {
+            new.clone_into(&mut item.name);
+        }
         let before = parsing.clone();
         let owner = self.me;
         let shown = new.clone();
