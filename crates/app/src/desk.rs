@@ -903,7 +903,7 @@ fn picture_stamps(wallpaper: &Wallpaper) -> Vec<Option<std::time::SystemTime>> {
         .collect()
 }
 
-/// When the shell's layout is read again while it lacks an item of the desktop folders: the shell
+/// When the shell's layout is read again while it lacks an item of the desktop folders ([`unlisted`]): the shell
 /// hears of a new file on its own, a moment after the notice the desktop read at (in a slow
 /// virtual machine the file showed only with the next change, up to half a minute later).
 const LAG_READS: [Duration; 3] = [
@@ -912,9 +912,20 @@ const LAG_READS: [Duration; 3] = [
     Duration::from_secs(3),
 ];
 
-/// Whether the desktop folders hold an item the shell's `layout` doesn't list yet (one the shell
-/// hides doesn't count: hidden, unless the layout shows those). A background thread's work.
-fn shell_lags(layout: &DeskLayout, folders: &[PathBuf]) -> bool {
+/// What the desktop folders hold against the shell's layout ([`unlisted`]).
+struct Holds {
+    /// Items there that the layout doesn't list yet (their paths; a hidden one doesn't count, the
+    /// shell hiding it).
+    missing: Vec<String>,
+    /// Every item there (paths in lowercase).
+    all: HashSet<String>,
+    /// Items the layout lists that aren't there any more (deleted, renamed, moved away; the shell
+    /// still shows them for a moment): their paths in lowercase. Only of folders that were read.
+    gone: HashSet<String>,
+}
+
+/// What the desktop folders hold against the shell's `layout`. A background thread's work.
+fn unlisted(layout: &DeskLayout, folders: &[PathBuf]) -> Holds {
     use std::os::windows::fs::MetadataExt as _;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     let listed: HashSet<String> = layout
@@ -922,18 +933,51 @@ fn shell_lags(layout: &DeskLayout, folders: &[PathBuf]) -> bool {
         .iter()
         .map(|item| item.parsing.to_lowercase())
         .collect();
-    folders
-        .iter()
-        .filter_map(|folder| std::fs::read_dir(folder).ok())
-        .flatten()
-        .flatten()
-        .any(|entry| {
+    let mut holds = Holds {
+        missing: Vec::new(),
+        all: HashSet::new(),
+        gone: HashSet::new(),
+    };
+    let mut read: Vec<String> = Vec::new();
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            continue;
+        };
+        read.push(folder.to_string_lossy().to_lowercase());
+        for entry in entries.flatten() {
+            let path = entry.path().to_string_lossy().into_owned();
+            let lower = path.to_lowercase();
             let hidden = entry
                 .metadata()
                 .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0);
-            !hidden && !listed.contains(&entry.path().to_string_lossy().to_lowercase())
+            if !hidden && !listed.contains(&lower) {
+                holds.missing.push(path);
+            }
+            holds.all.insert(lower);
+        }
+    }
+    holds.gone = listed
+        .into_iter()
+        .filter(|parsing| {
+            Path::new(parsing)
+                .parent()
+                .is_some_and(|p| read.contains(&p.to_string_lossy().into_owned()))
+                && !holds.all.contains(parsing)
         })
+        .collect();
+    holds
 }
+
+/// What changed in the desktop folders that the shell's layout doesn't show yet: items that came
+/// since the last read, and items gone ([`Holds::gone`]).
+struct Came {
+    fresh: Vec<shell_desk::DeskItem>,
+    gone: HashSet<String>,
+}
+
+/// The most items that came at once shown before the shell lists them (a paste of hundreds waits
+/// for the shell).
+const FRESH_SHOWN: usize = 64;
 
 /// How long changes are gathered before the desktop acts on them (a copy of many files is one
 /// read of the desktop).
@@ -1034,8 +1078,12 @@ struct Desk {
     /// Reads of the shell's layout in a row that found nothing.
     failed_reads: u32,
     /// Reads again in a row because the shell's layout lacked an item the desktop folders hold
-    /// ([`shell_lags`]).
+    /// ([`unlisted`]).
     lag_reads: usize,
+    /// What the desktop folders held at the last read (paths in lowercase): an item there now and
+    /// not then, that the shell doesn't list yet, shows at once (`desk/create.rs`). `None` before
+    /// the first read.
+    dir_seen: Option<HashSet<String>>,
     /// The screens changed: the shell's layout isn't read until then (`changed`).
     hold_layout_until: Option<Instant>,
     /// The layout last read with each set of screens, so screens coming back (a monitor woken)
@@ -1190,6 +1238,7 @@ impl Desk {
             rename_soon: None,
             coming: Vec::new(),
             new_keys: None,
+            dir_seen: None,
             wheel_at: None,
             marquee: None,
             shown: Shown {
@@ -1560,22 +1609,39 @@ impl Desk {
         {
             return;
         }
+        let seen = self.dir_seen.clone();
         let read = cx.background_executor().spawn(async move {
             let layout = shell_desk::layout()?;
             let view = shell_desk::view_state();
             let folders = shell_desk::desktop_folders();
             let stamps = cache::stamps(&folders);
-            let lags = shell_lags(&layout, &folders);
+            let holds = unlisted(&layout, &folders);
+            let lags = !holds.missing.is_empty();
+            // Items that came since the last read, which the shell doesn't list yet: shown at once
+            // (in a slow PC the shell learns of a new file seconds later).
+            let fresh: Vec<shell_desk::DeskItem> = seen.map_or_else(Vec::new, |seen| {
+                holds
+                    .missing
+                    .iter()
+                    .filter(|path| !seen.contains(&path.to_lowercase()))
+                    .take(FRESH_SHOWN)
+                    .filter_map(|path| shell_desk::item_at(path, (0, 0)))
+                    .collect()
+            });
             let own = (
                 own_types(&layout),
                 folder_links(&layout),
                 own_folders(&layout),
             );
-            Some((layout, view, stamps, own, lags))
+            let came = Came {
+                fresh,
+                gone: holds.gone,
+            };
+            Some((layout, view, stamps, own, lags, (came, holds.all)))
         });
         // A newer read replaces one still under way (a copy of many files is one read).
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let Some((layout, view, stamps, own, lags)) = read.await else {
+            let Some((layout, view, stamps, own, lags, (came, entries))) = read.await else {
                 // The shell not ready yet (a slow logon): read again in a moment, for a while,
                 // rather than waiting for a change that may not come.
                 let again = this
@@ -1594,7 +1660,8 @@ impl Desk {
                 .update(cx, |this, cx| {
                     this.failed_reads = 0;
                     (this.own_types, this.folder_links, this.own_folders) = own;
-                    this.take_layout(layout, view, stamps, cx);
+                    this.dir_seen = Some(entries);
+                    this.take_layout(layout, view, stamps, came, cx);
                     this.lag_reads = if lags { this.lag_reads + 1 } else { 0 };
                     LAG_READS
                         .get(this.lag_reads.wrapping_sub(1))
@@ -1620,6 +1687,7 @@ impl Desk {
         layout: DeskLayout,
         view: Option<shell_desk::ViewState>,
         stamps: HashMap<String, u64>,
+        came: Came,
         cx: &mut Context<Self>,
     ) {
         self.view_state = view;
@@ -1655,8 +1723,11 @@ impl Desk {
             self.layouts_by_screens
                 .insert(self.screens_key.clone(), self.layout.clone());
         }
-        // Items made here the shell doesn't list yet stay shown (not kept for the screens).
+        // What the shell doesn't show yet (not kept for the screens): items gone go at once, items
+        // made here or just come show (a renamed item where it was).
+        let freed = self.drop_gone(&came.gone);
         self.keep_coming();
+        self.show_fresh(came.fresh, freed);
         let names: HashSet<&str> = self
             .layout
             .items
@@ -1943,6 +2014,8 @@ impl Desk {
             let item = self.layout.items.iter().find(|i| {
                 !i.parsing.starts_with("::")
                     && !before.contains(&i.parsing.to_lowercase())
+                    // Shown before the shell lists it: placed once it does.
+                    && !self.coming.iter().any(|c| c.item.parsing == i.parsing)
                     && file_name(&i.parsing).as_deref() == Some(name.as_str())
             });
             match item {

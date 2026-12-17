@@ -3,7 +3,7 @@
 //! menu was opened and renamed at once; Ctrl+Z and Ctrl+Y over the desktop's own operations
 //! ([`super::history`]); Ctrl+mouse wheel sizes the icons, as on Windows' desktop.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,7 +48,7 @@ pub(super) struct NewKinds {
 /// An item the desktop made that the shell's view doesn't list yet (in a slow PC it learns of a
 /// new file seconds later): shown meanwhile, and put where it stood once the shell lists it.
 pub(super) struct Coming {
-    item: shell_desk::DeskItem,
+    pub(super) item: shell_desk::DeskItem,
     since: Instant,
 }
 
@@ -220,10 +220,13 @@ impl Desk {
             {
                 log::warn!("desktop: the new file wasn't filled: {err:?}");
             }
-            // The item as the shell's view will list it, to show until it does.
+            // The item as the shell's view will list it, to show until it does, and its icon's
+            // stamp.
             let item = match &op {
                 FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name } if made => {
-                    shell_desk::item_at(&parent.join(name).to_string_lossy(), (0, 0))
+                    let path = parent.join(name);
+                    shell_desk::item_at(&path.to_string_lossy(), (0, 0))
+                        .map(|item| (item, super::cache::stamp_of(std::fs::metadata(&path))))
                 }
                 _ => None,
             };
@@ -246,7 +249,7 @@ impl Desk {
         &mut self,
         op: FileOp,
         undo: Option<Undo>,
-        made: (bool, Option<shell_desk::DeskItem>),
+        made: (bool, Option<(shell_desk::DeskItem, u64)>),
         wanted: (Option<(i32, i32)>, bool, HashSet<String>),
         cx: &mut Context<Self>,
     ) {
@@ -263,20 +266,40 @@ impl Desk {
             self.new_keys = None;
         }
         if made && let Some((path, name)) = path {
-            let spot = self.spot_for_new(at);
-            if let Some(mut item) = item
-                && !self
-                    .layout
-                    .items
-                    .iter()
-                    .any(|i| i.parsing.eq_ignore_ascii_case(&item.parsing))
-            {
-                item.at = spot;
-                self.layout.items.push(item.clone());
-                self.coming.push(Coming {
-                    item,
-                    since: Instant::now(),
-                });
+            let parsing = path.to_string_lossy().into_owned();
+            let spot = self.spot_for_new(at, &parsing);
+            let coming = self
+                .coming
+                .iter()
+                .any(|c| c.item.parsing.eq_ignore_ascii_case(&parsing));
+            let shown = self
+                .layout
+                .items
+                .iter_mut()
+                .find(|i| i.parsing.eq_ignore_ascii_case(&parsing));
+            match (shown, item) {
+                // Shown since it came (a read of the desktop between): it moves where it goes.
+                (Some(shown), _) if coming => {
+                    shown.at = spot;
+                    for c in &mut self.coming {
+                        if c.item.parsing.eq_ignore_ascii_case(&parsing) {
+                            c.item.at = spot;
+                        }
+                    }
+                }
+                (None, Some((mut item, stamp))) => {
+                    item.at = spot;
+                    let stamps = HashMap::from([(item.parsing.clone(), stamp)]);
+                    self.layout.items.push(item.clone());
+                    self.coming.push(Coming {
+                        item,
+                        since: Instant::now(),
+                    });
+                    self.read_icons(stamps, &HashSet::new(), cx);
+                }
+                // The shell lists it already (it is placed where it goes, `land_here`), or it
+                // wasn't read.
+                _ => {}
             }
             self.land_here(name, spot, before);
             if rename {
@@ -290,7 +313,7 @@ impl Desk {
 
     /// Where a new item stands: under the pointer the menu was opened at (`at`, the window's
     /// client pixels), on the grid; else in the first free place, as the shell puts it.
-    fn spot_for_new(&self, at: Option<(i32, i32)>) -> (i32, i32) {
+    fn spot_for_new(&self, at: Option<(i32, i32)>, parsing: &str) -> (i32, i32) {
         let icon = i32::try_from(self.icon_px).unwrap_or(48).max(1);
         if let Some(at) = at {
             let area = self.icon_area(at);
@@ -299,20 +322,86 @@ impl Desk {
                 (at.1 - icon / 2).clamp(area.top, area.bottom.max(area.top)),
             );
             return self
-                .on_grid(vec![(String::new(), corner)])
+                .on_grid(vec![(parsing.to_owned(), corner)])
                 .first()
                 .map_or(corner, |(_, spot)| *spot);
         }
-        // The main screen's work area, in the window's client pixels.
-        let near = shell_desk::screens()
+        let near = self.main_corner();
+        let others: Vec<(i32, i32)> = self
+            .layout
+            .items
+            .iter()
+            .filter(|i| !i.parsing.eq_ignore_ascii_case(parsing))
+            .map(|i| i.at)
+            .collect();
+        super::first_free_place(&others, self.layout.spacing, self.icon_area(near))
+    }
+
+    /// The main screen's work area's corner, in the window's client pixels.
+    fn main_corner(&self) -> (i32, i32) {
+        shell_desk::screens()
             .iter()
             .find(|s| s.primary)
             .zip(shell_desk::client_origin(self.view))
             .map_or((0, 0), |(screen, (ox, oy))| {
                 (screen.work.0 - ox, screen.work.1 - oy)
+            })
+    }
+
+    /// Items the shell still lists that aren't there any more (`gone`) go at once. Where they
+    /// stood, for items that came meanwhile.
+    pub(super) fn drop_gone(&mut self, gone: &HashSet<String>) -> Vec<(i32, i32)> {
+        let mut freed = Vec::new();
+        if gone.is_empty() {
+            return freed;
+        }
+        self.layout.items.retain(|item| {
+            let is_gone = gone.contains(&item.parsing.to_lowercase());
+            if is_gone {
+                freed.push(item.at);
+            }
+            !is_gone
+        });
+        freed
+    }
+
+    /// Items that came to the desktop folders since the last read (renamed, pasted, put back by
+    /// Ctrl+Z, saved by another program) and that the shell doesn't list yet: shown at once until
+    /// it lists them, in the places of items just gone (`freed`: a renamed item stays where it
+    /// was), then in the first free places, as the shell puts them. Not those let go on the
+    /// desktop from another program: they wait for the shell, to go where they were let go.
+    pub(super) fn show_fresh(&mut self, fresh: Vec<shell_desk::DeskItem>, freed: Vec<(i32, i32)>) {
+        if fresh.is_empty() {
+            return;
+        }
+        let landing: Vec<String> = self.landing.as_ref().map_or_else(Vec::new, |(l, _)| {
+            l.names.iter().map(|n| n.to_lowercase()).collect()
+        });
+        let area = self.icon_area(self.main_corner());
+        let mut others: Vec<(i32, i32)> = self.layout.items.iter().map(|i| i.at).collect();
+        let mut freed = freed.into_iter();
+        for mut item in fresh {
+            let name = Path::new(&item.parsing)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase());
+            let shown = self
+                .layout
+                .items
+                .iter()
+                .any(|i| i.parsing.eq_ignore_ascii_case(&item.parsing));
+            if shown || name.is_some_and(|n| landing.contains(&n)) {
+                continue;
+            }
+            item.at = freed
+                .next()
+                .unwrap_or_else(|| super::first_free_place(&others, self.layout.spacing, area));
+            others.push(item.at);
+            self.layout.items.push(item.clone());
+            self.coming.push(Coming {
+                item,
+                since: Instant::now(),
             });
-        let others: Vec<(i32, i32)> = self.layout.items.iter().map(|i| i.at).collect();
-        super::first_free_place(&others, self.layout.spacing, self.icon_area(near))
+        }
     }
 
     /// The layout was just read: the items made here that it doesn't list yet go back in it,
@@ -354,6 +443,19 @@ impl Desk {
         };
         after.clone_into(&mut coming.item.parsing);
         shown.clone_into(&mut coming.item.name);
+        // Shown so at once, not at the next read.
+        if let Some(item) = self
+            .layout
+            .items
+            .iter_mut()
+            .find(|i| i.parsing.eq_ignore_ascii_case(before))
+        {
+            after.clone_into(&mut item.parsing);
+            shown.clone_into(&mut item.name);
+        }
+        if let Some(icon) = self.icons.remove(before) {
+            self.icons.insert(after.to_owned(), icon);
+        }
         let file_name = |p: &str| {
             Path::new(p)
                 .file_name()

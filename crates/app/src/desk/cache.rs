@@ -77,16 +77,20 @@ pub(super) fn stamps(folders: &[PathBuf]) -> HashMap<String, u64> {
             continue;
         };
         for entry in entries.flatten() {
-            let stamp = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs());
+            let stamp = stamp_of(entry.metadata());
             stamps.insert(entry.path().to_string_lossy().into_owned(), stamp);
         }
     }
     stamps
+}
+
+/// An item's stamp for the cache: its modified time in seconds (0 when it can't be read).
+pub(super) fn stamp_of(metadata: std::io::Result<std::fs::Metadata>) -> u64 {
+    metadata
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
 }
 
 fn encode(kept: &Kept, out: &mut Vec<u8>) -> std::io::Result<()> {
