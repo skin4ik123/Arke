@@ -388,9 +388,9 @@ impl Desk {
         }
     }
 
-    /// Items that came to the desktop folders since the last read (renamed, pasted, put back by
-    /// Ctrl+Z, saved by another program) and that the shell doesn't list yet: shown at once until
-    /// it lists them, in the places of items just gone (`freed`: a renamed item stays where it
+    /// Items in the desktop folders that the shell doesn't list yet (renamed, pasted, put back by
+    /// Ctrl+Z, saved by another program) and the desktop doesn't show: shown at once until it
+    /// lists them, in the places of items just gone (`freed`: a renamed item stays where it
     /// was), then in the first free places, as the shell puts them. Not those let go on the
     /// desktop from another program: they wait for the shell, to go where they were let go.
     pub(super) fn show_fresh(&mut self, fresh: Vec<shell_desk::DeskItem>, freed: Vec<(i32, i32)>) {
