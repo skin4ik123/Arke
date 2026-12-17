@@ -631,12 +631,15 @@ fn item_tooltip(
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + use<> {
     let (name, parsing) = (item.name.clone(), item.parsing.clone());
     move |window, cx| {
-        // A window opened over the desktop doesn't tell it the pointer left, and the tip stayed
-        // over that window: it goes once the pointer is over another program's window.
+        let tip = crate::workspace::tooltip(item_tip(&name, &parsing))(window, cx);
+        // A window opened over the desktop, or the pointer going to the taskbar, doesn't tell the
+        // desktop the pointer left, and the tip stayed: it goes once the pointer is over another
+        // window. Looked at for as long as the tip is shown (it was half a minute, and a tip
+        // shown longer stayed over the taskbar).
+        let shown = tip.downgrade();
         window
             .spawn(cx, async move |cx| {
-                let started = std::time::Instant::now();
-                while started.elapsed() < TIP_WATCH_FOR {
+                while shown.upgrade().is_some() {
                     cx.background_executor().timer(TIP_WATCH).await;
                     if !shell_desk::desktop_at_cursor() {
                         // A move off the window: GPUI takes tips (and hovers) down on a move,
@@ -654,13 +657,12 @@ fn item_tooltip(
                 }
             })
             .detach();
-        crate::workspace::tooltip(item_tip(&name, &parsing))(window, cx)
+        tip
     }
 }
 
-/// How often a shown tip looks whether the pointer is still over the desktop, and for how long.
+/// How often a shown tip looks whether the pointer is still over the desktop.
 const TIP_WATCH: std::time::Duration = std::time::Duration::from_millis(300);
-const TIP_WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The tip of the desktop's item `name` (shell parsing name `parsing`), as Windows' desktop shows
 /// it: the type, the size of a file and when it was changed; a shell item (This PC, the Recycle
