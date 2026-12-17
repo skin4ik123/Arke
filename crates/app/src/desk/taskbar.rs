@@ -305,6 +305,32 @@ fn number_key(shared: &Shared, n: u8, keys: Keys, cx: &mut App) {
     });
 }
 
+/// A button being dragged to another place on the bar: its key, and its picture under the
+/// pointer.
+#[derive(Clone)]
+struct ButtonDrag {
+    key: GroupKey,
+    picture: Option<Arc<RenderImage>>,
+}
+
+impl Render for ButtonDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size(px(TILE_W))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_8())
+            .bg(theme::card())
+            .opacity(0.85)
+            .children(
+                self.picture
+                    .clone()
+                    .map(|picture| img(picture).size(px(TILE_ICON)).flex_none()),
+            )
+    }
+}
+
 /// What changed for the desktop, for the taskbars: the screens (a bar per screen again), Explorer
 /// started again (its taskbar is back and knows no app bars: both done again), the clock, the
 /// look.
@@ -2518,9 +2544,20 @@ impl Bar {
             .list
             .as_ref()
             .is_some_and(|l| l.of.as_ref() == Some(&key));
+        let picture = image.clone();
         let (icon, indicator) = self.tile_marks(ix, &key, image, running, active);
         let drawn = Rc::clone(&self.drawn);
         let measured_key = key.clone();
+        // A button of a pin or an app is moved by dragging it onto another, as on Windows'
+        // taskbar (the captain: they couldn't be).
+        let movable = groups::order_key(&key).is_some();
+        let (moving, landing) = (
+            ButtonDrag {
+                key: key.clone(),
+                picture,
+            },
+            key.clone(),
+        );
         let (click_key, hover_key, menu_key, middle_key, drag_key) =
             (key.clone(), key.clone(), key.clone(), key.clone(), key);
         div()
@@ -2584,6 +2621,19 @@ impl Bar {
                     this.files_over(&drag_key, over, cx);
                 },
             ))
+            .when(movable, |d| {
+                d.on_drag(moving, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                    // Where it would go: this button's place, its edge lit.
+                    .drag_over::<ButtonDrag>(|style, _, _, _| {
+                        style.border_1().border_color(theme::signal()).bg(theme::wash())
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &ButtonDrag, _, cx| {
+                        this.close_list(cx);
+                        let from = dragged.key.clone();
+                        this.tasks
+                            .update(cx, |tasks, cx| tasks.move_button(&from, &landing, cx));
+                    }))
+            })
             .into_any_element()
     }
 

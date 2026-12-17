@@ -794,9 +794,9 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ),
     (
         "desk/taskbar.rs",
-        1,
+        2,
         0,
-        "the taskbar: a program pinned by letting it go on the bar",
+        "the taskbar: a program pinned by letting it go on the bar; a button moved onto another",
     ),
     (
         "explorer/columns.rs",

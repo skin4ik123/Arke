@@ -75,6 +75,9 @@ pub(super) struct Tasks {
     /// The windows, in the order they came.
     pub(super) windows: Vec<TaskWindow>,
     pub(super) groups: Vec<Group>,
+    /// The order the user dragged the buttons into ([`super::groups::order_key`]s), kept in
+    /// [`order_file`].
+    order: Vec<String>,
     /// The window in front (the taskbar's own aside: a click on it leaves this as it was).
     pub(super) active: Option<WindowRef>,
     /// The windows used last, the one in front first.
@@ -132,6 +135,7 @@ impl Tasks {
             pins: Vec::new(),
             windows: Vec::new(),
             groups: Vec::new(),
+            order: read_order(),
             active: shell_desk::foreground(),
             recent: Vec::new(),
             status: Status::default(),
@@ -441,9 +445,30 @@ impl Tasks {
     }
 
     fn regroup(&mut self, cx: &mut Context<Self>) {
-        self.groups = groups(&self.pins, &self.windows, true);
+        self.groups = super::groups::ordered(groups(&self.pins, &self.windows, true), &self.order);
         self.read_icons(cx);
         cx.notify();
+    }
+
+    /// The button `from` dragged onto `to` (captain: the buttons couldn't be moved): it takes
+    /// that place, and the order is kept for the next start. Windows' own record of its pins'
+    /// order (`Taskband`, undocumented) is left as it is.
+    pub(super) fn move_button(&mut self, from: &GroupKey, to: &GroupKey, cx: &mut Context<Self>) {
+        use super::groups::{moved, order_key};
+        let (Some(from), Some(to)) = (order_key(from), order_key(to)) else {
+            return;
+        };
+        let shown: Vec<String> = self
+            .groups
+            .iter()
+            .filter_map(|g| order_key(&g.key))
+            .collect();
+        let Some(order) = moved(&shown, &self.order, &from, &to) else {
+            return;
+        };
+        self.order = order;
+        write_order(&self.order);
+        self.regroup(cx);
     }
 
     /// Reads the icons of buttons that have none yet, on a thread of its own at background
@@ -954,6 +979,33 @@ fn low_disk() -> Option<(PathBuf, u64, u64)> {
         .into_iter()
         .next()
         .and_then(|(root, (free, total))| is_low(free, total).then_some((root, free, total)))
+}
+
+/// Where the buttons' order is kept: `%LOCALAPPDATA%\Prostor\taskbar-order.txt`, a key a line.
+fn order_file() -> Option<std::path::PathBuf> {
+    crate::platform::paths::local_dir().map(|dir| dir.join("taskbar-order.txt"))
+}
+
+fn read_order() -> Vec<String> {
+    let text = order_file()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .unwrap_or_default();
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn write_order(order: &[String]) {
+    let Some(file) = order_file() else {
+        return;
+    };
+    let mut text = order.join("\n");
+    text.push('\n');
+    if let Err(err) = std::fs::write(&file, text) {
+        log::warn!("taskbar: the buttons' order wasn't kept: {err}");
+    }
 }
 
 #[cfg(test)]
