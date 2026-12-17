@@ -61,6 +61,7 @@ thread_local! {
 pub fn watch() -> flume::Receiver<DeskChange> {
     let (tx, rx) = flume::unbounded();
     let wallpapers = tx.clone();
+    let folders = tx.clone();
     crate::spawn_thread("desk-watch", move || {
         if let Err(err) = run(tx) {
             log::warn!("desktop: changes unheard: {err}");
@@ -69,7 +70,42 @@ pub fn watch() -> flume::Receiver<DeskChange> {
     crate::spawn_thread("desk-wallpaper-watch", move || {
         watch_wallpaper_keys(&wallpapers);
     });
+    crate::spawn_thread("desk-folders-watch", move || watch_folders(&folders));
     rx
+}
+
+/// How long the desktop folders stay still before their changes are told ([`watch_folders`]),
+/// and the longest a stream of them (a long copy) goes untold.
+const FOLDERS_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+const FOLDERS_MOST: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Watches the desktop folders themselves (`ReadDirectoryChangesW`) and tells of their changes,
+/// a burst at a time: the shell's notices come through Explorer, which on a slow PC passes them
+/// on seconds late (in the test machine a file another program saved showed 15 s later). Ends
+/// when the channel's receiver is gone.
+fn watch_folders(changes: &flume::Sender<DeskChange>) {
+    use arke_core::fs::Fs as _;
+    let (heard, hear) = flume::unbounded::<()>();
+    let mut watches = Vec::new();
+    for folder in super::desktop_folders() {
+        let heard = heard.clone();
+        let on_event: arke_core::fs::WatchCallback = Box::new(move |_| {
+            let _ = heard.send(());
+        });
+        match arke_core::RealFs.watch(&folder, on_event) {
+            Ok(watch) => watches.push(watch),
+            Err(err) => log::warn!("desktop: {} unwatched: {err}", folder.display()),
+        }
+    }
+    drop(heard);
+    while hear.recv().is_ok() {
+        let first = std::time::Instant::now();
+        while first.elapsed() < FOLDERS_MOST && hear.recv_timeout(FOLDERS_PAUSE).is_ok() {}
+        if changes.send(DeskChange::Items).is_err() {
+            break;
+        }
+    }
+    drop(watches);
 }
 
 /// Where Windows keeps the desktop's picture (`WallPaper`, the picture it composed) and the
