@@ -356,7 +356,36 @@ impl Desk {
             }
             !is_gone
         });
+        let went: Vec<String> = self
+            .coming
+            .iter()
+            .filter(|c| gone.contains(&c.item.parsing.to_lowercase()))
+            .map(|c| c.item.parsing.clone())
+            .collect();
+        for parsing in &went {
+            self.forget_landing(parsing);
+        }
+        self.coming
+            .retain(|c| !gone.contains(&c.item.parsing.to_lowercase()));
         freed
+    }
+
+    /// The item `parsing`, made here and waited for to be placed, went (deleted, renamed
+    /// elsewhere): nothing to place. Else an item of that name coming back (Ctrl+Z) would wait for
+    /// the shell, as one let go from another program does.
+    fn forget_landing(&mut self, parsing: &str) {
+        let Some(name) = Path::new(parsing)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+        else {
+            return;
+        };
+        if let Some((landing, _)) = self.landing.as_mut() {
+            landing.names.retain(|n| n.to_lowercase() != name);
+            if landing.names.is_empty() {
+                self.landing = None;
+            }
+        }
     }
 
     /// Items that came to the desktop folders since the last read (renamed, pasted, put back by
@@ -407,8 +436,17 @@ impl Desk {
             .iter()
             .map(|i| i.parsing.to_lowercase())
             .collect();
+        let went: Vec<String> = self
+            .coming
+            .iter()
+            .filter(|c| !Path::new(&c.item.parsing).exists())
+            .map(|c| c.item.parsing.clone())
+            .collect();
+        for parsing in &went {
+            self.forget_landing(parsing);
+        }
         self.coming.retain(|c| {
-            !listed.contains(&c.item.parsing.to_lowercase()) && Path::new(&c.item.parsing).exists()
+            !listed.contains(&c.item.parsing.to_lowercase()) && !went.contains(&c.item.parsing)
         });
         self.layout
             .items
