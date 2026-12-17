@@ -781,6 +781,24 @@ fn every_file_drop_asks_the_drop_policy() {
 /// first kind is only for drags that carry no files, which reorder something.
 const DROPS: &[(&str, usize, usize, &str)] = &[
     (
+        "desk.rs",
+        1,
+        0,
+        "Prostor's desktop: its own items let go on the empty desktop",
+    ),
+    (
+        "desk/items.rs",
+        1,
+        0,
+        "a desktop item: a folder, the Recycle Bin or a program takes what is let go on it",
+    ),
+    (
+        "desk/taskbar.rs",
+        1,
+        0,
+        "the taskbar: a program pinned by letting it go on the bar",
+    ),
+    (
         "explorer/columns.rs",
         0,
         1,
