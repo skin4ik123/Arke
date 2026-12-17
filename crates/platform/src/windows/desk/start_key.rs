@@ -51,6 +51,8 @@ const VK_RWIN: u32 = 0x5C;
 const VK_TAB: u32 = 0x09;
 const VK_LSHIFT: u32 = 0xA0;
 const VK_RSHIFT: u32 = 0xA1;
+const VK_LCONTROL: u32 = 0xA2;
+const VK_RCONTROL: u32 = 0xA3;
 const VK_LMENU: u32 = 0xA4;
 const VK_RMENU: u32 = 0xA5;
 const VK_ESCAPE: u16 = 0x1B;
@@ -117,6 +119,11 @@ struct Keys {
     switching: bool,
     /// Esc went down to cancel the switcher, and its up is held back too.
     esc: bool,
+    /// A Ctrl key is down (Win+Ctrl+number: the button's last window).
+    ctrl: bool,
+    /// The digit key that went down with a Windows key (Win+1...): its repeats and up are held
+    /// back too.
+    digit: Option<u32>,
 }
 
 /// A Windows key going down this long after its last down is a new press, not a repeat: its
@@ -144,6 +151,14 @@ enum Verdict {
     SwitchEnd,
     /// Esc while switching: the switcher closes, nothing chosen; the key is held back.
     SwitchCancel,
+    /// Win+1 to Win+9 and Win+0: hold the digit back, send the mask key, and act on Prostor's
+    /// button in that place, as Windows does on its taskbar's.
+    Number {
+        n: u8,
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+    },
 }
 
 /// Alt+Tab, Prostor's switcher (`decide`'s first look): the keys it takes and the state of Alt
@@ -157,6 +172,7 @@ fn decide_switch(keys: Keys, vk: u32, down: bool) -> (Keys, Option<Verdict>) {
             },
             None,
         ),
+        VK_LCONTROL | VK_RCONTROL => (Keys { ctrl: down, ..keys }, None),
         VK_LMENU | VK_RMENU if down => (Keys { alt: true, ..keys }, None),
         VK_LMENU | VK_RMENU => {
             let verdict = keys.switching.then_some(Verdict::SwitchEnd);
@@ -202,12 +218,48 @@ fn decide_switch(keys: Keys, vk: u32, down: bool) -> (Keys, Option<Verdict>) {
     }
 }
 
+/// Win+1 ... Win+0, the top row's digits (Windows' own shortcuts for its taskbar's buttons):
+/// `None` when `vk` isn't one of them with a Windows key down (nor the up of one taken).
+fn decide_digit(keys: Keys, vk: u32, down: bool) -> Option<(Keys, Verdict)> {
+    if !(0x30..=0x39).contains(&vk) {
+        return None;
+    }
+    if down && keys.win.is_some() {
+        if keys.digit == Some(vk) {
+            return Some((keys, Verdict::Swallow));
+        }
+        let n = if vk == 0x30 { 10 } else { (vk - 0x30) as u8 };
+        let verdict = Verdict::Number {
+            n,
+            shift: keys.shift,
+            ctrl: keys.ctrl,
+            alt: keys.alt,
+        };
+        let keys = Keys {
+            alone: false,
+            digit: Some(vk),
+            ..keys
+        };
+        return Some((keys, verdict));
+    }
+    (!down && keys.digit == Some(vk)).then_some((
+        Keys {
+            digit: None,
+            ..keys
+        },
+        Verdict::Swallow,
+    ))
+}
+
 /// The hook's decision for key `vk` going down or up at `time` (the event's milliseconds), given
 /// what it knew; the new state.
 fn decide(keys: Keys, vk: u32, down: bool, time: u32) -> (Keys, Verdict) {
     let (keys, switch) = decide_switch(keys, vk, down);
     if let Some(verdict) = switch {
         return (keys, verdict);
+    }
+    if let Some(digit) = decide_digit(keys, vk, down) {
+        return digit;
     }
     if vk == VK_TAB {
         if down && keys.win.is_some() {
@@ -297,6 +349,8 @@ thread_local! {
             shift: false,
             switching: false,
             esc: false,
+            ctrl: false,
+            digit: None,
         })
     };
     static THREAD: Cell<u32> = const { Cell::new(0) };
@@ -327,6 +381,19 @@ pub enum StartKey {
     /// A key of those that switch the keyboard language came up (Alt+Shift, Ctrl+Shift,
     /// Win+Space): the language of the window in front is read at once, not at the next look.
     InputKeys,
+    /// Win+1 to Win+9, Win+0: the taskbar button in place `n` (from 1; 0 is the tenth): its app
+    /// started or its windows brought forward in turn; with Shift a new one started, with Ctrl
+    /// its last window, with Alt its menu.
+    Number {
+        /// The button's place, from 1 at the left; 10 for Win+0.
+        n: u8,
+        /// Shift was held: a new one of the app.
+        shift: bool,
+        /// Ctrl was held: its window used last.
+        ctrl: bool,
+        /// Alt was held: its menu.
+        alt: bool,
+    },
 }
 
 /// Whether `vk` is one of the keys Windows' shortcuts that switch the keyboard language end with:
@@ -497,6 +564,24 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                     return LRESULT(1);
                 }
                 Verdict::Swallow => return LRESULT(1),
+                Verdict::Number {
+                    n,
+                    shift,
+                    ctrl,
+                    alt,
+                } => {
+                    let thread = THREAD.with(Cell::get);
+                    // SAFETY: posts to this hook's own thread; nothing is waited for.
+                    let _ =
+                        unsafe { PostThreadMessageW(thread, WM_MASK_ONLY, WPARAM(0), LPARAM(0)) };
+                    launch(StartKey::Number {
+                        n,
+                        shift,
+                        ctrl,
+                        alt,
+                    });
+                    return LRESULT(1);
+                }
                 Verdict::Switch { back, first } => {
                     if first {
                         let thread = THREAD.with(Cell::get);
@@ -680,6 +765,50 @@ fn send_keys(keys: &[(u16, bool)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Win+1 acts on the first button and takes the digit (Windows' taskbar mustn't start its
+    /// own first program too); its repeats and up are held back; Win+Shift+0 is the tenth with
+    /// Shift; a digit without a Windows key is typing.
+    #[test]
+    fn win_and_a_digit_act_on_a_button() {
+        let verdicts = run_keys(&[
+            (VK_LWIN, true),
+            (0x31, true),
+            (0x31, true),
+            (0x31, false),
+            (VK_LWIN, false),
+        ]);
+        let one = Verdict::Number {
+            n: 1,
+            shift: false,
+            ctrl: false,
+            alt: false,
+        };
+        assert_eq!(
+            verdicts,
+            [
+                Verdict::Pass,
+                one,
+                Verdict::Swallow,
+                Verdict::Swallow,
+                Verdict::Pass
+            ]
+        );
+        let verdicts = run_keys(&[(VK_LWIN, true), (VK_LSHIFT, true), (0x30, true)]);
+        assert_eq!(
+            verdicts[2],
+            Verdict::Number {
+                n: 10,
+                shift: true,
+                ctrl: false,
+                alt: false,
+            }
+        );
+        assert_eq!(
+            run_keys(&[(0x31, true), (0x31, false)]),
+            [Verdict::Pass, Verdict::Pass]
+        );
+    }
 
     fn run_keys(events: &[(u32, bool)]) -> Vec<Verdict> {
         let timed: Vec<(u32, bool, u32)> = events

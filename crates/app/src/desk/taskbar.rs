@@ -213,11 +213,96 @@ pub(super) fn start(cx: &mut App) -> Shared {
                         tasks.update(cx, Tasks::input_soon);
                     }
                 }
+                StartKey::Number {
+                    n,
+                    shift,
+                    ctrl,
+                    alt,
+                } => {
+                    if let Some(shared) = for_keys.upgrade() {
+                        number_key(&shared, n, Keys { shift, ctrl, alt }, cx);
+                    }
+                }
             });
         }
     })
     .detach();
     shared
+}
+
+/// The keys held with a Windows key and a digit ([`number_key`]).
+#[derive(Clone, Copy)]
+struct Keys {
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+}
+
+/// Win+1 ... Win+9, Win+0 (the tenth): the button in that place on the bar, from the left, as
+/// Windows does with its taskbar's (Artur: they did nothing). Its app starts when it has no
+/// window, or with Shift a new one; its window comes forward, or goes down when it is in front
+/// already and alone; with several, each press brings the next one, from the one used last; Ctrl
+/// brings the one used last; Alt opens the button's menu.
+fn number_key(shared: &Shared, n: u8, keys: Keys, cx: &mut App) {
+    let (tasks, bar) = {
+        let shared = shared.borrow();
+        let bar = shared
+            .bars
+            .iter()
+            .find(|(_, bar)| bar.read(cx).is_ok_and(|b| b.screen.primary))
+            .or_else(|| shared.bars.first())
+            .map(|(_, bar)| *bar);
+        (shared.tasks.clone(), bar)
+    };
+    let Some(bar) = bar else {
+        return;
+    };
+    let found = {
+        let tasks = tasks.read(cx);
+        tasks
+            .groups
+            .get(usize::from(n).saturating_sub(1))
+            .map(|group| {
+                let mut windows: Vec<WindowRef> =
+                    tasks.windows_of(group).map(|w| w.window).collect();
+                // The one used last first.
+                windows.sort_by_key(|w| {
+                    tasks
+                        .recent
+                        .iter()
+                        .position(|r| r == w)
+                        .unwrap_or(usize::MAX)
+                });
+                (group.key.clone(), windows, tasks.active)
+            })
+    };
+    let Some((key, windows, active)) = found else {
+        return;
+    };
+    let _ = bar.update(cx, |bar, window, cx| {
+        if keys.alt {
+            bar.open_group_menu_by_keys(&key, window, cx);
+            return;
+        }
+        if keys.shift || windows.is_empty() {
+            bar.launch(&key, cx);
+            return;
+        }
+        bar.close_list(cx);
+        let next = match active.and_then(|a| windows.iter().position(|&w| w == a)) {
+            Some(_) if keys.ctrl => windows[0],
+            Some(at) if windows.len() > 1 => windows[(at + 1) % windows.len()],
+            Some(at) => {
+                if !shell_desk::is_minimized(windows[at]) {
+                    shell_desk::minimize(windows[at]);
+                    return;
+                }
+                windows[at]
+            }
+            None => windows[0],
+        };
+        shell_desk::bring_forward(next);
+    });
 }
 
 /// What changed for the desktop, for the taskbars: the screens (a bar per screen again), Explorer
@@ -1456,6 +1541,25 @@ impl Bar {
             .collect()
     }
 
+    /// The button's menu from the keyboard (Win+Alt+number): over the button, as a right click
+    /// on it opens it.
+    fn open_group_menu_by_keys(
+        &mut self,
+        key: &GroupKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self
+            .drawn
+            .borrow()
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, b)| b.center());
+        if let Some(at) = at {
+            self.open_group_menu(key, at, window, cx);
+        }
+    }
+
     /// A button's menu: its app started again, its windows closed.
     fn open_group_menu(
         &mut self,
@@ -2070,6 +2174,24 @@ impl Bar {
             (None, None) => r,
         };
         let closes = *closes;
+        // A window's row, over its picture: its close button, as on Windows' thumbnails (Artur:
+        // the preview had no ✕). Its click is its own, not the row's (bring the window).
+        if let Some(window) = closes {
+            r = r.child(
+                crate::components::IconButton::new(
+                    ("taskbar-list-close", ix),
+                    Icon::Close,
+                    t!("taskbar.close_window"),
+                )
+                .size(crate::components::IconButtonSize::Small)
+                .quiet()
+                .tooltip(crate::workspace::tooltip(t!("taskbar.close_window")))
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.run(Act::Close(vec![window]), cx);
+                })),
+            );
+        }
         // A notification area icon listed under "^" has its program's menu on a right
         // click too, as on the bar.
         let tray = match act_of_row {
