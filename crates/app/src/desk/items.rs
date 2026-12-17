@@ -385,16 +385,15 @@ impl Desk {
         // A second press, sooner or not, ends the wait for a rename.
         self.rename_wait = None;
         let m = event.modifiers;
-        // Not `first_mouse`: the desktop lies in the shell's window, which Windows asks about
-        // activation on every press. The keyboard already here says the press isn't the one
-        // bringing the desktop back.
+        // Windows' list (the desktop is one) as it is: a press with no key held on an item
+        // selected already, whatever else is, arms the rename; the label is looked at where the
+        // button comes up (`release_item`). Not whether the desktop had the keyboard: the shell's
+        // window it lies in takes the keyboard back on a press now and then, and a slow second
+        // click renamed one time in two (Artur).
         self.rename_press = (event.click_count == 1
             && !(m.control || m.shift || m.alt || m.platform)
             && self.renaming.is_none()
-            && self.pick.len() == 1
-            && self.pick.is_selected(name)
-            && self.has_keyboard(window)
-            && self.on_name(name, event.position, window))
+            && self.pick.is_selected(name))
         .then(|| name.to_owned());
         self.commit_rename(window, cx);
         self.take_keyboard(window, cx);
@@ -443,22 +442,38 @@ impl Desk {
             let moved = at - event.position;
             moved.x.abs() <= px(RENAME_STILL) && moved.y.abs() <= px(RENAME_STILL)
         });
-        if self.rename_press.take().is_none_or(|n| n != name) || !still {
+        if self.rename_press.take().is_none_or(|n| n != name) {
             return;
         }
+        if !still {
+            log::info!("desktop: slow click: moved between press and release (no rename)");
+            return;
+        }
+        if !self.on_name(name, event.position, window) {
+            log::info!("desktop: slow click: let go on the icon, not the name (no rename)");
+            return;
+        }
+        // Then the double-click time, Windows' own (Mouse settings): a second click within it is
+        // a double click and opens the item instead.
         let name = name.to_owned();
         let wait = crate::platform::sys::double_click_time();
         self.rename_wait = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.rename_wait = None;
-                if this.renaming.is_none()
-                    && !cx.has_active_drag()
-                    && this.pick.len() == 1
-                    && this.pick.is_selected(&name)
-                    && this.has_keyboard(window)
-                {
+                let selected = this.pick.len() == 1 && this.pick.is_selected(&name);
+                let front = shell_desk::desktop_in_front();
+                if this.renaming.is_none() && !cx.has_active_drag() && selected && front {
+                    // As Windows' list takes the focus on the press: the box gets the keys.
+                    this.take_keyboard(window, cx);
                     this.start_rename(&name, window, cx);
+                } else {
+                    log::info!(
+                        "desktop: slow click: no rename (renaming {}, dragging {}, selected \
+                         alone {selected}, desktop in front {front})",
+                        this.renaming.is_some(),
+                        cx.has_active_drag()
+                    );
                 }
             });
         }));

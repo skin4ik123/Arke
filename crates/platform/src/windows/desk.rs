@@ -789,6 +789,24 @@ pub fn desktop_at_cursor() -> bool {
     class == "Progman" || class == "WorkerW"
 }
 
+/// Whether the desktop is the window in front: the shell's (Progman, a WorkerW) that Prostor's
+/// desktop lies in, or nothing in front at all. Another program's window in front says the user
+/// went on to it.
+pub fn desktop_in_front() -> bool {
+    // SAFETY: plain Win32 call.
+    let front = unsafe { GetForegroundWindow() };
+    if front.is_invalid() {
+        return true;
+    }
+    // SAFETY: as above; `front` is a window GetForegroundWindow returned.
+    let root = unsafe { GetAncestor(front, GA_ROOT) };
+    let mut class = [0u16; 64];
+    // SAFETY: `class` outlives the call; its length bounds what is written.
+    let len = unsafe { GetClassNameW(root, &mut class) };
+    let class = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or(0)]);
+    class == "Progman" || class == "WorkerW"
+}
+
 /// Whether `window` has the keyboard now (another window was clicked, Alt+Tab...).
 pub fn has_keyboard(window: WindowRef) -> bool {
     // SAFETY: plain Win32 call; the desktop's thread shares its input with the shell's.
