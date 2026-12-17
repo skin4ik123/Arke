@@ -642,6 +642,26 @@ pub fn edit_name(parsing: &str) -> Option<String> {
     display_name(&parent, last, SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FOREDITING.0))
 }
 
+/// The desktop item `parsing` is, standing at `at` (the view's physical pixels), as [`layout`]
+/// would list it: for an item the desktop just made that the shell's view doesn't show yet (in a
+/// slow PC it learns of a new file seconds later).
+pub fn item_at(parsing: &str, at: (i32, i32)) -> Option<DeskItem> {
+    let _com = Com::init().ok()?;
+    let (parent, _id, last) = in_parent(parsing)?;
+    let name = display_name(&parent, last, SHGDNF(SHGDN_INFOLDER.0 | SHGDN_NORMAL.0))?;
+    let mut attributes = (SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_STREAM).0;
+    // SAFETY: `last` is the item's id in `parent`, alive with `_id`; `attributes` outlives the call.
+    if unsafe { parent.GetAttributesOf(&[last], &raw mut attributes) }.is_err() {
+        attributes = 0;
+    }
+    Some(DeskItem {
+        kind: kind_of(parsing, attributes),
+        name,
+        parsing: parsing.to_owned(),
+        at,
+    })
+}
+
 /// Renames an item as the shell's desktop does (`new` is the edited name: the shell keeps a hidden
 /// extension). The item's parsing name after it, or why not.
 pub fn rename(parsing: &str, new: &str, owner: Option<WindowRef>) -> Result<String, String> {

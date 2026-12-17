@@ -1108,6 +1108,10 @@ struct Desk {
     rename_new: Option<(String, Instant)>,
     /// The item to rename on the next frame (it came).
     rename_soon: Option<String>,
+    /// Items made here that the shell's view doesn't list yet, shown meanwhile (`desk/create.rs`).
+    coming: Vec<create::Coming>,
+    /// Keys typed while a new item is being made, for its name (`desk/create.rs`).
+    new_keys: Option<create::NewKeys>,
     /// When Ctrl+mouse wheel last changed the icons' size.
     wheel_at: Option<Instant>,
     marquee: Option<Marquee>,
@@ -1184,6 +1188,8 @@ impl Desk {
             new_kinds_since: None,
             rename_new: None,
             rename_soon: None,
+            coming: Vec::new(),
+            new_keys: None,
             wheel_at: None,
             marquee: None,
             shown: Shown {
@@ -1590,7 +1596,13 @@ impl Desk {
                     (this.own_types, this.folder_links, this.own_folders) = own;
                     this.take_layout(layout, view, stamps, cx);
                     this.lag_reads = if lags { this.lag_reads + 1 } else { 0 };
-                    LAG_READS.get(this.lag_reads.wrapping_sub(1)).copied()
+                    LAG_READS
+                        .get(this.lag_reads.wrapping_sub(1))
+                        .copied()
+                        // An item made here still waited for: read until the shell lists it.
+                        .or_else(|| {
+                            (lags && this.awaits_coming()).then_some(create::COMING_READS)
+                        })
                 })
                 .ok()
                 .flatten();
@@ -1643,6 +1655,8 @@ impl Desk {
             self.layouts_by_screens
                 .insert(self.screens_key.clone(), self.layout.clone());
         }
+        // Items made here the shell doesn't list yet stay shown (not kept for the screens).
+        self.keep_coming();
         let names: HashSet<&str> = self
             .layout
             .items
@@ -2144,6 +2158,7 @@ impl Desk {
         }
         if let Some(name) = self.rename_soon.take() {
             self.start_rename(&name, window, cx);
+            self.type_held_keys(window, cx);
         }
     }
 
@@ -2459,6 +2474,9 @@ impl Desk {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.keys_seen = self.keys_seen.wrapping_add(1);
         let keystroke = &event.keystroke;
+        if self.hold_key_for_new(keystroke) {
+            return;
+        }
         let m = keystroke.modifiers;
         let key = keystroke.key.as_str();
         if self.command_key(key, m, window, cx) {
@@ -2681,63 +2699,103 @@ struct Area {
 /// Rings of cells searched around the one wanted for a free one.
 const FREE_CELL_RINGS: i32 = 64;
 
+/// The grid of cells `spacing` apart over `area`, and the cells the items at `others` take. The
+/// grid lies where those items are (their corners modulo the spacing); with none, it starts at the
+/// area's corner.
+struct Cells {
+    origin: (i32, i32),
+    step: (i32, i32),
+    /// The cells wholly inside the area. They start at its edges (an item stands in its cell as
+    /// far in as the grid's items stand from the screen's edge), so an item's corner may come
+    /// that much past `area.right` and `area.bottom`, which are for a cell's corner.
+    cols: std::ops::RangeInclusive<i32>,
+    rows: std::ops::RangeInclusive<i32>,
+    taken: HashSet<(i32, i32)>,
+}
+
+impl Cells {
+    fn new(others: &[(i32, i32)], spacing: (i32, i32), area: Area) -> Self {
+        let (sx, sy) = (spacing.0.max(1), spacing.1.max(1));
+        let origin = {
+            let mut counts: HashMap<(i32, i32), usize> = HashMap::new();
+            for &(x, y) in others {
+                *counts
+                    .entry((x.rem_euclid(sx), y.rem_euclid(sy)))
+                    .or_default() += 1;
+            }
+            counts
+                .into_iter()
+                .max_by_key(|&(offset, n)| (n, std::cmp::Reverse(offset)))
+                .map_or_else(
+                    || (area.left.rem_euclid(sx), area.top.rem_euclid(sy)),
+                    |(o, _)| o,
+                )
+        };
+        let margin = (
+            (origin.0 - area.left).rem_euclid(sx),
+            (origin.1 - area.top).rem_euclid(sy),
+        );
+        let first_col = (area.left + margin.0 - origin.0).div_euclid(sx);
+        let first_row = (area.top + margin.1 - origin.1).div_euclid(sy);
+        let last_col = (area.right + margin.0 - origin.0)
+            .div_euclid(sx)
+            .max(first_col);
+        let last_row = (area.bottom + margin.1 - origin.1)
+            .div_euclid(sy)
+            .max(first_row);
+        let mut cells = Self {
+            origin,
+            step: (sx, sy),
+            cols: first_col..=last_col,
+            rows: first_row..=last_row,
+            taken: HashSet::new(),
+        };
+        cells.taken = others.iter().map(|&at| cells.nearest(at)).collect();
+        cells
+    }
+
+    /// The cell nearest to the corner `(x, y)` (not kept inside the area).
+    fn nearest(&self, (x, y): (i32, i32)) -> (i32, i32) {
+        let near = |v: i32, o: i32, s: i32| {
+            let from = v - o;
+            from.div_euclid(s) + i32::from(from.rem_euclid(s) * 2 >= s)
+        };
+        (
+            near(x, self.origin.0, self.step.0),
+            near(y, self.origin.1, self.step.1),
+        )
+    }
+
+    /// The top left corner of an item in `cell`.
+    fn at(&self, (col, row): (i32, i32)) -> (i32, i32) {
+        (
+            self.origin.0 + col * self.step.0,
+            self.origin.1 + row * self.step.1,
+        )
+    }
+
+    fn inside(&self, (col, row): (i32, i32)) -> bool {
+        self.cols.contains(&col) && self.rows.contains(&row)
+    }
+}
+
 /// The top left corners on the grid of cells `spacing` apart for items let go at `wanted`, the
 /// items staying put at `others`: each in the cell nearest to where it was let go, or the nearest
-/// free one, inside `area`. The grid lies where the items staying put are (their corners modulo
-/// the spacing); with none, it starts at the area's corner.
+/// free one, inside `area` ([`Cells`]).
 fn grid_places(
     wanted: &[(i32, i32)],
     others: &[(i32, i32)],
     spacing: (i32, i32),
     area: Area,
 ) -> Vec<(i32, i32)> {
-    let (sx, sy) = (spacing.0.max(1), spacing.1.max(1));
-    let origin = {
-        let mut counts: std::collections::HashMap<(i32, i32), usize> =
-            std::collections::HashMap::new();
-        for &(x, y) in others {
-            *counts
-                .entry((x.rem_euclid(sx), y.rem_euclid(sy)))
-                .or_default() += 1;
-        }
-        counts
-            .into_iter()
-            .max_by_key(|&(offset, n)| (n, std::cmp::Reverse(offset)))
-            .map_or_else(
-                || (area.left.rem_euclid(sx), area.top.rem_euclid(sy)),
-                |(o, _)| o,
-            )
-    };
-    let at = |(col, row): (i32, i32)| (origin.0 + col * sx, origin.1 + row * sy);
-    // The cells wholly inside the area. They start at its edges (an item stands in its cell as
-    // far in as the grid's items stand from the screen's edge), so an item's corner may come
-    // that much past `area.right` and `area.bottom`, which are for a cell's corner.
-    let margin = (
-        (origin.0 - area.left).rem_euclid(sx),
-        (origin.1 - area.top).rem_euclid(sy),
-    );
-    let first_col = (area.left + margin.0 - origin.0).div_euclid(sx);
-    let first_row = (area.top + margin.1 - origin.1).div_euclid(sy);
-    let last_col = (area.right + margin.0 - origin.0)
-        .div_euclid(sx)
-        .max(first_col);
-    let last_row = (area.bottom + margin.1 - origin.1)
-        .div_euclid(sy)
-        .max(first_row);
-    let nearest = |v: i32, o: i32, s: i32| {
-        let from = v - o;
-        from.div_euclid(s) + i32::from(from.rem_euclid(s) * 2 >= s)
-    };
-    let mut taken: std::collections::HashSet<(i32, i32)> = others
-        .iter()
-        .map(|&(x, y)| (nearest(x, origin.0, sx), nearest(y, origin.1, sy)))
-        .collect();
+    let mut cells = Cells::new(others, spacing, area);
     wanted
         .iter()
-        .map(|&(x, y)| {
+        .map(|&at| {
+            let near = cells.nearest(at);
             let want = (
-                nearest(x, origin.0, sx).clamp(first_col, last_col),
-                nearest(y, origin.1, sy).clamp(first_row, last_row),
+                near.0.clamp(*cells.cols.start(), *cells.cols.end()),
+                near.1.clamp(*cells.rows.start(), *cells.rows.end()),
             );
             let cell = (0..=FREE_CELL_RINGS)
                 .find_map(|ring| {
@@ -2745,11 +2803,7 @@ fn grid_places(
                         .flat_map(|dc| (-ring..=ring).map(move |dr| (dc, dr)))
                         .filter(|&(dc, dr)| dc.abs().max(dr.abs()) == ring)
                         .map(|(dc, dr)| (want.0 + dc, want.1 + dr))
-                        .filter(|&(c, r)| {
-                            (first_col..=last_col).contains(&c)
-                                && (first_row..=last_row).contains(&r)
-                                && !taken.contains(&(c, r))
-                        })
+                        .filter(|&cell| cells.inside(cell) && !cells.taken.contains(&cell))
                         .collect();
                     // Nearest first; on a tie, down the column first, as the shell fills it.
                     ring_cells.sort_by_key(|&(c, r)| {
@@ -2759,15 +2813,38 @@ fn grid_places(
                     ring_cells.first().copied()
                 })
                 .unwrap_or(want);
-            taken.insert(cell);
-            at(cell)
+            cells.taken.insert(cell);
+            cells.at(cell)
         })
         .collect()
 }
 
+/// Where the shell puts a new item on its desktop, the items at `others` staying put: the first
+/// free cell down the columns from the top left of `area` (its corner when every cell is taken).
+fn first_free_place(others: &[(i32, i32)], spacing: (i32, i32), area: Area) -> (i32, i32) {
+    let cells = Cells::new(others, spacing, area);
+    let first = (*cells.cols.start(), *cells.rows.start());
+    let free = cells
+        .cols
+        .clone()
+        .flat_map(|col| cells.rows.clone().map(move |row| (col, row)))
+        .find(|cell| !cells.taken.contains(cell));
+    cells.at(free.unwrap_or(first))
+}
+
 #[cfg(test)]
 mod grid_tests {
-    use super::{Area, grid_places};
+    use super::{Area, first_free_place, grid_places};
+
+    #[test]
+    fn a_new_item_takes_the_first_free_cell_down_the_columns() {
+        // Cells 100 x 120 from (10, 2): the first column full (six rows), the second's top taken.
+        let mut others: Vec<(i32, i32)> = (0..6).map(|r| (10, 2 + 120 * r)).collect();
+        others.push((110, 2));
+        assert_eq!(first_free_place(&others, (100, 120), AREA), (110, 122));
+        // Nothing there: the area's corner.
+        assert_eq!(first_free_place(&[], (100, 120), AREA), (0, 0));
+    }
 
     const AREA: Area = Area {
         left: 0,

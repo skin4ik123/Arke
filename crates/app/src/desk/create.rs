@@ -4,6 +4,7 @@
 //! ([`super::history`]); Ctrl+mouse wheel sizes the icons, as on Windows' desktop.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,27 @@ pub(super) struct NewKinds {
     pub(super) shortcut: Option<NewType>,
     read_at: Instant,
 }
+
+/// An item the desktop made that the shell's view doesn't list yet (in a slow PC it learns of a
+/// new file seconds later): shown meanwhile, and put where it stood once the shell lists it.
+pub(super) struct Coming {
+    item: shell_desk::DeskItem,
+    since: Instant,
+}
+
+/// Keys typed between Ctrl+Shift+N (or New › ...) and the new item's name box opening: they are
+/// the name, as on the shell's desktop, not letters finding another item.
+pub(super) struct NewKeys {
+    since: Instant,
+    text: String,
+    /// Enter: the name is taken as soon as the box opens.
+    enter: bool,
+    /// Escape: the name stays.
+    cancel: bool,
+}
+
+/// How often the layout is read again while the shell doesn't list an item made here yet.
+pub(super) const COMING_READS: Duration = Duration::from_secs(2);
 
 /// What [`Desk::create_new`] makes.
 #[derive(Clone)]
@@ -129,6 +151,10 @@ impl Desk {
         let Some(dest) = shell_desk::desktop_folder() else {
             return;
         };
+        // The new item alone is selected once it is there, as on the shell's desktop (a Delete
+        // pressed meanwhile doesn't take what was selected before).
+        self.pick.clear();
+        cx.notify();
         let (base, rename) = match &thing {
             NewThing::Folder => (t!("ops.new_folder_name").into_owned(), true),
             NewThing::File(kind) => (
@@ -147,6 +173,12 @@ impl Desk {
             .iter()
             .map(|i| i.parsing.to_lowercase())
             .collect();
+        self.new_keys = rename.then(|| NewKeys {
+            since: Instant::now(),
+            text: String::new(),
+            enter: false,
+            cancel: false,
+        });
         let shell = Arc::clone(&self.shell);
         let owner = self.me;
         let made = cx.background_executor().spawn(async move {
@@ -188,45 +220,230 @@ impl Desk {
             {
                 log::warn!("desktop: the new file wasn't filled: {err:?}");
             }
-            (op, undo, made)
+            // The item as the shell's view will list it, to show until it does.
+            let item = match &op {
+                FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name } if made => {
+                    shell_desk::item_at(&parent.join(name).to_string_lossy(), (0, 0))
+                }
+                _ => None,
+            };
+            (op, undo, made, item)
         });
         cx.spawn(async move |this, cx| {
-            let (op, undo, made) = made.await;
+            let (op, undo, made, item) = made.await;
             let _ = this.update(cx, |this, cx| {
-                let path = match &op {
-                    FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name } => {
-                        Some((parent.join(name), name.clone()))
-                    }
-                    _ => None,
-                };
-                this.note_done(op, undo);
-                if made && let Some((path, name)) = path {
-                    if let Some(at) = at {
-                        this.land_here(name, at, before);
-                    }
-                    if rename {
-                        this.rename_new =
-                            Some((path.to_string_lossy().to_lowercase(), Instant::now()));
-                    }
-                }
-                this.reload(cx);
+                this.new_made(op, undo, (made, item), (at, rename, before), cx);
             });
         })
         .detach();
     }
 
-    /// The item `name` the desktop is about to get goes to `at` once it is there (as files let
-    /// go there do, `Desk::place_landing`).
-    fn land_here(&mut self, name: String, at: (i32, i32), before: HashSet<String>) {
+    /// The new item `op` was made or not (`made`, with the item as the shell will list it when
+    /// that was read): it shows at once where it goes, and its name box opens when
+    /// `rename`. `wanted` holds where the menu was opened, whether to rename, and the items there
+    /// before.
+    fn new_made(
+        &mut self,
+        op: FileOp,
+        undo: Option<Undo>,
+        made: (bool, Option<shell_desk::DeskItem>),
+        wanted: (Option<(i32, i32)>, bool, HashSet<String>),
+        cx: &mut Context<Self>,
+    ) {
+        let (at, rename, before) = wanted;
+        let path = match &op {
+            FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name } => {
+                Some((parent.join(name), name.clone()))
+            }
+            _ => None,
+        };
+        self.note_done(op, undo);
+        let (made, item) = made;
+        if !made || !rename {
+            self.new_keys = None;
+        }
+        if made && let Some((path, name)) = path {
+            let spot = self.spot_for_new(at);
+            if let Some(mut item) = item
+                && !self
+                    .layout
+                    .items
+                    .iter()
+                    .any(|i| i.parsing.eq_ignore_ascii_case(&item.parsing))
+            {
+                item.at = spot;
+                self.layout.items.push(item.clone());
+                self.coming.push(Coming {
+                    item,
+                    since: Instant::now(),
+                });
+            }
+            self.land_here(name, spot, before);
+            if rename {
+                self.rename_new = Some((path.to_string_lossy().to_lowercase(), Instant::now()));
+                self.rename_if_new();
+            }
+        }
+        cx.notify();
+        self.reload(cx);
+    }
+
+    /// Where a new item stands: under the pointer the menu was opened at (`at`, the window's
+    /// client pixels), on the grid; else in the first free place, as the shell puts it.
+    fn spot_for_new(&self, at: Option<(i32, i32)>) -> (i32, i32) {
+        let icon = i32::try_from(self.icon_px).unwrap_or(48).max(1);
+        if let Some(at) = at {
+            let area = self.icon_area(at);
+            let corner = (
+                (at.0 - icon / 2).clamp(area.left, area.right.max(area.left)),
+                (at.1 - icon / 2).clamp(area.top, area.bottom.max(area.top)),
+            );
+            return self
+                .on_grid(vec![(String::new(), corner)])
+                .first()
+                .map_or(corner, |(_, spot)| *spot);
+        }
+        // The main screen's work area, in the window's client pixels.
+        let near = shell_desk::screens()
+            .iter()
+            .find(|s| s.primary)
+            .zip(shell_desk::client_origin(self.view))
+            .map_or((0, 0), |(screen, (ox, oy))| {
+                (screen.work.0 - ox, screen.work.1 - oy)
+            });
+        let others: Vec<(i32, i32)> = self.layout.items.iter().map(|i| i.at).collect();
+        super::first_free_place(&others, self.layout.spacing, self.icon_area(near))
+    }
+
+    /// The layout was just read: the items made here that it doesn't list yet go back in it,
+    /// while they are still there and for a while; those it lists are the shell's from then on.
+    pub(super) fn keep_coming(&mut self) {
+        if self.coming.is_empty() {
+            return;
+        }
+        let listed: HashSet<String> = self
+            .layout
+            .items
+            .iter()
+            .map(|i| i.parsing.to_lowercase())
+            .collect();
+        self.coming.retain(|c| {
+            !listed.contains(&c.item.parsing.to_lowercase())
+                && c.since.elapsed() < shell_desk::LANDING_WAIT
+                && Path::new(&c.item.parsing).exists()
+        });
+        self.layout
+            .items
+            .extend(self.coming.iter().map(|c| c.item.clone()));
+    }
+
+    /// Whether an item made here is still waited for (the layout is read again soon).
+    pub(super) fn awaits_coming(&self) -> bool {
+        !self.coming.is_empty()
+    }
+
+    /// The item `before` was renamed to `after` (shown as `shown`): one the shell doesn't list yet
+    /// shows by its new name, and still goes where it stands once the shell lists it.
+    pub(super) fn renamed_coming(&mut self, before: &str, after: &str, shown: &str) {
+        let Some(coming) = self
+            .coming
+            .iter_mut()
+            .find(|c| c.item.parsing.eq_ignore_ascii_case(before))
+        else {
+            return;
+        };
+        after.clone_into(&mut coming.item.parsing);
+        shown.clone_into(&mut coming.item.name);
+        let file_name = |p: &str| {
+            Path::new(p)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        };
+        if let (Some((landing, _)), Some(old), Some(new)) =
+            (self.landing.as_mut(), file_name(before), file_name(after))
+        {
+            for name in &mut landing.names {
+                if name.eq_ignore_ascii_case(&old) {
+                    name.clone_from(&new);
+                }
+            }
+        }
+    }
+
+    /// A key while a new item is being made, before its name box opens: held for the box. Whether
+    /// it was held.
+    pub(super) fn hold_key_for_new(&mut self, keystroke: &gpui::Keystroke) -> bool {
+        let Some(keys) = self.new_keys.as_mut() else {
+            return false;
+        };
+        if keys.since.elapsed() >= NEW_WAIT || self.renaming.is_some() {
+            self.new_keys = None;
+            return false;
+        }
+        let m = keystroke.modifiers;
+        if m.control || m.alt || m.platform {
+            return false;
+        }
+        if keys.enter || keys.cancel {
+            return true;
+        }
+        match keystroke.key.as_str() {
+            "enter" => keys.enter = true,
+            "escape" => keys.cancel = true,
+            "backspace" => {
+                keys.text.pop();
+            }
+            _ => {
+                if let Some(typed) = keystroke
+                    .key_char
+                    .as_deref()
+                    .filter(|c| !c.chars().any(char::is_control))
+                {
+                    keys.text.push_str(typed);
+                }
+            }
+        }
+        true
+    }
+
+    /// The new item's name box just opened: what was typed meanwhile goes in it (Enter takes it,
+    /// Escape leaves the name).
+    pub(super) fn type_held_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(keys) = self.new_keys.take() else {
+            return;
+        };
+        if keys.cancel {
+            self.cancel_rename(window, cx);
+            return;
+        }
+        if let Some(renaming) = &self.renaming
+            && !keys.text.is_empty()
+        {
+            let end = keys.text.len();
+            renaming.input.update(cx, |input, cx| {
+                input.set_text(keys.text, cx);
+                input.select_range(end..end, cx);
+            });
+        }
+        if keys.enter {
+            self.commit_rename(window, cx);
+        }
+    }
+
+    /// The item `name` the desktop is about to get goes to `spot` (its icon's corner) once the
+    /// shell lists it (as files let go there do, `Desk::place_landing`, which takes the pointer
+    /// over the icon's middle).
+    fn land_here(&mut self, name: String, spot: (i32, i32), before: HashSet<String>) {
         // Files let go from another program are still being placed: they keep their landing,
         // and the new item goes where the shell puts it.
         if self.landing.is_some() {
             return;
         }
+        let icon = i32::try_from(self.icon_px).unwrap_or(48).max(1);
         self.landing = Some((
             shell_desk::Landing {
                 names: vec![name],
-                at,
+                at: (spot.0 + icon / 2, spot.1 + icon / 2),
                 when: Instant::now(),
                 placed: 0,
             },

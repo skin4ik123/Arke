@@ -78,6 +78,7 @@ impl Desk {
         let parsing = renaming.parsing;
         let before = parsing.clone();
         let owner = self.me;
+        let shown = new.clone();
         let done = cx
             .background_executor()
             .spawn(async move { shell_desk::rename(&parsing, &new, owner) });
@@ -89,6 +90,7 @@ impl Desk {
                         if let Some((op, undo)) = super::history::rename_record(&before, &renamed) {
                             this.history.done(op, undo);
                         }
+                        this.renamed_coming(&before, &renamed, &shown);
                         this.pick.select_only(&renamed);
                     }
                     Err(err) => log::warn!("desktop: rename failed: {err}"),
