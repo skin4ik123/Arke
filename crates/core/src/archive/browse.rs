@@ -724,6 +724,8 @@ fn stream_through_folder(
             wanted.password,
             feed,
             wanted.decode_legacy,
+            // Read back as a stream: the copy's date isn't kept.
+            &|_| None,
         )?;
         if summary.cancelled {
             return Err(stopped());
@@ -801,6 +803,7 @@ pub fn extract_some(
     password: Option<&str>,
     feed: &mut Feed<'_>,
     decode_legacy: &(dyn Fn(&[u8]) -> String + Sync),
+    local_time: &(dyn Fn(std::time::SystemTime) -> Option<[u16; 6]> + Sync),
 ) -> Result<ExtractSummary, ArchiveError> {
     crate::fs::debug_assert_not_ui_thread("archive extract_some", path);
     let kind = contents.kind.ok_or_else(|| ArchiveError::Read {
@@ -817,6 +820,7 @@ pub fn extract_some(
         cancel: &cancel,
         progress: &progress,
         decode_legacy,
+        local_time,
         password,
         workers: 1,
     };
@@ -890,7 +894,7 @@ pub fn extract_some(
         ArchiveKind::Gz | ArchiveKind::Xz | ArchiveKind::Bz2 | ArchiveKind::Zst => {
             if let Some(rel) = chosen.get(&0) {
                 let decoded = super::single::open_item(kind, path)?;
-                write_new_file(&dest.join(rel), decoded, None, &mut on_bytes, &opts)?
+                write_new_file(&dest.join(rel), decoded, None, None, &mut on_bytes, &opts)?
                     .count(&mut summary);
             }
         }
@@ -930,15 +934,17 @@ fn zip_some(
         if encrypted && pass.opts.password.is_none() {
             return Err(ArchiveError::Encrypted);
         }
+        // Only files are taken out of an archive shown as a folder: no folder of its is made.
         let info = ZipEntryInfo {
             encrypted,
             method,
             rel: pass.chosen.get(&i).cloned(),
             dir,
+            makes: false,
         };
         match extract_zip_entry(&mut zip, i, &info, pass.dest, pass.opts, on_bytes)? {
             ZipOutcome::Unsafe => summary.skipped_unsafe += 1,
-            ZipOutcome::Dir => {}
+            ZipOutcome::Dir(_) => {}
             ZipOutcome::File(written) => written.count(summary),
         }
     }
@@ -989,7 +995,18 @@ fn sevenz_some(
             return Ok(EntryDecision::Continue);
         }
         let target = pass.dest.join(rel);
-        match write_new_file(&target, data, Some(entry.size), on_bytes, pass.opts) {
+        let modified = entry
+            .has_last_modified_date
+            .then(|| super::dates::from_filetime(entry.last_modified_date.into()))
+            .flatten();
+        match write_new_file(
+            &target,
+            data,
+            Some(entry.size),
+            modified,
+            on_bytes,
+            pass.opts,
+        ) {
             Ok(written) => written.count(summary),
             Err(e) => {
                 failure = Some(e);
@@ -1088,7 +1105,17 @@ fn tar_some(
             continue;
         }
         let size = entry.header().size().ok();
-        write_new_file(&pass.dest.join(rel), &mut entry, size, on_bytes, pass.opts)?.count(summary);
+        let secs = entry.header().mtime().ok();
+        let modified = secs.and_then(|s| super::dates::from_unix(i64::try_from(s).ok()?, 0));
+        write_new_file(
+            &pass.dest.join(rel),
+            &mut entry,
+            size,
+            modified,
+            on_bytes,
+            pass.opts,
+        )?
+        .count(summary);
     }
     Ok(())
 }

@@ -148,7 +148,7 @@ pub(super) fn extract(
         (opts.progress)(progress);
     };
     let target = dest.join(item_name(archive));
-    write_new_file(&target, decoded, None, &mut on_bytes, opts)?.count(&mut summary);
+    write_new_file(&target, decoded, None, None, &mut on_bytes, opts)?.count(&mut summary);
     summary.cancelled = cancelled(opts);
     Ok(summary)
 }

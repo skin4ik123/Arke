@@ -31,9 +31,11 @@ impl Render for Workspace {
         self.sync_window_title(window, cx);
         self.publish_api_state(window, cx);
         self.drop_stale_menu();
+        let place_menu = self.render_place_menu(cx);
         // Tooltips stay hidden under a menu and while the layout editor is open (its layer
         // takes the pointer, so a tooltip shown as it opened would never go).
-        note_menu_open(window, self.menu.is_some() || self.edit.is_some());
+        let menu_open = self.menu.is_some() || place_menu.is_some();
+        note_menu_open(window, menu_open || self.edit.is_some());
         let sidebar_menu = self.render_sidebar_menu(window, cx);
         // After the menu: one that just closed gives the keyboard back to the sidebar this frame,
         // which has to hold it now, or nothing does (#795).
@@ -67,6 +69,7 @@ impl Render for Workspace {
         self.welcome_follow_navigation(cx);
         // Once the pages followed the navigation: what the tab shows now is settled.
         self.keys_follow_content(window, cx);
+        let questions = self.render_covered_questions(window, cx);
         Self::whats_new_on_startup(window, cx);
         Self::welcome_on_startup(window, cx);
         self.save_session_if_changed(window, cx);
@@ -209,6 +212,15 @@ impl Render for Workspace {
                 let view = this.active_view().clone();
                 view.update(cx, |e, cx| e.go_forward(a, window, cx));
             }))
+            // From a page or the sidebar; a pane with the keyboard undoes by itself.
+            .on_action(cx.listener(|this, a: &crate::explorer::UndoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.undo_file_op(a, window, cx));
+            }))
+            .on_action(cx.listener(|this, a: &crate::explorer::RedoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.redo_file_op(a, window, cx));
+            }))
             .capture_action(cx.listener(|this, _: &crate::explorer::GoBack, window, cx| {
                 if Self::across_tabs(cx) {
                     cx.stop_propagation();
@@ -288,6 +300,8 @@ impl Render for Workspace {
             .children(self.render_tab_drop_watch(cx))
             .children(editor)
             .children(sidebar_menu)
+            .children(place_menu)
+            .children(questions)
             .children(self.render_welcome_tip(cx))
             .children(update_page::update_notice(cx))
             .children(self.render_updated_notice(cx))
@@ -382,16 +396,16 @@ impl Workspace {
             .child(self.sidebar.clone());
         // Settings and Recycle Bin pages replace the panes; the sidebar stays.
         let (shown, content) = match self.render_settings_page(window, cx) {
-            Some(page) => (1, page),
+            Some(page) => (1, self.over_covered_pane(page, cx)),
             None => match self.render_recycle_page(window, cx) {
-                Some(page) => (2, page),
+                Some(page) => (2, self.over_covered_pane(page, cx)),
                 None => match self.render_home_page(window, cx) {
                     Some(page) => (3, page),
                     None => {
                         if let Some(page) = self.render_whats_new_page(window, cx) {
-                            (4, page)
+                            (4, self.over_covered_pane(page, cx))
                         } else if let Some(page) = self.render_welcome_page(window, cx) {
-                            (5, page)
+                            (5, self.over_covered_pane(page, cx))
                         } else {
                             self.hand_start_clock(start_clock, cx);
                             (0, self.render_panes(window, cx))
@@ -542,11 +556,15 @@ impl Workspace {
         ix: usize,
         in_title: bool,
         growing: Option<f32>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Pinned tabs are narrow and don't shrink, like a browser's.
+        // Pinned tabs are as wide as their title needs and don't shrink, like a browser's
+        // (#1513); in the title bar, narrow.
         let pinned = self.tabs[ix].pinned;
-        let full = if pinned {
+        let full = if pinned && !in_title {
+            self.pinned_tab_width(ix, window, cx)
+        } else if pinned {
             crate::theme::scaled_px(tabstrip::PINNED_TAB_W)
         } else {
             self.unpinned_tab_width()
@@ -600,7 +618,7 @@ impl Workspace {
             window.request_animation_frame();
         }
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
-            .map(|ix| self.strip_tab(ix, in_title, grown.get(ix).copied().flatten(), cx))
+            .map(|ix| self.strip_tab(ix, in_title, grown.get(ix).copied().flatten(), window, cx))
             .collect();
         // The active tab is scrolled into view each time it changes (opened, switched to with keys).
         let scroll = &self.strip.scroll;

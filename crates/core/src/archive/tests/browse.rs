@@ -65,7 +65,16 @@ fn take(
         cancel: &|| false,
         on_bytes: &mut on_bytes,
     };
-    browse::extract_some(path, contents, &wanted, dest, None, &mut feed, &fake_big5)
+    browse::extract_some(
+        path,
+        contents,
+        &wanted,
+        dest,
+        None,
+        &mut feed,
+        &fake_big5,
+        &|_| None,
+    )
 }
 
 /// The same tree as each format writes it: two folders deep, a folder with nothing in it, and a

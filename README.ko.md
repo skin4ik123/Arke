@@ -204,6 +204,8 @@ Linux는 [미리 보기](#linux-미리-보기) 버전이 있습니다. macOS는 
   ([현재 상황](https://github.com/Koimsurai/Arke/discussions/1288)).
 - **스스로 관리자 권한으로 실행하는 것.** 필요한 작업에서만 권한을 요청합니다.
 - **특정 프로그램만을 위한 특별 대응.**
+- **Windows 자체의 바로 가기 메뉴로 바꾸는 것.** 다른 프로그램의 항목은 Arke 메뉴에도 있으며,
+  원하면 모두 첫 단계에 표시할 수 있습니다.
 - **요청하지 않은 네트워크 연결**, 그리고 원격 분석.
 - Arke 안의 **웹 브라우저**.
 - **취향마다의 설정**, 그리고 **Arke를 느리게 하는 모든 것**.
@@ -218,6 +220,13 @@ Linux는 [미리 보기](#linux-미리-보기) 버전이 있습니다. macOS는 
 포함됩니다. 보내기 전에 정확한 내용을 볼 수 있습니다. Arke가 시작되지 않으면 로그는
 `%LOCALAPPDATA%\Arke\arke.log`에 있습니다. 아이디어와 표현 수정도
 [issue](https://github.com/Koimsurai/Arke/issues)로 환영합니다.
+
+## Arke 후원하기
+
+Arke는 무료 오픈 소스이고 유료 버전이 없으며, 모든 기능을 누구나 쓸 수 있습니다. 감사의 마음을 전하고 싶다면
+[Ko-fi](https://ko-fi.com/koimsurai)나 [爱发电(Afdian)](https://afdian.com/a/koimsurai)(WeChat Pay, Alipay)에서
+후원할 수 있습니다. 받은 돈은 개발에 쓰는
+AI 도구와 테스트용 컴퓨터에만 씁니다. 후원해도 추가되는 기능은 없고, 후원하지 않아도 전혀 괜찮습니다.
 
 ## 소스에서 빌드
 

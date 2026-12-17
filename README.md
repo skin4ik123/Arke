@@ -201,6 +201,8 @@ These come up often and are settled; [the reasons and what to use instead](docs/
   [where that stands](https://github.com/Koimsurai/Arke/discussions/1288).
 - **Run as administrator on its own.** Only the operation that needs it asks.
 - **Special support for a single program.**
+- **Windows' own context menu** in place of Arke's. Other programs' items are in Arke's menu too, all in
+  the first level if you like.
 - **Network access you didn't ask for**, or telemetry.
 - **A web browser** inside Arke.
 - **A setting for every preference**, or **anything that makes Arke slower**.
@@ -216,6 +218,14 @@ drive's type, file system, Dev Drive, BitLocker lock and free space (labels hidd
 text before anything is sent. If Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log` (on
 Linux, `~/.local/state/arke/arke.log`). Ideas and wording corrections are welcome as
 [issues](https://github.com/Koimsurai/Arke/issues) too.
+
+## Supporting Arke
+
+Arke is free and open source, with no paid version, and every feature is for everyone. If you'd like to
+say thanks, you can on [Ko-fi](https://ko-fi.com/koimsurai) or, with WeChat Pay or Alipay, on
+[爱发电 (Afdian)](https://afdian.com/a/koimsurai).
+The money goes only to the AI tools Arke is built with and to machines to test it on. It unlocks nothing,
+and not supporting is completely fine.
 
 ## Building from source
 

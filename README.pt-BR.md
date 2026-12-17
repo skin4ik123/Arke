@@ -208,6 +208,8 @@ lugar](docs/what-arke-wont-do.md) (em inglês).
   deles exigiria isso; [situação atual](https://github.com/Koimsurai/Arke/discussions/1288).
 - **Rodar como administrador por conta própria.** Só a operação que precisa disso pede.
 - **Suporte especial para um único programa.**
+- **O menu de contexto do próprio Windows** no lugar do menu do Arke. Os itens de outros programas também
+  estão no menu do Arke, todos no primeiro nível se você preferir.
 - **Acesso à rede que você não pediu**, nem telemetria.
 - **Um navegador web** dentro do Arke.
 - **Uma configuração para cada preferência**, nem **qualquer coisa que deixe o Arke mais lento**.
@@ -223,6 +225,13 @@ antivírus do sistema de arquivos e, de cada unidade, o tipo, o sistema de arqui
 o bloqueio do BitLocker e o espaço livre (rótulos ocultos). Você vê o texto exato antes de enviar.
 Se o Arke não iniciar, o log está em `%LOCALAPPDATA%\Arke\arke.log`. Ideias e
 correções de texto também são bem-vindas como [issues](https://github.com/Koimsurai/Arke/issues).
+
+## Apoiar o Arke
+
+O Arke é gratuito e de código aberto, não tem versão paga, e todos os recursos são para todos. Se quiser
+agradecer, você pode fazer isso pelo [Ko-fi](https://ko-fi.com/koimsurai) ou pelo
+[爱发电 (Afdian)](https://afdian.com/a/koimsurai), que aceita WeChat Pay e Alipay. O dinheiro vai apenas para as ferramentas de IA usadas no desenvolvimento do Arke e para máquinas
+de teste. Ele não desbloqueia nada, e não contribuir não é problema nenhum.
 
 ## Compilar a partir do código-fonte
 

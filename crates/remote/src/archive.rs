@@ -348,6 +348,7 @@ impl Archives {
             password,
             &mut feed,
             &decode_legacy,
+            &local_parts,
         )
         .map_err(remote_error)?;
         if summary.cancelled {

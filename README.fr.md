@@ -215,6 +215,8 @@ place](docs/what-arke-wont-do.md) (en anglais).
   Enregistrer l'exigerait ; [où en est le sujet](https://github.com/Koimsurai/Arke/discussions/1288).
 - **S'exécuter seul en tant qu'administrateur.** Seule l'opération qui en a besoin le demande.
 - **Une prise en charge spéciale pour un seul programme.**
+- **Le menu contextuel de Windows** à la place de celui d'Arke. Les éléments des autres programmes sont
+  aussi dans le menu d'Arke, tous au premier niveau si vous le souhaitez.
 - **Un accès réseau que vous n'avez pas demandé**, ou de la télémétrie.
 - **Un navigateur web** dans Arke.
 - **Un paramètre pour chaque préférence**, ou **tout ce qui ralentit Arke**.
@@ -231,6 +233,13 @@ Dev Drive, le verrouillage BitLocker et l'espace libre (noms de volume masqués)
 exact avant tout envoi. Si Arke ne démarre pas, le journal se trouve dans
 `%LOCALAPPDATA%\Arke\arke.log`. Les idées et les corrections de formulation sont aussi les bienvenues
 sous forme de [tickets](https://github.com/Koimsurai/Arke/issues).
+
+## Soutenir Arke
+
+Arke est gratuit et open source, sans version payante, et toutes les fonctionnalités sont pour tout le
+monde. Pour dire merci, vous pouvez passer par [Ko-fi](https://ko-fi.com/koimsurai) ou par
+[爱发电 (Afdian)](https://afdian.com/a/koimsurai), qui accepte WeChat Pay et Alipay. L'argent sert uniquement aux outils d'IA utilisés pour développer Arke et aux
+machines de test. Il ne débloque rien, et ne rien donner ne pose aucun problème.
 
 ## Compiler depuis les sources
 

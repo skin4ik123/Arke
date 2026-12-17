@@ -13,6 +13,7 @@ use gpui::Context;
 use parking_lot::Mutex;
 use rust_i18n::t;
 
+use crate::explorer::extract_undo::{self, ExtractUndo};
 use crate::explorer::{AppEvent, Explorer, ExplorerEvent, spawn_thread};
 use crate::shell::OpProgress;
 
@@ -237,6 +238,10 @@ impl Explorer {
             "extract",
             move |shell, progress, ops| {
                 let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
+                let local_time = |t: std::time::SystemTime| shell.local_parts(t);
+                let made = folder
+                    .as_ref()
+                    .and_then(|_| extract_undo::new_folder(&dest));
                 let result = archive::extract(
                     &archive_path,
                     &dest,
@@ -245,6 +250,7 @@ impl Explorer {
                         cancel: &ops.cancel,
                         progress,
                         decode_legacy: &decode,
+                        local_time: &local_time,
                         password: password.as_deref(),
                         workers: archive_workers(shell, &archive_path, &parent),
                     },
@@ -267,6 +273,7 @@ impl Explorer {
                     job,
                     result,
                     folder,
+                    undo: ExtractUndo::of(made),
                 }
             },
             cx,
@@ -544,13 +551,14 @@ impl Explorer {
                     self.notice.text = Some(msg);
                 }
                 // Ctrl+Z moves the new archive to the recycle bin.
-                crate::explorer::ops::UndoHistory::push(
+                let undo = crate::explorer::ops::UndoHistory::push(
                     cx,
                     "op.compress",
                     crate::shell::Undo::Remove(arke_core::archive::create::made_files(&dest)),
                     None,
                     true,
                 );
+                crate::op_center::OpCenter::set_undo(cx, id, undo);
                 if dest.parent() == self.current_path() {
                     self.selection.select_name(Arc::from(name.as_str()));
                     self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
@@ -582,6 +590,7 @@ impl Explorer {
         id: u64,
         result: Result<ExtractSummary, archive::ArchiveError>,
         folder: Option<String>,
+        undo: ExtractUndo,
         cx: &mut Context<Self>,
     ) {
         let job = self.take_extract_job(id);
@@ -615,6 +624,8 @@ impl Explorer {
                 }
                 let state = outcome(result.as_ref().map(|s| s.cancelled));
                 crate::op_center::OpCenter::finish(cx, job.job, "op.extract", &state);
+                let files = job.ops.done.load(Ordering::Relaxed);
+                self.record_extraction(job.job, undo, files, cx);
                 job.name
             }
             None => String::new(),

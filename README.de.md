@@ -211,6 +211,8 @@ können](docs/what-arke-wont-do.md) (auf Englisch).
   ersetzen würde das erfordern; [aktueller Stand](https://github.com/Koimsurai/Arke/discussions/1288).
 - **Sich selbst als Administrator ausführen.** Nur der Vorgang, der es braucht, fragt danach.
 - **Sonderunterstützung für ein einzelnes Programm.**
+- **Das Windows-eigene Kontextmenü** anstelle des Arke-Menüs. Die Einträge anderer Programme stehen auch
+  im Arke-Menü, auf Wunsch alle in der ersten Ebene.
 - **Netzwerkzugriffe, um die Sie nicht gebeten haben**, oder Telemetrie.
 - **Ein Webbrowser** in Arke.
 - **Eine Einstellung für jede Vorliebe** oder **alles, was Arke langsamer macht**.
@@ -227,6 +229,14 @@ BitLocker-Sperre und freien Speicher (Bezeichnungen verborgen). Sie sehen den ge
 etwas gesendet wird. Wenn Arke nicht startet, liegt das Protokoll unter
 `%LOCALAPPDATA%\Arke\arke.log`. Ideen und Korrekturen am Wortlaut sind ebenfalls als
 [Issues](https://github.com/Koimsurai/Arke/issues) willkommen.
+
+## Arke unterstützen
+
+Arke ist kostenlos und Open Source, es gibt keine Bezahlversion, und alle Funktionen sind für alle da. Wer
+sich bedanken möchte, kann das über [Ko-fi](https://ko-fi.com/koimsurai) oder
+[爱发电 (Afdian)](https://afdian.com/a/koimsurai) (WeChat Pay und Alipay) tun.
+Das Geld fließt nur in die KI-Werkzeuge, mit denen Arke entwickelt wird, und in Testgeräte. Es schaltet
+nichts frei, und nichts zu geben ist völlig in Ordnung.
 
 ## Aus dem Quellcode bauen
 
