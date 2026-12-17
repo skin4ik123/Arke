@@ -903,13 +903,20 @@ fn picture_stamps(wallpaper: &Wallpaper) -> Vec<Option<std::time::SystemTime>> {
         .collect()
 }
 
-/// When the shell's layout is read again while it lacks an item of the desktop folders ([`unlisted`]): the shell
-/// hears of a new file on its own, a moment after the notice the desktop read at (in a slow
-/// virtual machine the file showed only with the next change, up to half a minute later).
-const LAG_READS: [Duration; 3] = [
+/// When the shell's layout is read again while it lacks an item of the desktop folders
+/// ([`unlisted`]): the shell hears of a new file on its own, a moment after the notice the desktop
+/// read at (in a slow virtual machine the file showed only with the next change, up to half a
+/// minute later).
+// Each read takes the shell's desktop thread a moment (half a second in the test machine), and
+// that thread holds the desktop's input too: fewer and fewer reads, not a steady poll. Items that
+// came show meanwhile all the same ([`Came`]).
+const LAG_READS: [Duration; 6] = [
     Duration::from_millis(300),
     Duration::from_secs(1),
     Duration::from_secs(3),
+    Duration::from_secs(6),
+    Duration::from_secs(12),
+    Duration::from_secs(24),
 ];
 
 /// What the desktop folders hold against the shell's layout ([`unlisted`]).
@@ -1663,13 +1670,7 @@ impl Desk {
                     this.dir_seen = Some(entries);
                     this.take_layout(layout, view, stamps, came, cx);
                     this.lag_reads = if lags { this.lag_reads + 1 } else { 0 };
-                    LAG_READS
-                        .get(this.lag_reads.wrapping_sub(1))
-                        .copied()
-                        // An item made here still waited for: read until the shell lists it.
-                        .or_else(|| {
-                            (lags && this.awaits_coming()).then_some(create::COMING_READS)
-                        })
+                    LAG_READS.get(this.lag_reads.wrapping_sub(1)).copied()
                 })
                 .ok()
                 .flatten();

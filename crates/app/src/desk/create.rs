@@ -45,11 +45,11 @@ pub(super) struct NewKinds {
     read_at: Instant,
 }
 
-/// An item the desktop made that the shell's view doesn't list yet (in a slow PC it learns of a
-/// new file seconds later): shown meanwhile, and put where it stood once the shell lists it.
+/// An item in the desktop folders that the shell's view doesn't list yet (in a slow PC it learns
+/// of a new file seconds later): shown meanwhile, as long as it is there, and put where it stood
+/// once the shell lists it (one the desktop made).
 pub(super) struct Coming {
     pub(super) item: shell_desk::DeskItem,
-    since: Instant,
 }
 
 /// Keys typed between Ctrl+Shift+N (or New › ...) and the new item's name box opening: they are
@@ -62,9 +62,6 @@ pub(super) struct NewKeys {
     /// Escape: the name stays.
     cancel: bool,
 }
-
-/// How often the layout is read again while the shell doesn't list an item made here yet.
-pub(super) const COMING_READS: Duration = Duration::from_secs(2);
 
 /// What [`Desk::create_new`] makes.
 #[derive(Clone)]
@@ -291,10 +288,7 @@ impl Desk {
                     item.at = spot;
                     let stamps = HashMap::from([(item.parsing.clone(), stamp)]);
                     self.layout.items.push(item.clone());
-                    self.coming.push(Coming {
-                        item,
-                        since: Instant::now(),
-                    });
+                    self.coming.push(Coming { item });
                     self.read_icons(stamps, &HashSet::new(), cx);
                 }
                 // The shell lists it already (it is placed where it goes, `land_here`), or it
@@ -397,10 +391,7 @@ impl Desk {
                 .unwrap_or_else(|| super::first_free_place(&others, self.layout.spacing, area));
             others.push(item.at);
             self.layout.items.push(item.clone());
-            self.coming.push(Coming {
-                item,
-                since: Instant::now(),
-            });
+            self.coming.push(Coming { item });
         }
     }
 
@@ -417,18 +408,11 @@ impl Desk {
             .map(|i| i.parsing.to_lowercase())
             .collect();
         self.coming.retain(|c| {
-            !listed.contains(&c.item.parsing.to_lowercase())
-                && c.since.elapsed() < shell_desk::LANDING_WAIT
-                && Path::new(&c.item.parsing).exists()
+            !listed.contains(&c.item.parsing.to_lowercase()) && Path::new(&c.item.parsing).exists()
         });
         self.layout
             .items
             .extend(self.coming.iter().map(|c| c.item.clone()));
-    }
-
-    /// Whether an item made here is still waited for (the layout is read again soon).
-    pub(super) fn awaits_coming(&self) -> bool {
-        !self.coming.is_empty()
     }
 
     /// The item `before` was renamed to `after` (shown as `shown`): one the shell doesn't list yet
